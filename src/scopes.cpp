@@ -7,16 +7,16 @@
 namespace origin {
 QImage waveImage(const Frame &frame,QSize size,bool scene,int mode,bool lowPass,bool *accelerated) {
     if(accelerated)*accelerated=false;
-    int n=frame.samples.size();
+    int n=int(frame.scopeValues().size());
     if(!n || frame.sampleColumns<=0 || size.isEmpty())return {};
     int w=size.width(),h=size.height();
     float density=float(n)/(w*h)*(mode==2?3:1);
     WaveSpec s{frame.sampleColumns,n/frame.sampleColumns,w,h,scene,mode,lowPass,.46f/(1+4.5f*density)};
     QImage result(size,QImage::Format_RGB32);
     if(result.isNull())return {};
-    const auto *src=frame.samples.constData();
+    const auto *src=frame.scopeValues().data();
 #ifdef Q_OS_MACOS
-    if(!qEnvironmentVariableIsSet("ORIGIN_WAVEFORM_CPU") && runWaveMetal(src,s,result)) {
+    if(!qEnvironmentVariableIsSet("ORIGIN_WAVEFORM_CPU") && runWaveMetal(frame,s,result)) {
         if(accelerated)*accelerated=true;
         return result;
     }
@@ -30,6 +30,53 @@ QImage waveImage(const Frame &frame,QSize size,bool scene,int mode,bool lowPass,
     for(int i=0;i<w*h;++i)pixels[i]=wavePixel(bins.data(),s,i);
     return result;
 }
+ScopeBins histogramBins(const Frame &frame,bool *accelerated) {
+    if(accelerated)*accelerated=false;
+    ScopeBins result{};
+#ifdef Q_OS_MACOS
+    if(frame.scope && !qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU")) {
+        auto &s=*frame.scope;
+        std::call_once(s.once,[&]{s.ready=runHistogramMetal(frame,s.bins);});
+        if(s.ready) {
+            if(accelerated)*accelerated=true;
+            return s.bins;
+        }
+    }
+#endif
+    for(const auto &v:frame.scopeValues())for(int c=0;c<4;c++) {
+        ++result[c][std::clamp(qRound(v.scene[c]*255),0,255)];
+        ++result[c+4][std::clamp(qRound(v.display[c]*255),0,255)];
+    }
+    return result;
+}
+
+QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool *accelerated) {
+    if(accelerated)*accelerated=false;
+    if(side<=0)return {};
+    QImage cloud(side,side,QImage::Format_ARGB32);
+    if(cloud.isNull())return {};
+#ifdef Q_OS_MACOS
+    if(frame.scope && !qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU") && runVectorMetal(frame,scene,gain,cloud)) {
+        if(accelerated)*accelerated=true;
+        return cloud;
+    }
+#endif
+    cloud.fill(Qt::transparent);
+    for (const auto &v:frame.scopeValues()) {
+        const auto &c=scene?v.scene:v.display;
+        const float y=std::fma(.2126f,c[0],std::fma(.7152f,c[1],.0722f*c[2]));
+        const float u=(c[2]-y)*gain/1.8556f,w=(c[0]-y)*gain/1.5748f;
+        float sat=std::hypot(u,w);
+        if (sat>=.5) continue;
+        auto bin=[side](float n){return std::clamp(int(n*side),0,side-1);};
+        auto &px=reinterpret_cast<QRgb *>(cloud.scanLine(bin(.5f-w)))[bin(.5f+u)];
+        auto tone=[](float n){return std::clamp(int(n),0,255);};
+        float norm=1/(sat+.05f);
+        px=qRgba(tone(200+285*w*norm),tone(206-(94*w+54*u)*norm),tone(210+276*u*norm),std::min(255,85+qAlpha(px)));
+    }
+    return cloud;
+}
+
 namespace {
 const QColor colors[]={QColor("#fa767e"),QColor("#65dfa3"),QColor("#7caaff"),QColor("#e7e7eb")};
 void grid(QPainter &p,QRectF r,int n=4) {
@@ -41,13 +88,10 @@ void grid(QPainter &p,QRectF r,int n=4) {
     }
 }
 void drawHist(QPainter &p,QRectF area,const Frame &frame,bool scene,int channel,double alpha=1) {
-    if (frame.samples.empty()) return;
+    if (frame.scopeValues().empty()) return;
     const QVector<int> channels=channel<0?QVector<int>{0,1,2}:QVector<int>{channel};
-    int bins[4][256]{};
-    for (const auto &v:frame.samples) {
-        const auto &rgb=scene?v.scene:v.display;
-        for (int c:channels) ++bins[c][std::clamp(qRound(rgb[c]*255),0,255)];
-    }
+    const auto distribution=histogramBins(frame);
+    const auto *bins=distribution.data()+(scene?0:4);
     QVector<int> counts;
     for (int c:channels) for (int bin:bins[c]) counts<<bin;
     std::sort(counts.begin(),counts.end());
@@ -125,20 +169,7 @@ void vectorPlot(QPainter &p,QSize size,const Frame &frame,bool scene,int gain,bo
         p.drawLine(QPointF(.17,.3)*radius,QPointF(-.5,-.866)*radius);
     }
     const int side=int(3*radius);
-    QImage cloud(side,side,QImage::Format_ARGB32);
-    cloud.fill(Qt::transparent);
-    for (const auto &v:frame.samples) {
-        const auto &c=scene?v.scene:v.display;
-        const float y=.2126*c[0]+.7152*c[1]+.0722*c[2];
-        const float u=(c[2]-y)*gain/1.8556,w=(c[0]-y)*gain/1.5748;
-        float sat=std::hypot(u,w);
-        if (sat>=.5) continue;
-        auto bin=[side](double n){return std::clamp(int(n*side),0,side-1);};
-        auto &px=reinterpret_cast<QRgb *>(cloud.scanLine(bin(.5-w)))[bin(.5+u)];
-        auto tone=[](float n){return std::clamp(int(n),0,255);};
-        float norm=1/(sat+.05f);
-        px=qRgba(tone(200+285*w*norm),tone(206-(94*w+54*u)*norm),tone(210+276*u*norm),std::min(255,85+qAlpha(px)));
-    }
+    const QImage cloud=vectorImage(frame,side,scene,gain);
     p.setCompositionMode(QPainter::CompositionMode_Screen);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawImage(QRectF(-radius,-radius,2*radius,2*radius),cloud);

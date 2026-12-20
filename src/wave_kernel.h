@@ -116,7 +116,9 @@ kernel void resolvePass(device Bin *src [[buffer(0)]],device uint *dst [[buffer(
 }
 #else
 #ifdef Q_OS_MACOS
-bool runWaveMetal(const Sample *samples,const WaveSpec &spec,QImage &out);
+bool runWaveMetal(const Frame &frame,const WaveSpec &spec,QImage &out);
+bool runVectorMetal(const Frame &frame,bool scene,int gain,QImage &out);
+bool runHistogramMetal(const Frame &frame,ScopeBins &out);
 #endif
 } // namespace origin
 #endif

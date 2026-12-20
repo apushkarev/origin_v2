@@ -2,6 +2,8 @@
 #include "widgets.h"
 
 namespace origin {
+ScopeBins histogramBins(const Frame &frame,bool *accelerated=nullptr);
+QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool *accelerated=nullptr);
 QImage waveImage(const Frame &frame,QSize size,bool scene,int mode,bool lowPass,bool *accelerated=nullptr);
 class Scopes : public QWidget {
     Q_OBJECT

@@ -1,4 +1,5 @@
 #include "raw.h"
+#include "scopes.h"
 #include "edits.h"
 #include <QCoreApplication>
 #include <QtEndian>
@@ -65,13 +66,15 @@ void compare(const Frame &cpu,const Frame &gpu) {
     check(!cpu.metal,"Reference used the preview renderer");
     check(gpu.metal || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"Expected a Metal preview");
     check(gpu.metalCamera || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"),"Expected Metal camera conversion");
+    check(gpu.metalSensor || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"),"Expected Metal sensor reconstruction");
     check(!cpu.metalCamera,"Camera cache leaked into CPU reference");
     check(cpu.sensorMask==gpu.sensorMask && cpu.levels.json()==gpu.levels.json(),"Preview metadata mismatch");
     check(std::abs(cpu.extensionFraction-gpu.extensionFraction)<.0001,"Profile extension count");
-    check(cpu.sampleColumns==gpu.sampleColumns && cpu.samples.size()==gpu.samples.size(),"Preview sample shape");
+    const auto reference=cpu.scopeValues(),preview=gpu.scopeValues();
+    check(!reference.empty() && cpu.sampleColumns==gpu.sampleColumns && reference.size()==preview.size(),"Preview sample shape");
     double scene=0,display=0;
-    for(qsizetype j=0;j<cpu.samples.size();++j) {
-        const auto &a=cpu.samples[j],&b=gpu.samples[j];
+    for(size_t j=0;j<reference.size();++j) {
+        const auto &a=reference[j],&b=preview[j];
         check(std::abs(a.x-b.x)<1e-6,"Incorrect scope column");
         for(int c=0;c<4;++c) {
             check(std::isfinite(b.scene[c]) && std::isfinite(b.display[c]),"Non-finite scope sample");
@@ -172,10 +175,41 @@ void cameraChanges(const Catalog &catalog) {
     check(run()==initial,"Changing camera inputs left stale pixels");
 }
 
+void scopes(const Frame &gpu) {
+    if(!gpu.metal || qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU"))return;
+    const bool required=qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SCOPES_METAL");
+    bool metal=false;
+    const auto bins=histogramBins(gpu,&metal);
+    check(metal || !required,"Missing histogram shader");
+    qputenv("ORIGIN_SCOPES_CPU","1");
+    auto reference=histogramBins(gpu);
+    qunsetenv("ORIGIN_SCOPES_CPU");
+    check(bins==reference,"Scope histogram disagreement");
+    if(!qEnvironmentVariableIsSet("ORIGIN_WAVEFORM_CPU")) {
+        auto wave=waveImage(gpu,{245,156},false,0,true,&metal);
+        check(metal || !required,"Missing mapped waveform");
+        qputenv("ORIGIN_WAVEFORM_CPU","1");
+        auto referenceWave=waveImage(gpu,{245,156},false,0,true);
+        qunsetenv("ORIGIN_WAVEFORM_CPU");
+        check(difference(wave,referenceWave)<=1,"Mapped waveform disagreement");
+    }
+    for(bool scene:{false,true})for(int gain:{1,2,4}) {
+        auto cloud=vectorImage(gpu,281,scene,gain,&metal);
+        check(metal || !required,"Missing vectorscope shader");
+        qputenv("ORIGIN_SCOPES_CPU","1");
+        const auto expected=vectorImage(gpu,281,scene,gain);
+        qunsetenv("ORIGIN_SCOPES_CPU");
+        check(difference(cloud,expected)<=1,"Vectorscope disagreement");
+    }
+}
+
 void verify(const RawPhoto &raw,Edit e,const Catalog &catalog,QSize raster,int target) {
     auto proof=raw.renderFit(e,catalog,target,raster);
     auto gpu=raw.renderFit(e,catalog,target,raster,RenderMode::Preview);
     compare(proof,gpu);
+    scopes(gpu);
+    check(gpu.metalAuto || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_AUTO_METAL"),"Missing Auto Curves shader");
+    check(gpu.metalSpatial || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SPATIAL_METAL"),"Missing Metal filter");
     auto view=raw.renderFit(e,catalog,target,{301,207},RenderMode::Preview);
     check(view.levels.json()==proof.levels.json(),"Resize changed automatic endpoints");
     const auto whole=view.pixels.cacheKey();
@@ -183,6 +217,7 @@ void verify(const RawPhoto &raw,Edit e,const Catalog &catalog,QSize raster,int t
         auto overlap=view.viewport.area.intersected(part);
         int count=part.width()*part.height()-overlap.width()*overlap.height();
         raw.refine(view,e,catalog,target,{raster,part});
+        check(view.detail.metalSensor==gpu.metalSensor,"Unexpected detail sensor backend");
         check(view.detail.metalCamera==gpu.metalCamera,"Unexpected detail camera backend");
         check(view.detail.metal==gpu.metal,"Unexpected detail backend");
         check(view.newPixels==count,"Regenerated unchanged pixels");
@@ -226,6 +261,24 @@ void integration(const Catalog &c) {
     e.values["shadowRadius"]=3;e.values["highlightRadius"]=1.5;
     e.values["temp"]=5850;e.values["ev"]=.3;
     e.curves[0][1]={{0,0},{.5,.58},{1,1}};
+    // Reuse the same AP1 raster as amount, width and the guide change.
+    // Each reference is independently calculated from the original sensor.
+    auto filter=e;
+    filter.toneFilter=ToneFilter::Guarded;
+    auto trial=[&] {
+        const auto gpu=raw.renderFit(filter,c,0,native,RenderMode::Preview);
+        compare(raw.renderFit(filter,c,0,native),gpu);
+        check(gpu.metalSpatial || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SPATIAL_METAL"),"Spatial fallback");
+    };
+    trial();
+    filter.values["shadowAmount"]=.93;filter.values["highlightWidth"]=2.4;trial();
+    filter.values["ev"]=.3;filter.values["contrast"]=11;filter.values["rgbContrast"]=-6;trial();
+    filter.values["highlightRadius"]=filter.values["shadowRadius"];trial();
+    filter.values["shadowRadius"]=filter.values["highlightRadius"]=.5;
+    filter.toneFilter=ToneFilter::Surface;trial();
+    filter.values["eq005"]=16;filter.values["eq01"]=-9;
+    filter.values["eq016"]=21;filter.values["eq03"]=-5;trial();
+    filter=e;filter.toneFilter=ToneFilter::Guarded;trial();
     const auto initial=raw.render(e,c,0,true);
     for(auto method:{ToneFilter::Surface,ToneFilter::Guarded}) {
         e.toneFilter=method;

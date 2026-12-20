@@ -20,7 +20,8 @@ class AutoHistogram {
 public:
     AutoHistogram(AutoCurve mode,int target);
     void add(Vec rgb);
-    AutoLevels levels() const;
+    // A tail-only histogram still uses the full population for percentiles.
+    AutoLevels levels(int population=0) const;
 private:
     struct Band {int count=0;Vec total;};
     static constexpr int bins=4096;

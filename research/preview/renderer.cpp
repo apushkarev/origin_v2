@@ -89,6 +89,33 @@ void cameraBenchmark(const QString &path) {
     }
 }
 
+void recoveryTest(const QString &path) {
+    Catalog catalog;
+    auto raw=RawPhoto::open(path);
+    const auto size=raw->size();
+    std::printf("%s, %d clipped\n",qPrintable(QFileInfo(path).fileName()),raw->clipped);
+    for(auto recovery:{"Conservative","Guided"}) {
+        auto e=raw->defaults(catalog);
+        e.recovery=recovery;
+        e.values["place"]=-.35;
+        e.values["ev"]=-.25;
+        e.autoCurve=e.recovery=="Guided"?AutoCurve::DarkLight:AutoCurve::PerChannel;
+        const auto fit=size.scaled(1277,835,Qt::KeepAspectRatio);
+        auto cpu=raw->renderFit(e,catalog,0,fit);
+        auto gpu=raw->renderFit(e,catalog,0,fit,RenderMode::Preview);
+        std::printf("  %s",recovery);
+        if(!gpu.metalSensor || !gpu.metalAuto || cpu.levels.json()!=gpu.levels.json())
+            fail("Missing RAW or Auto pass or inconsistent endpoints");
+        compare(cpu,gpu);
+        Viewport view{size,QRect(size.width()/5,2*size.height()/3,
+                      std::min(1536,size.width()/2),std::min(1024,size.height()/3))};
+        raw->refine(cpu,e,catalog,0,view);
+        raw->refine(gpu,e,catalog,0,view);
+        if(!gpu.detail.metalSensor)fail("Missing RAW detail shader");
+        std::printf("  native detail");
+        compare(cpu.detail,gpu.detail);
+    }
+}
 void run(const QString &path,bool timing) {
     Catalog catalog;
     auto raw=RawPhoto::open(path);
@@ -167,6 +194,11 @@ int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     if(argc<2)return 2;
     try {
+        if(QString::fromLocal8Bit(argv[1])=="--recovery") {
+            if(argc<3)return 2;
+            for(int i=2;i<argc;++i)recoveryTest(QString::fromLocal8Bit(argv[i]));
+            return 0;
+        }
         if(argc==3 && QString::fromLocal8Bit(argv[1])=="--camera") {
             cameraBenchmark(QString::fromLocal8Bit(argv[2]));
             return 0;

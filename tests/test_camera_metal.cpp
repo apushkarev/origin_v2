@@ -1,5 +1,6 @@
 // Exercise camera color independently of tone mapping and 8-bit quantization.
 #include "preview.h"
+#include "raw.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonArray>
@@ -61,6 +62,61 @@ struct Errors {
     }
 };
 
+void sensorCases() {
+    const Vec wb{1.9,1,1.38};
+    double largest=0;
+    int count=0;
+    for(bool linear:{true,false})for(int orientation:{0,3,5,6}) {
+        RawPhoto raw;
+        raw.orientation=orientation;raw.linear=linear;
+        raw.sensorSize={68,52};raw.crop=QRect(1,3,64,48);
+        raw.limit={15500,14900,16000,15200};raw.black={310,456,510,392};
+        raw.normalizer=15083;
+        raw.channels={1,2,0,1};
+        for(int y=0;y<52;y++)for(int x=0;x<68;x++) {
+            quint8 mask=0;
+            for(int c=0;c<(linear?3:1);c++) {
+                const int k=linear?c:2*(y&1)+(x&1);
+                const int channel=linear?c:raw.channels[k];
+                bool clip=(x+3*y+channel)%17==0 || (y>18 && y<27 && x>=23 && x<=32);
+                mask|=clip?(1<<channel):0;
+                raw.pixels.push_back(clip?raw.limit[k]:(x*123+y*31+17*channel)%5700);
+            }
+            raw.flags.push_back(mask);
+        }
+        std::shared_ptr<SensorSource> source;
+        for(auto mode:{Recovery::Off,Recovery::Conservative,Recovery::Guided}) {
+            auto native=raw.size();
+            for(auto size:{native,native/4,QSize(31,23)}) {
+                const auto n=size.width()*size.height();
+                auto dest=cameraInput(n);
+                QImage mask;
+                if(!sampleMetal(source,raw,size,QRect({},size),mode,wb,dest,mask))fail("No sensor dispatch");
+                auto part=QRect(2,3,size.width()-5,size.height()-7);
+                auto region=cameraInput(part.width()*part.height());
+                QImage detail;
+                if(!sampleMetal(source,raw,size,part,mode,wb,region,detail) || detail!=mask.copy(part))
+                    fail("Sensor tile overlay disagreement");
+                for(int y=0;y<size.height();y++)for(int x=0;x<size.width();x++) {
+                    auto actual=dest.pixels[y*size.width()+x].rgb();
+                    if(part.contains(x,y)) {
+                        auto sub=region.pixels[(y-3)*part.width()+x-2].rgb();
+                        if(peak(actual-sub)>0)fail("Inconsistent sensor tile");
+                    }
+                    if(size!=native)continue;
+                    quint8 bits=0;
+                    auto v=raw.camera(x,y,nullptr,&bits);
+                    auto expected=raw.recover(x,y,v,bits,wb,mode);
+                    if(bool(mask.constScanLine(y)[x])!=bool(bits))fail("Clipping flag changed");
+                    largest=std::max(largest,peak(actual-expected));count++;
+                }
+            }
+        }
+    }
+    std::printf("%d oriented sensor samples, max absolute error %.9g\n",count,largest);
+    if(largest>2.e-6)fail("Metal recovery or demosaic differs");
+}
+
 void verify(const QString &camera) {
     auto p=Profile::installed(":/config/data",camera);
     auto samples=probes("cameras",camera,p.revision);
@@ -101,6 +157,7 @@ int main(int argc,char **argv) {
         auto input=cameraInput(17);
         if(!input.buffer)return qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL")?1:77;
         for(auto &pixel:input.pixels)pixel=ScenePixel({-.05,.7,1.2});
+        sensorCases();
         Errors matrix;
         matrix.compare({},input,{2,1,3},shift);
         if(matrix.worst>1e-6 || matrix.flagErrors)fail("Wrong matrix-only DNG path");

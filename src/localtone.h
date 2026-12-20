@@ -29,7 +29,6 @@ struct LocalTone {
     int padding(int longEdge) const;
     void apply(const std::vector<float> &stops,int width,int height,
                std::vector<float> &gains,ToneCache *cache=nullptr,int longEdge=0) const;
-private:
     struct Zone {double amount,width,radius;};
     static int pixels(Zone zone,int length);
     ToneFilter method;

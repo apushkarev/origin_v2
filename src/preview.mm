@@ -1,4 +1,4 @@
-#import <Metal/Metal.h>
+#include "metal_support.h"
 #include "preview.h"
 #include "preview_kernel.h"
 #include "camera_kernel.h"
@@ -7,6 +7,7 @@
 #include <QFile>
 #include <algorithm>
 #include <climits>
+#include <bit>
 #include <cstring>
 #include <cmath>
 #include <mutex>
@@ -14,12 +15,6 @@
 namespace origin {
 static_assert(sizeof(ScenePixel)==12 && sizeof(Sample)==36 && sizeof(PreviewSegment)==24);
 static_assert(sizeof(int)==4 && sizeof(float)==4 && sizeof(QRgb)==4);
-
-// The owning SceneBuffer expires when its camera settings, raster or region
-// change. Never key this resource by a vector address that can be recycled.
-struct MetalInput {
-    id<MTLBuffer> rgb=nil;
-};
 
 namespace {
 void pack(float *out,Matrix m) {
@@ -35,7 +30,7 @@ Matrix compose(Matrix left,Matrix right) {
 void configure(const PreviewPass &job,PreviewUniforms &p,std::vector<PreviewSegment> &segments) {
     p.width=job.area.width();p.height=job.area.height();
     p.offset=job.area.y()*job.stride+job.area.x();p.stride=job.stride;
-    p.sx=job.sx;p.sy=job.sy;p.target=job.target;p.hasGains=!job.gains.empty();
+    p.sx=job.sx;p.sy=job.sy;p.target=job.target;p.hasGains=bool(job.gpuGains) || !job.gains.empty();
     pack(p.correction,job.correction);
     pack(p.toP3,ap1ToDisplayP3());
     pack(p.to709,displayP3To709());
@@ -66,7 +61,7 @@ void configure(const PreviewPass &job,PreviewUniforms &p,std::vector<PreviewSegm
 // even if two independent photos are submitted by different workers.
 struct Device {
     std::mutex lock;
-    id<MTLDevice> gpu=MTLCreateSystemDefaultDevice();
+    id<MTLDevice> gpu=metal::device();
     id<MTLCommandQueue> queue=[gpu newCommandQueue];
     id<MTLComputePipelineState> pipeline=nil,camera=nil;
     // Two immutable entries cover the original and edited illuminants.
@@ -76,7 +71,7 @@ struct Device {
     } tables[2];
     int nextTable=0;
     id<MTLBuffer> transfer=nil;
-    id<MTLBuffer> gains=nil,curves=nil,pixels=nil,scopes=nil,invalid=nil;
+    id<MTLBuffer> gains=nil,curves=nil,pixels=nil,unused=nil,invalid=nil;
 
     Device() {
         if(!queue)return;
@@ -92,24 +87,7 @@ struct Device {
     }
 
     id<MTLComputePipelineState> compile(const QByteArray &code,NSString *name) {
-        auto options=[MTLCompileOptions new];
-        if(@available(macOS 15.0,*)) {
-            options.mathMode=MTLMathModeSafe;
-            options.mathFloatingPointFunctions=MTLMathFloatingPointFunctionsPrecise;
-        } else {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-            options.fastMathEnabled=NO;
-#pragma clang diagnostic pop
-        }
-        NSError *error=nil;
-        auto library=[gpu newLibraryWithSource:QString::fromUtf8(code).toNSString()
-                                      options:options error:&error];
-        auto fn=[library newFunctionWithName:name];
-        auto state=fn?[gpu newComputePipelineStateWithFunction:fn error:&error]:nil;
-        if(!state)qWarning()<<"Metal preview unavailable"<<QString::fromNSString(name)
-                            <<QString::fromNSString(error.localizedDescription);
-        return state;
+        return metal::kernel(metal::library(code),name);
     }
 
     bool reserve(id<MTLBuffer> __strong &buffer,size_t length) {
@@ -225,8 +203,17 @@ struct Device {
             if(!input->rgb)return false;
             cache=std::move(input);
         }
+        std::shared_ptr<ScopeStorage> scope;
+        if(job.overview) {
+            const size_t count=size_t((p.width+p.sx-1)/p.sx)*((p.height+p.sy-1)/p.sy);
+            scope=std::make_shared<ScopeStorage>();
+            scope->buffer=std::make_shared<MetalInput>();
+            scope->buffer->rgb=metal::allocate(count*sizeof(Sample),true);
+            if(!scope->buffer->rgb)return false;
+            scope->values={static_cast<const Sample *>(scope->buffer->rgb.contents),count};
+        }
         if(!reserve(gains,job.gains.size_bytes()) || !reserve(curves,curveBytes) ||
-           !reserve(pixels,bytes) || !reserve(scopes,job.samples.size_bytes()) ||
+           !reserve(pixels,bytes) || !reserve(unused,0) ||
            !reserve(invalid,sizeof(unsigned)))return false;
         if(!job.gains.empty())std::memcpy(gains.contents,job.gains.data(),job.gains.size_bytes());
         if(curveBytes)std::memcpy(curves.contents,segments.data(),curveBytes);
@@ -237,11 +224,11 @@ struct Device {
         if(!encoder)return false;
         [encoder setComputePipelineState:pipeline];
         [encoder setBuffer:cache->rgb offset:0 atIndex:0];
-        [encoder setBuffer:gains offset:0 atIndex:1];
+        [encoder setBuffer:job.gpuGains?job.gpuGains->rgb:gains offset:0 atIndex:1];
         [encoder setBuffer:curves offset:0 atIndex:2];
         [encoder setBytes:&p length:sizeof(p) atIndex:3];
         [encoder setBuffer:pixels offset:0 atIndex:4];
-        [encoder setBuffer:scopes offset:0 atIndex:5];
+        [encoder setBuffer:scope?scope->buffer->rgb:unused offset:0 atIndex:5];
         [encoder setBuffer:invalid offset:0 atIndex:6];
         const auto threads=std::min(pipeline.threadExecutionWidth*8,pipeline.maxTotalThreadsPerThreadgroup);
         const auto groups=(size_t(p.width)*p.height+threads-1)/threads;
@@ -259,10 +246,10 @@ struct Device {
         const auto *src=static_cast<const QRgb *>(pixels.contents);
         for(int y=0;y<p.height;y++)
             std::memcpy(image.scanLine(dest.y()+y)+4*dest.x(),src+y*p.width,4*p.width);
-        if(!job.samples.empty())std::memcpy(job.samples.data(),scopes.contents,job.samples.size_bytes());
+        if(job.overview)job.overview->scope=std::move(scope);
         if(qEnvironmentVariableIsSet("ORIGIN_PREVIEW_TRACE"))
             qInfo()<<"Metal preview"<<job.area.size()<<(reused?"cached AP1":"uploaded AP1")
-                   <<(job.samples.empty()?"detail":"overview");
+                   <<(job.overview?"overview":"detail");
         return true;
     }
 };
@@ -280,6 +267,40 @@ MetalPixels cameraToAP1(const MetalPixels &input,const std::shared_ptr<const Anc
                         Vec multiplier,Matrix tint,double &extensionFraction) {
     @autoreleasepool {
         return device().convert(input,anchor,multiplier,tint,extensionFraction);
+    }
+}
+
+bool autoCandidates(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,
+                    std::vector<unsigned> &indices) {
+    @autoreleasepool {
+        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/preview_kernel.h",":/src/analysis_kernel.h"});
+        static auto rank=metal::kernel(lib,@"rankCodes"),sum=metal::kernel(lib,@"sumCodes"),
+                    cut=metal::kernel(lib,@"cutoffs"),select=metal::kernel(lib,@"candidates");
+        if(!rank || !sum || !cut || !select)return false;
+        AnalysisParams params{};
+        std::vector<PreviewSegment> segments;
+        configure(pass,params.grade,segments);
+        params.channels=pass.edit.autoCurve==AutoCurve::PerChannel?3:1;
+        const size_t n=pass.input.size(),words=(n+31)/32,bins=4096*params.channels;
+        auto blank=metal::allocate(64);
+        auto input=cache?cache->rgb:metal::copy(pass.input.data(),pass.input.size_bytes());
+        auto gains=pass.gains.empty()?blank:metal::copy(pass.gains.data(),pass.gains.size_bytes());
+        auto curves=segments.empty()?blank:metal::copy(segments.data(),sizeof(PreviewSegment)*segments.size());
+        auto codes=metal::allocate(8*n),parts=metal::allocate(8*4*bins),dist=metal::allocate(4*bins);
+        auto limits=metal::allocate(24),mask=metal::allocate(4*words,true),invalid=metal::allocate(4,true);
+        metal::Batch batch(@"Origin · Auto Curves endpoint analysis");
+        batch.clear(parts);batch.clear(invalid);
+        batch.pass(rank,params,n,{input,gains,curves,codes,parts,invalid});
+        batch.pass(sum,params,bins,{parts,dist});
+        batch.pass(cut,params,params.channels*2,{dist,limits});
+        batch.pass(select,params,words,{codes,limits,mask});
+        if(!batch.finish() || *static_cast<const unsigned *>(invalid.contents))return false;
+        auto bits=static_cast<const unsigned *>(mask.contents);
+        for(size_t i=0;i<words;++i)for(unsigned v=bits[i];v;v&=v-1)
+            indices.push_back(unsigned(32*i+std::countr_zero(v)));
+        if(qEnvironmentVariableIsSet("ORIGIN_PREVIEW_TRACE"))
+            qInfo()<<"Metal Auto Curves"<<params.channels<<"channels,"<<indices.size()<<"of"<<n<<"candidates";
+        return indices.size()>n/1000;
     }
 }
 

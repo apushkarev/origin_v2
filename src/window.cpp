@@ -1,5 +1,6 @@
 #include "window.h"
 #include "edits.h"
+#include "scene.h"
 #include <QFileOpenEvent>
 #include <utility>
 
@@ -591,7 +592,22 @@ void Window::describeRaw() {
     const bool metal=f.metal && (!zoomed || f.detail.metal);
     const bool camera=f.metalCamera && (!zoomed || f.detail.metalCamera);
     QString renderer="CPU";
-    if(metal)renderer=camera?"Metal · camera, scene and display":"Metal · scene and display";
+    if(metal) {
+        renderer=camera?"Metal · camera, scene and display":"Metal · scene and display";
+        const auto &visible=zoomed?f.detail:f;
+        renderer+=visible.metalSensor?"<br>Reconstruction · Metal":"<br>Reconstruction · CPU";
+        LocalTone local(p.edit.values,p.edit.toneFilter);
+        if(local.enabled() || Equalizer(p.edit.values).enabled) {
+            const auto raster=zoomed?f.viewport.raster:f.pixels.size();
+            const bool large=local.method==ToneFilter::Surface &&
+                             local.padding(std::max(raster.width(),raster.height()))>16;
+            QString backend="CPU";
+            if(visible.metalSpatial)backend=large?"Metal + CPU":"Metal";
+            renderer+="<br>Spatial filters · "+backend;
+        }
+        if(p.edit.autoCurve!=AutoCurve::Off)
+            renderer+=f.metalAuto?"<br>Auto Curves · Metal + CPU":"<br>Auto Curves · CPU";
+    }
     inspector->describe(QString("<b>%27 &nbsp; · &nbsp; %1</b><p>%2<br>ISO %3 &nbsp; · &nbsp; %4 s<br>"
         "%5 × %6 %28 → %7 × %8<br>Black %9 &nbsp; · &nbsp; White %10<br>Input limit %11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
         "<p><b>Preview renderer</b><br>%31<br>%24 × %25 preview</p>"

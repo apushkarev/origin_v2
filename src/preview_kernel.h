@@ -13,6 +13,7 @@ struct PreviewUniforms {
     float black[3],inverseRange[3];
     int first[8],count[8];
 };
+struct AnalysisParams { PreviewUniforms grade; int channels; };
 struct PreviewSegment {
     float x0,x1,y0,y1,left,right;
 };
@@ -75,6 +76,17 @@ inline float3 grade(float3 v,float gain,constant const PreviewUniforms &p) {
     return v;
 }
 
+inline float3 beforeDisplay(float3 ap1,float gain,constant const PreviewUniforms &p,
+                            device const PreviewSegment *segments,thread float3 &v) {
+    v=matrixRGB(p.correction,ap1);
+    v=grade(v,gain,p);
+    for(int c=0;c<3;++c)if(p.count[0] || p.count[c+1]) {
+        float u=stops(v[c]),z=curve(curve(u,0,p,segments),c+1,p,segments);
+        v[c]*=exp2((z-u)*12.f);
+    }
+    return standard(matrixRGB(p.toP3,v),p.target,p.to709);
+}
+
 kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
                         device const float *gains [[buffer(1)]],
                         device const PreviewSegment *segments [[buffer(2)]],
@@ -86,13 +98,8 @@ kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
     if(tid>=uint(p.width*p.height))return;
     int x=tid%p.width,y=tid/p.width;
     int i=p.offset+y*p.stride+x;
-    float3 v=matrixRGB(p.correction,float3(input[i]));
-    v=grade(v,p.hasGains?gains[i]:1.f,p);
-    for(int c=0;c<3;++c)if(p.count[0] || p.count[c+1]) {
-        float u=stops(v[c]),z=curve(curve(u,0,p,segments),c+1,p,segments);
-        v[c]*=exp2((z-u)*12.f);
-    }
-    float3 rgb=standard(matrixRGB(p.toP3,v),p.target,p.to709);
+    float3 v;
+    float3 rgb=beforeDisplay(float3(input[i]),p.hasGains?gains[i]:1.f,p,segments,v);
     if(!all(isfinite(v)) || !all(isfinite(rgb))) {
         atomic_store_explicit(invalid,1u,memory_order_relaxed);
         return;

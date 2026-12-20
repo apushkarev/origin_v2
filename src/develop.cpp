@@ -126,9 +126,9 @@ struct Output {
         for(int k=0;k<2;++k)for(int c=0;c<3;++c)
             active[k][c]=edit.curves[k][0]!=line || edit.curves[k][c+1]!=line;
     }
-    std::vector<float> detail(const SceneBuffer &scene) const;
-    bool preview(const SceneBuffer &scene,std::span<const float> gains,QRect area,
-                 QImage &image,QPoint dest,int sx=0,int sy=0,std::span<Sample> samples={}) const;
+    std::vector<float> detail(const SceneBuffer &scene,bool withEQ=true) const;
+    bool preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
+                 QImage &image,QPoint dest,int sx=0,int sy=0,Frame *overview=nullptr) const;
     Vec scene(ScenePixel clean,float local=1) const {
         Vec v=correction*clean.rgb();
         v=tone.apply(v,ap1xyz.b,local);
@@ -211,7 +211,7 @@ struct SceneBuffer {
     int width,height;
     std::vector<ScenePixel> reference;
     std::span<const ScenePixel> clean; // owned by reference or by the Metal AP1 buffer
-    bool metalCamera=false;
+    bool metalCamera=false,metalSensor=false;
     QImage mask;
     mutable ToneCache toneCache;
 #ifdef Q_OS_MACOS
@@ -229,10 +229,15 @@ struct SceneBuffer {
             const bool reuse=previous && previous->metalCamera && key.sameSamples(previous->key);
             if(reuse) {
                 sensor=previous->sensor;
+                metalSensor=previous->metalSensor;
                 mask=previous->mask;
             } else {
                 sensor=cameraInput(n);
-                if(sensor.buffer)sample(raw,convert,sensor.pixels,true);
+                if(sensor.buffer) {
+                    if(!qEnvironmentVariableIsSet("ORIGIN_SENSOR_CPU"))
+                        metalSensor=sampleMetal(raw.source,raw,k.raster,k.area,k.recovery,convert.wb,sensor,mask);
+                    if(!metalSensor)sample(raw,convert,sensor.pixels,true);
+                }
             }
             if(sensor.buffer) {
                 auto ap1=cameraToAP1(sensor,convert.lamp,convert.multiplier,convert.tint,extended);
@@ -244,7 +249,7 @@ struct SceneBuffer {
                     clean=ap1.pixels;
                     return;
                 }
-                sensor={};
+                sensor={};metalSensor=false;
             }
         }
 #endif
@@ -253,66 +258,80 @@ struct SceneBuffer {
         sample(raw,convert,reference,false);
         clean=reference;
     }
+    struct Sampler {
+        const RawPhoto &raw;
+        const CameraTransform &convert;
+        const InputKey &k;
+        bool direct,quarter;
+        double norm;
+        std::vector<Footprint> columns;
+        Sampler(const RawPhoto &r,const CameraTransform &c,const InputKey &key):raw(r),convert(c),k(key) {
+            const auto native=raw.size();
+            direct=k.raster==native;
+            quarter=4*k.raster==native;
+            if(!direct && !quarter) {
+                columns.reserve(k.area.width());
+                for(int x=k.area.left();x<=k.area.right();x++)columns.emplace_back(x,native.width(),k.raster.width());
+            }
+            norm=(double(k.raster.width())/native.width())*(double(k.raster.height())/native.height());
+        }
+        Vec at(int x,int gy,const Footprint &vertical,bool &hit) const {
+            const int gx=x+k.area.x();
+            Vec sensor;
+            if(direct)sensor=convert.read(gx,gy,hit);
+            else if(!quarter) {
+                const auto &horizontal=columns[x];
+                for(int v=vertical.first;v<=vertical.last;++v) {
+                    Vec row;
+                    for(int u=horizontal.first;u<=horizontal.last;++u)
+                        row=row+convert.read(u,v,hit)*horizontal.weight(u);
+                    sensor=sensor+row*vertical.weight(v);
+                }
+                sensor=sensor*norm;
+            } else if(raw.linear) {
+                for(int v=4*gy;v<4*gy+4;++v)for(int u=4*gx;u<4*gx+4;++u)
+                    sensor=sensor+convert.read(u,v,hit);
+                sensor=sensor*(1./16);
+            } else {
+                // Average one R, two greens and one B per CFA cell, in linear light.
+                // Sensor flag union stays independent of either gain.
+                for(int dy=0;dy<4;++dy)for(int dx=0;dx<4;++dx) {
+                    int u=4*gx+dx,v=4*gy+dy;
+                    if(raw.orientation>=5)std::swap(u,v);
+                    if(raw.orientation&1)u=raw.crop.width()-1-u;
+                    if(raw.orientation&2)v=raw.crop.height()-1-v;
+                    u+=raw.crop.x();v+=raw.crop.y();
+                    const int i=v*raw.sensorSize.width()+u,site=2*(v&1)+(u&1);
+                    const int c=raw.channels[site];
+                    if(raw.flags[i] && k.recovery!=Recovery::Off) {
+                        // Keep the same CFA footprint and trusted sites as Off.
+                        sensor[c]+=convert.read(4*gx+dx,4*gy+dy,hit)[c]*raw.normalizer;
+                    } else {
+                        hit|=raw.flags[i]!=0;
+                        sensor[c]+=double(raw.pixels[i])-raw.black[site];
+                    }
+                }
+                sensor=sensor*Vec{.25,.125,.25}*(1/raw.normalizer);
+            }
+            return sensor;
+        }
+    };
     void sample(const RawPhoto &raw,const CameraTransform &convert,std::span<ScenePixel> dest,bool sensorOnly) {
         const auto &k=key;
         mask=QImage(width,height,QImage::Format_Grayscale8);
         if(mask.isNull())fail("Could not allocate sensor mask.");
         auto *start=mask.bits();
         const auto pitch=mask.bytesPerLine();
-        const auto native=raw.size();
-        const bool direct=k.raster==native;
-        const bool quarter=4*k.raster==native;
-        std::vector<Footprint> columns;
-        if(!direct && !quarter) {
-            columns.reserve(width);
-            for(int x=0;x<width;++x)columns.emplace_back(x+k.area.x(),native.width(),k.raster.width());
-        }
-        const double norm=(double(k.raster.width())/native.width())*(double(k.raster.height())/native.height());
+        const Sampler sampler(raw,convert,key);
         std::atomic_int count=0;
         rows(height,[&](int y){
             int tally=0;
             auto *line=start+y*pitch;
             const int gy=y+k.area.y();
-            const Footprint vertical(gy,native.height(),k.raster.height());
+            const Footprint vertical(gy,raw.size().height(),k.raster.height());
             for(int x=0;x<width;++x) {
-                const int gx=x+k.area.x();
                 bool hit=false,extended;
-                Vec sensor;
-                if(direct)sensor=convert.read(gx,gy,hit);
-                else if(!quarter) {
-                    const auto &horizontal=columns[x];
-                    for(int v=vertical.first;v<=vertical.last;++v) {
-                        Vec row;
-                        for(int u=horizontal.first;u<=horizontal.last;++u)
-                            row=row+convert.read(u,v,hit)*horizontal.weight(u);
-                        sensor=sensor+row*vertical.weight(v);
-                    }
-                    sensor=sensor*norm;
-                } else if(raw.linear) {
-                    for(int v=4*gy;v<4*gy+4;++v)for(int u=4*gx;u<4*gx+4;++u)
-                        sensor=sensor+convert.read(u,v,hit);
-                    sensor=sensor*(1./16);
-                } else {
-                    // Average one R, two greens and one B per CFA cell, in linear light.
-                    // Sensor flag union stays independent of either gain.
-                    for(int dy=0;dy<4;++dy)for(int dx=0;dx<4;++dx) {
-                        int u=4*gx+dx,v=4*gy+dy;
-                        if(raw.orientation>=5)std::swap(u,v);
-                        if(raw.orientation&1)u=raw.crop.width()-1-u;
-                        if(raw.orientation&2)v=raw.crop.height()-1-v;
-                        u+=raw.crop.x();v+=raw.crop.y();
-                        const int i=v*raw.sensorSize.width()+u,site=2*(v&1)+(u&1);
-                        const int c=raw.channels[site];
-                        if(raw.flags[i] && k.recovery!=Recovery::Off) {
-                            // Keep the same CFA footprint and trusted sites as Off.
-                            sensor[c]+=convert.read(4*gx+dx,4*gy+dy,hit)[c]*raw.normalizer;
-                        } else {
-                            hit|=raw.flags[i]!=0;
-                            sensor[c]+=double(raw.pixels[i])-raw.black[site];
-                        }
-                    }
-                    sensor=sensor*Vec{.25,.125,.25}*(1/raw.normalizer);
-                }
+                Vec sensor=sampler.at(x,gy,vertical,hit);
                 if(sensorOnly)dest[y*width+x]=ScenePixel(sensor);
                 else {
                     dest[y*width+x]=convert(sensor,extended);
@@ -325,37 +344,54 @@ struct SceneBuffer {
         extended=double(count)/(width*height);
     }
 };
-bool Output::preview(const SceneBuffer &scene,std::span<const float> gains,QRect area,
-                     QImage &image,QPoint dest,int sx,int sy,std::span<Sample> samples) const {
+bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
+                     QImage &image,QPoint dest,int sx,int sy,Frame *overview) const {
 #ifdef Q_OS_MACOS
-    const PreviewPass pass{scene.clean,gains,scene.width,area,edit,tone,correction,levels,
-                           target,sx,sy,samples};
+    std::vector<float> gains;
+    std::shared_ptr<MetalInput> gpuGains;
+    if(spatial()) {
+        const int length=std::max(scene.key.raster.width(),scene.key.raster.height());
+        const bool largeSurface=localTone.method==ToneFilter::Surface && localTone.padding(length)>16;
+        if(scene.metalCamera && !qEnvironmentVariableIsSet("ORIGIN_SPATIAL_CPU") &&
+           (!largeSurface || equalizer.enabled)) {
+            if(largeSurface)gains=detail(scene,false);
+            gpuGains=spatialMetal(scene.metal,scene.width,scene.height,length,correction,tone,localTone,equalizer,gains);
+        }
+        if(!gpuGains)gains=detail(scene);
+        else gains.clear();
+        metalSpatial=bool(gpuGains);
+    }
+    const PreviewPass pass{scene.clean,gains,gpuGains,scene.width,area,edit,tone,correction,levels,
+                           target,sx,sy,overview};
     return renderMetal(scene.metal,pass,image,dest);
 #else
     return false;
 #endif
 }
 
-std::vector<float> Output::detail(const SceneBuffer &scene) const {
+std::vector<float> Output::detail(const SceneBuffer &scene,bool withEQ) const {
     if(!spatial())return {};
-    std::vector<float> y(equalizer.enabled?scene.clean.size():0);
+    std::vector<float> y(withEQ && equalizer.enabled?scene.clean.size():0);
     std::vector<float> stops(localTone.enabled()?scene.clean.size():0);
     rows(scene.height,[&](int row){
         for(int x=0;x<scene.width;++x) {
             int i=row*scene.width+x;
             const auto rgb=correction*scene.clean[i].rgb();
-            if(equalizer.enabled)y[i]=float(ap1xyz.b.dot(rgb));
+            if(!y.empty())y[i]=float(ap1xyz.b.dot(rgb));
             if(localTone.enabled())stops[i]=tone.maskStops(rgb,ap1xyz.b);
         }
     });
     int length=std::max(scene.key.raster.width(),scene.key.raster.height());
-    auto gains=equalizer.gains(std::move(y),scene.width,scene.height,length);
+    auto gains=y.empty()?std::vector<float>{}:equalizer.gains(std::move(y),scene.width,scene.height,length);
     localTone.apply(stops,scene.width,scene.height,gains,&scene.toneCache,length);
     return gains;
 }
 void RawPhoto::clearCache() const {
     QMutexLocker guard(&cacheLock);
     cache.reset();regionCache.reset();analysisCache.reset();analyzed.reset();
+#ifdef Q_OS_MACOS
+    source.reset();
+#endif
 }
 
 std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const Catalog &catalog,
@@ -385,34 +421,69 @@ std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const 
     return slot;
 }
 
-AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int target) const {
+AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int target,bool *accelerated) const {
     if(edit.autoCurve==AutoCurve::Off)return {};
     Edit upstream=edit;
     upstream.curves[1]=catalog.defaults.curves[1];
+    bool preview=false;
+#ifdef Q_OS_MACOS
+    preview=accelerated && !qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU") &&
+            !qEnvironmentVariableIsSet("ORIGIN_AUTO_CPU");
+#endif
     {
         QMutexLocker guard(&cacheLock);
-        if(analyzed && *analyzed==upstream && analyzedTarget==target)return endpoints;
+        if(analyzed && *analyzed==upstream && analyzedTarget==target && preview==analysisPreview) {
+            if(accelerated)*accelerated=analysisMetal;
+            return endpoints;
+        }
     }
-    // Fixed whole-photo analysis grid for preview, every tile and TIFF.
-    // Panning, display scaling and manual display curves cannot move anchors.
+    // Analyze one fixed whole-photo grid. The exact endpoint colors require
+    // all neighboring inputs when spatial edits are active, so use reference
+    // AP1 and gains on that grid. The visible image still uses Metal filters.
     auto grid=size();
     if(std::max(grid.width(),grid.height())>2048)grid=grid/4;
-    const auto clean=sceneBuffer(upstream,catalog,grid,{},RenderMode::Reference,true);
     const Output output(upstream,catalog,target);
+    auto mode=preview && !output.spatial()?RenderMode::Preview:RenderMode::Reference;
+    auto clean=sceneBuffer(upstream,catalog,grid,{},mode,true);
     const auto gains=output.detail(*clean);
-    std::vector<ScenePixel> codes(clean->clean.size());
-    rows(clean->height,[&](int y){
-        for(int x=0;x<clean->width;++x) {
-            const int i=y*clean->width+x;
-            auto ap1=output.scene(clean->clean[i],gains.empty()?1:gains[i]);
-            codes[i]=ScenePixel(openDrt(ap1,target));
+    const int population=int(clean->clean.size());
+    std::vector<unsigned> selected;
+    bool tails=false;
+#ifdef Q_OS_MACOS
+    if(preview) {
+        const PreviewPass pass{clean->clean,gains,{},clean->width,QRect(QPoint(),grid),upstream,
+                               output.tone,output.correction,output.levels,target,0,0,nullptr};
+        tails=autoCandidates(clean->metal,pass,selected);
+        if(!tails && clean->metalCamera)clean=sceneBuffer(upstream,catalog,grid,{},RenderMode::Reference,true);
+    }
+#endif
+    // The rank pass returns both tails plus a guard band. Evaluate those
+    // samples in original raster order for exact fractional luma ties.
+    const CameraTransform convert(*this,upstream,catalog);
+    const SceneBuffer::Sampler sampler(*this,convert,clean->key);
+    const int count=tails?int(selected.size()):population;
+    std::vector<ScenePixel> codes(count);
+    rows((count+255)/256,[&](int block){
+        for(int j=block*256;j<std::min(count,(block+1)*256);j++) {
+            const int i=tails?int(selected[j]):j;
+            auto rgb=clean->clean[i];
+            if(clean->metalCamera) {
+                bool hit=false,extended;
+                const int y=i/grid.width();
+                const Footprint row(y,size().height(),grid.height());
+                rgb=convert(sampler.at(i%grid.width(),y,row,hit),extended);
+            }
+            auto ap1=output.scene(rgb,gains.empty()?1:gains[i]);
+            codes[j]=ScenePixel(openDrt(ap1,target));
         }
     });
     AutoHistogram histogram(edit.autoCurve,target);
     for(const auto &p:codes)histogram.add(p.rgb());
     QMutexLocker guard(&cacheLock);
     analyzed=upstream;analyzedTarget=target;
-    endpoints=histogram.levels();
+    analysisPreview=preview;analysisMetal=tails;
+    if(accelerated)*accelerated=tails;
+    endpoints=histogram.levels(population);
     return endpoints;
 }
 
@@ -424,11 +495,10 @@ Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool f
 
 Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSize raster,RenderMode mode) const {
     Output output(edit,catalog,target);
-    output.levels=autoLevels(edit,catalog,target);
-    const auto clean=sceneBuffer(edit,catalog,raster,{},mode);
-    const auto gains=output.detail(*clean);
-    const int w=clean->width,h=clean->height;
     Frame frame;
+    output.levels=autoLevels(edit,catalog,target,mode==RenderMode::Preview?&frame.metalAuto:nullptr);
+    const auto clean=sceneBuffer(edit,catalog,raster,{},mode);
+    const int w=clean->width,h=clean->height;
     frame.levels=output.levels;
     frame.extensionFraction=clean->extended;frame.sensorMask=clean->mask;
     frame.pixels=QImage(w,h,QImage::Format_ARGB32);
@@ -437,12 +507,14 @@ Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSi
     const int sx=std::max(1,(w+1799)/1800),sy=std::max(1,(h+749)/750);
     const int cols=(w+sx-1)/sx;
     frame.sampleColumns=cols;
-    frame.samples.resize(cols*((h+sy-1)/sy));
     frame.metal=mode==RenderMode::Preview &&
-        output.preview(*clean,gains,frame.pixels.rect(),frame.pixels,{},sx,sy,frame.samples);
+        output.preview(*clean,frame.metalSpatial,frame.pixels.rect(),frame.pixels,{},sx,sy,&frame);
     if(clean->metalCamera && !frame.metal)
         return renderFit(edit,catalog,target,raster,RenderMode::Reference);
     frame.metalCamera=clean->metalCamera;
+    frame.metalSensor=clean->metalSensor;
+    const auto gains=frame.metal?std::vector<float>{}:output.detail(*clean);
+    if(!frame.metal)frame.samples.resize(cols*((h+sy-1)/sy));
     auto *trace=frame.samples.data();
     auto *start=frame.pixels.bits();const auto pitch=frame.pixels.bytesPerLine();
     if(!frame.metal)rows(h,[&](int y){
@@ -485,6 +557,8 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
     tile.pixels.setColorSpace(targetSpace(target));
     tile.metal=frame.metal;
     tile.metalCamera=frame.metalCamera;
+    tile.metalSensor=frame.metalSensor;
+    tile.metalSpatial=output.spatial() && frame.metal;
     QRegion missing(view.area);
     const auto old=frame.viewport;
     if(old.raster==view.raster && old.area.intersects(view.area)) {
@@ -495,6 +569,8 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
         missing-=overlap;
         tile.metal=tile.metal && frame.detail.metal;
         tile.metalCamera=tile.metalCamera && frame.detail.metalCamera;
+        tile.metalSensor=tile.metalSensor && frame.detail.metalSensor;
+        tile.metalSpatial=tile.metalSpatial && frame.detail.metalSpatial;
     }
     auto *dst=tile.pixels.bits(),*mask=tile.sensorMask.bits();
     const auto pitch=tile.pixels.bytesPerLine(),maskPitch=tile.sensorMask.bytesPerLine();
@@ -505,11 +581,13 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
         auto clean=sceneBuffer(edit,catalog,view.raster,halo,
                                tile.metalCamera?RenderMode::Preview:RenderMode::Reference);
         tile.metalCamera=tile.metalCamera && clean->metalCamera;
-        auto gains=output.detail(*clean);
+        tile.metalSensor=tile.metalSensor && clean->metalSensor;
         frame.newPixels+=part.width()*part.height();
         const auto src=part.translated(-halo.topLeft());
         const auto dest=part.topLeft()-view.area.topLeft();
-        if(tile.metal && output.preview(*clean,gains,src,tile.pixels,dest)) {
+        bool filtered=false;
+        if(tile.metal && output.preview(*clean,filtered,src,tile.pixels,dest)) {
+            tile.metalSpatial=tile.metalSpatial && filtered;
             for(int y=0;y<part.height();++y)
                 std::memcpy(tile.sensorMask.scanLine(dest.y()+y)+dest.x(),
                             clean->mask.constScanLine(src.y()+y)+src.x(),part.width());
@@ -517,9 +595,9 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
         }
         if(clean->metalCamera) {
             clean=sceneBuffer(edit,catalog,view.raster,halo);
-            gains=output.detail(*clean);
         }
-        tile.metal=tile.metalCamera=false;
+        const auto gains=output.detail(*clean);
+        tile.metal=tile.metalCamera=tile.metalSpatial=tile.metalSensor=false;
         rows(part.height(),[&](int dy){
             const int y=part.y()+dy,row=y-view.area.y();
             auto *line=reinterpret_cast<QRgb *>(dst+row*pitch);

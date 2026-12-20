@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.7.0) or use `--version`. **Open**, **Open Folder**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped. TIFF and PNG export remain available.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.8.0) or use `--version`. **Open**, **Open Folder**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped. TIFF and PNG export remain available.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or choose **Open Folder**. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. **Open Folder**, dropping one folder or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -102,13 +102,17 @@ On macOS, check **Info → Preview renderer** while viewing a RAW.
 - **Metal · scene and display** means the CPU supplied linear AP1. Both Metal paths reuse AP1 for post-conversion edits, apply spatial gains, OpenDRT and automatic and manual curves, and return scope samples. This covers Fit, zoom, newly exposed strips and Compare.
 - **CPU** is the reference renderer. Origin uses it automatically if the display pass cannot run. A camera pass failure can still leave scene and display processing on Metal.
 
-The CPU handles RAW decoding, demosaicing, highlight recovery, resampling, Shadows & Highlights masks, the frequency equalizer, whole-photo Auto Curves analysis and file exports. To compare previews against the CPU reference, launch from the project folder.
+**Reconstruction** identifies the processor used for sensor normalization, demosaicing, recovery and resampling. **Spatial filters** and **Auto Curves** appear when active. Guarded Guided and all six frequency bands can run on Metal. Surface Blur uses Metal through a radius of 16 preview pixels. If either active radius is larger, both Surface Blur masks use the CPU while the equalizer can still use Metal. Radius depends on zoom, so this readout can change when you zoom in.
+
+Histogram, waveform and vectorscope share the Metal overview samples. Auto Curves uses Metal to locate the darkest and lightest pixels and the CPU to check their exact colors. When spatial edits are active, the CPU also prepares the whole-photo analysis grid. LibRaw decoding and PNG and TIFF exports stay on CPU.
+
+To compare previews against the CPU reference, launch from the project folder.
 
 ```sh
 "build/Origin 2.app/Contents/MacOS/Origin 2" --cpu-preview
 ```
 
-The override lasts for that launch. Set `ORIGIN_PROFILE_CPU=1` to force just the camera stage to CPU. The waveform uses its own backend. See [camera conversion measurements](research/preview/camera.md) and [scene and display measurements](research/preview/metal.md).
+The override lasts for that launch. The waveform has a separate switch. See [stages 3–5, timings and individual CPU switches](research/preview/pipeline.md), [camera conversion](research/preview/camera.md) and [scene and display](research/preview/metal.md).
 
 The [viewport and Metal study](research/preview/README.md) measures first zoom, a pan and both Shadows & Highlights filters on one D3500 NEF. The whole-photo preview stays visible while zoom detail arrives. Changing an edit updates this overview for scopes. At a fixed zoom and grade, panning reuses the previous rectangle and computes exposed strips with extra context for local corrections. PNG export at a zoomed scale explicitly builds the whole image for that file. TIFF always uses the full crop. The optional local-tone Metal experiments remain separate from the app.
 
@@ -180,4 +184,4 @@ open "build/dev/Origin 2.app"
 
 ## Scope of this build
 
-Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, GPU processing for spatial filters, linear DNG and AP1/ACEScct master exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.
+Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, Metal support for large-radius Surface Blur, linear DNG and AP1/ACEScct master exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.

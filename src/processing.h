@@ -8,6 +8,8 @@
 #include <QVector3D>
 #include <array>
 #include <optional>
+#include <span>
+#include <mutex>
 
 namespace origin {
 
@@ -61,21 +63,36 @@ struct Sample {
     float x;
     std::array<float, 4> scene, display; // R, G, B and luminance in scope coordinates
 };
+struct MetalInput;
+using ScopeBins=std::array<std::array<int,256>,8>;
+struct ScopeStorage {
+    std::shared_ptr<MetalInput> buffer;
+    std::span<const Sample> values;
+    std::once_flag once;
+    ScopeBins bins{};
+    bool ready=false;
+};
 struct Viewport {
     QSize raster;  // scaled whole image, in device pixels, capped at native size
     QRect area;    // visible portion and a narrow pan margin in raster coordinates
     bool operator==(const Viewport &) const = default;
 };
 struct Rendered {
-    bool metal=false,metalCamera=false;
+    bool metal=false,metalCamera=false,metalSpatial=false,metalSensor=false;
     QImage pixels,screen,sensorMask; // output codes, sRGB presentation, clipping
 };
 struct Frame : Rendered {
+    bool metalAuto=false;
     Rendered detail;
     Viewport viewport;
     int newPixels=0;
     AutoLevels levels;
     QVector<Sample> samples;
+    std::shared_ptr<ScopeStorage> scope;
+    std::span<const Sample> scopeValues() const {
+        if(scope)return scope->values;
+        return {samples.constData(),size_t(samples.size())};
+    }
     int sampleColumns=0;
     double extensionFraction=0;
     QString error;

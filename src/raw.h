@@ -52,14 +52,19 @@ struct RawPhoto {
     QJsonObject exportTiff(const QString &output,const Edit &edit,const Catalog &catalog,int target) const;
     void clearCache() const;
 private:
+    friend struct SceneBuffer;
+#ifdef Q_OS_MACOS
+    mutable std::shared_ptr<struct SensorSource> source;
+#endif
     std::shared_ptr<const SceneBuffer> sceneBuffer(const Edit &,const Catalog &,QSize raster,
                                                    QRect area={},RenderMode mode=RenderMode::Reference,
                                                    bool analysis=false) const;
-    AutoLevels autoLevels(const Edit &,const Catalog &,int target) const;
+    AutoLevels autoLevels(const Edit &,const Catalog &,int target,bool *accelerated=nullptr) const;
     mutable QMutex cacheLock;
     mutable std::shared_ptr<const SceneBuffer> cache,regionCache,analysisCache;
     mutable std::optional<Edit> analyzed;
     mutable int analyzedTarget=-1;
     mutable AutoLevels endpoints;
+    mutable bool analysisPreview=false,analysisMetal=false;
 };
 }

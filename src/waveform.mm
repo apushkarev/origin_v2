@@ -1,4 +1,5 @@
-#import <Metal/Metal.h>
+#include "metal_support.h"
+#include "scope_kernel.h"
 #include "wave_kernel.h"
 #include <QDebug>
 #include <cstring>
@@ -6,7 +7,7 @@
 namespace origin {
 namespace {
 struct MetalWave {
-    id<MTLDevice> device=MTLCreateSystemDefaultDevice();
+    id<MTLDevice> device=metal::device();
     id<MTLCommandQueue> queue=[device newCommandQueue];
     id<MTLComputePipelineState> passes[4];
     bool ready=false;
@@ -31,12 +32,12 @@ struct MetalWave {
 };
 }
 
-bool runWaveMetal(const Sample *samples,const WaveSpec &s,QImage &out) {
+bool runWaveMetal(const Frame &frame,const WaveSpec &s,QImage &out) {
     @autoreleasepool {
         static const MetalWave gpu;
         if(!gpu.ready)return false;
         NSUInteger n=s.rows*s.cols,count=s.width*s.height;
-        auto input=[gpu.device newBufferWithBytes:samples length:n*sizeof(Sample) options:MTLResourceStorageModeShared];
+        auto input=frame.scope?frame.scope->buffer->rgb:metal::copy(frame.scopeValues().data(),n*sizeof(Sample));
         auto a=[gpu.device newBufferWithLength:n*sizeof(WaveRGB) options:MTLResourceStorageModePrivate];
         auto b=[gpu.device newBufferWithLength:n*sizeof(WaveRGB) options:MTLResourceStorageModePrivate];
         auto bins=[gpu.device newBufferWithLength:count*3*sizeof(Bin) options:MTLResourceStorageModePrivate];
@@ -63,6 +64,48 @@ bool runWaveMetal(const Sample *samples,const WaveSpec &s,QImage &out) {
         [cmd waitUntilCompleted];
         if(cmd.status!=MTLCommandBufferStatusCompleted)return false;
         std::memcpy(out.bits(),rgb.contents,count*4);
+        return true;
+    }
+}
+namespace {
+struct ScopeProgram {
+    id<MTLLibrary> lib=metal::shaders({":/src/scope_kernel.h"});
+    metal::Pipeline count=metal::kernel(lib,@"distribution"),sum=metal::kernel(lib,@"mergeDistribution");
+    metal::Pipeline project=metal::kernel(lib,@"vectorBins"),color=metal::kernel(lib,@"vectorColors");
+};
+const ScopeProgram &scopeProgram() {static const ScopeProgram program;return program;}
+metal::Buffer samples(const Frame &f) {
+    if(f.scope)return f.scope->buffer->rgb;
+    return metal::copy(f.scopeValues().data(),f.scopeValues().size_bytes());
+}
+}
+
+bool runHistogramMetal(const Frame &f,ScopeBins &out) {
+    @autoreleasepool {
+        const auto &gpu=scopeProgram();
+        const ScopeParams params{int(f.scopeValues().size()),0,0,0};
+        auto shards=metal::allocate(16*sizeof(out)),result=metal::allocate(sizeof(out),true);
+        metal::Batch batch(@"Origin · scene and display histograms");
+        batch.clear(shards);
+        batch.pass(gpu.count,params,params.count,{samples(f),shards});
+        batch.pass(gpu.sum,params,2048,{shards,result});
+        if(!batch.finish())return false;
+        std::memcpy(&out,result.contents,sizeof(out));
+        return true;
+    }
+}
+
+bool runVectorMetal(const Frame &f,bool scene,int gain,QImage &out) {
+    @autoreleasepool {
+        const auto &gpu=scopeProgram();
+        const ScopeParams params{int(f.scopeValues().size()),out.width(),int(scene),gain};
+        auto input=samples(f),bins=metal::allocate(2*out.sizeInBytes()),result=metal::allocate(out.sizeInBytes(),true);
+        metal::Batch batch(@"Origin · vectorscope");
+        batch.clear(bins);
+        batch.pass(gpu.project,params,params.count,{input,bins});
+        batch.pass(gpu.color,params,size_t(out.width())*out.height(),{input,bins,result});
+        if(!batch.finish())return false;
+        std::memcpy(out.bits(),result.contents,out.sizeInBytes());
         return true;
     }
 }

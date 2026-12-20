@@ -14,19 +14,29 @@ struct ScenePixel {
 
 #ifdef Q_OS_MACOS
 struct MetalInput;
-// A mapped, shared Metal allocation. CPU reconstruction writes the sensor
-// buffer directly. Only CPU spatial masks need to read the AP1 buffer.
+// A mapped, shared Metal allocation. Both reconstruction paths can write
+// the sensor buffer. CPU spatial filters can read the AP1 buffer.
 struct MetalPixels {
     std::shared_ptr<MetalInput> buffer;
     std::span<ScenePixel> pixels;
 };
+struct SensorSource;
+struct RawPhoto;
+enum class Recovery;
+bool sampleMetal(std::shared_ptr<SensorSource> &source,const RawPhoto &raw,QSize raster,QRect area,
+                 Recovery recovery,Vec wb,const MetalPixels &dest,QImage &mask);
 MetalPixels cameraInput(size_t count);
 MetalPixels cameraToAP1(const MetalPixels &input,const std::shared_ptr<const Anchor> &anchor,
                         Vec multiplier,Matrix tint,double &extensionFraction);
 
+std::shared_ptr<MetalInput> spatialMetal(const std::shared_ptr<MetalInput> &input,int w,int h,int length,
+                                         Matrix correction,const SceneTone &tone,const LocalTone &local,
+                                         const Equalizer &eq,std::span<const float> surface);
+
 struct PreviewPass {
     std::span<const ScenePixel> input;
     std::span<const float> gains;
+    std::shared_ptr<MetalInput> gpuGains;
     int stride;
     QRect area; // relative to input, excluding filter margins
     const Edit &edit;
@@ -36,8 +46,12 @@ struct PreviewPass {
     int target;
     // Only the whole-photo pass writes scope samples.
     int sx,sy;
-    std::span<Sample> samples;
+    Frame *overview;
 };
+
+// Fixed analysis grid. Returns selected sample indices in raster order.
+bool autoCandidates(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,
+                    std::vector<unsigned> &indices);
 
 // Called from the development worker. False leaves both destinations intact.
 bool renderMetal(std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,

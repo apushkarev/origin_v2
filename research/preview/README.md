@@ -1,6 +1,6 @@
 # Origin 2 · Viewport and Metal study
 
-This study covers 0.5.0. See [scene and display in 0.6.0](metal.md) and [camera conversion in 0.7.0](camera.md) for the production renderer and timings.
+For the current renderer, see [stages 3–5 in 0.8.0](pipeline.md). Earlier measurements cover [camera conversion in 0.7.0](camera.md) and [scene and display in 0.6.0](metal.md). This study covers the original 0.5.0 experiments.
 
 **Recommendation.** Keep Surface Blur as the default while judging the look. Port Guarded Guided first for interactive local tone. A direct Surface Blur shader is short, but the cost of looking at every neighbor grows quickly with radius. The four guided passes stayed below 2 ms at every tested radius on this M3 Max. A fast CPU preview has value even before the rest of the pipeline moves to Metal.
 

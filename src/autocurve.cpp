@@ -25,14 +25,15 @@ void AutoHistogram::add(Vec rgb) {
     ++samples;
 }
 
-AutoLevels AutoHistogram::levels() const {
+AutoLevels AutoHistogram::levels(int population) const {
+    if(!population)population=samples;
     if(!samples)return {};
     auto endpoint=[&](bool upper) {
         auto at=[&](int i){return upper?bins-1-i:i;};
         Vec value;
         if(mode==AutoCurve::PerChannel) {
             for(int c=0;c<3;++c) {
-                int skip=samples/1000;
+                int skip=population/1000;
                 for(int i=0;i<bins;++i) {
                     skip-=channels[at(i)][c];
                     if(skip<0) {value[c]=double(at(i))/(bins-1);break;}
@@ -41,7 +42,7 @@ AutoLevels AutoHistogram::levels() const {
         } else {
             // Average the outer 0.1% by display luma. Fractionally include
             // a boundary bin so tied colors are independent of scan order.
-            const int count=(samples+999)/1000;
+            const int count=(population+999)/1000;
             int left=count;
             for(int i=0;i<bins && left>0;++i) {
                 const auto &b=colors[at(i)];
