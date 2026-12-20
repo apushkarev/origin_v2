@@ -9,7 +9,12 @@ QFrame#section { border-top: 1px solid #36373b; }
 QFrame#divider { background: #404146; }
 QLabel { background: transparent; }
 QLabel#brand { font-size: 20px; font-weight: 600; letter-spacing: -0.65px; }
-QLabel#filename { font-weight: 600; }
+QLabel#filename, QLabel#zoneHeading { font-weight: 600; }
+QPushButton[autoCurve=true] { background: #2d2f33; border-color: #404249; font-size: 11px; padding: 0 1px; }
+QPushButton[autoCurve=true]:hover { border-color: #858891; }
+QPushButton[autoCurve=true]:checked { background: #382f24; border-color: #af8452; color: #f3be73; }
+QLabel#autoEndpoints { color: #c2c5cb; font: 10px "Menlo", monospace; }
+QLabel#legacyTone { color: #f3be73; font-size: 11px; }
 QLabel#displayPath, QLabel#inputTypes { color: #aeb0b8; }
 QLabel#rawStatus { color: #f3be73; font-size: 11px; }
 QLabel#count { font-family: "Menlo", monospace; font-size: 10px; color: #a0a2ab; }
@@ -30,7 +35,8 @@ QPushButton#fit:checked, QPushButton#actual:checked { background: #34353a; color
 QWidget[segments=true] { background: #17181a; border-radius: 6px; }
 QPushButton[segment=true] { padding: 0 6px; color: #afb1b9; border-radius: 3px; }
 QPushButton[segment=true]:checked { background: #3a3c41; color: #f4f4f6; }
-QPushButton#scope0:checked, QPushButton#scope1:checked, QPushButton#scope2:checked { color: #f3be73; }
+QPushButton#scope0:checked, QPushButton#scope1:checked, QPushButton#scope2:checked,
+QPushButton#toneFilter0:checked, QPushButton#toneFilter1:checked { color: #f3be73; }
 QPushButton[tab=true] { border: none; border-radius: 0; padding: 0 4px; border-bottom: 2px solid transparent; }
 QPushButton[tab=true]:checked { color: #f3be73; background: transparent; border-bottom: 2px solid #f3be73; }
 QPushButton[sectionTitle=true] { text-align: left; padding: 0; font-size: 11px; letter-spacing: 0.75px; font-weight: 600; color: #bfc1c9; background: transparent; }

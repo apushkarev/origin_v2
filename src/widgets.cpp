@@ -117,7 +117,14 @@ Segments::Segments(QString key, QStringList options, int initial):group(new QBut
     select(initial);
     connect(group,&QButtonGroup::idClicked,this,&Segments::selected);
 }
-void Segments::select(int index) { group->button(index)->setChecked(true); }
+void Segments::select(int index) {
+    if(index>=0)group->button(index)->setChecked(true);
+    else if(auto *checked=group->checkedButton()) {
+        group->setExclusive(false);
+        checked->setChecked(false);
+        group->setExclusive(true);
+    }
+}
 int Segments::index() const {return group->checkedId();}
 
 QLabel *paragraph(QString html) {
@@ -202,15 +209,16 @@ SliderRow::SliderRow(QString key,const SliderSpec &s):spec(s) {
     connect(name,&QPushButton::clicked,this,&SliderRow::help);
     slider=new Track(s);
     slider->setObjectName(key);
-    slider->setAccessibleName(s.name);
+    const QString label=(key.startsWith("shadow")?"Shadows ":key.startsWith("highlight")?"Highlights ":QString())+s.name;
+    slider->setAccessibleName(label);
     slider->setCursor(Qt::SizeHorCursor);
     slider->setRange(0,qRound((s.high-s.low)/s.step));
     slider->setToolTip("Double-click to reset");
     number=new QDoubleSpinBox;
     number->setLocale(QLocale::c());
     number->setObjectName("num-"+key);
-    number->setAccessibleName(s.name+" value");
-    number->setFixedSize(62,23);
+    number->setAccessibleName(label+" value");
+    number->setFixedSize(s.unit.isEmpty()?62:70,23);
     number->setDecimals(s.step<1?2:0);
     number->setRange(s.low,s.high);
     number->setSingleStep(s.step);
@@ -218,6 +226,7 @@ SliderRow::SliderRow(QString key,const SliderSpec &s):spec(s) {
     number->setAlignment(Qt::AlignRight);
     number->setButtonSymbols(QAbstractSpinBox::NoButtons);
     if (s.track=="heat") number->setSuffix(" K");
+    else if(!s.unit.isEmpty())number->setSuffix(s.unit);
     connect(slider,&QSlider::sliderPressed,this,&SliderRow::beginEdit);
     connect(slider,&QSlider::sliderReleased,this,&SliderRow::endEdit);
     connect(slider,&QSlider::valueChanged,this,[this](int v){emit changed(spec.low+v*spec.step);});
@@ -259,18 +268,51 @@ ImageView::ImageView() {
     setMinimumSize(180,140);
     setCursor(Qt::OpenHandCursor);
 }
-void ImageView::showFrame(const QImage &image) {frame=image;restrictPan();update();}
+void ImageView::showFrame(const QImage &image,const QImage &tile,Viewport location) {
+    frame=image;detail=tile;where=location;
+    restrictPan();update();
+}
+QSize ImageView::fitPixels() const {
+    if(nativeSize.isEmpty())return {};
+    const double pad=std::min(24.,.032*std::min(width(),height()));
+    const auto s=std::min((width()-2*pad)/nativeSize.width(),(height()-2*pad)/nativeSize.height());
+    auto physical=s*devicePixelRatioF();
+    if(!fit())physical=std::min(physical,scale);
+    return QSize(std::max(1,qCeil(nativeSize.width()*physical)),std::max(1,qCeil(nativeSize.height()*physical))).boundedTo(nativeSize);
+}
+Viewport ImageView::visiblePixels() const {
+    if(fit() || nativeSize.isEmpty())return {};
+    const auto raster=(nativeSize*std::min(scale,1.)).expandedTo({1,1});
+    const auto fitSize=fitPixels();
+    if(raster.width()<=fitSize.width() && raster.height()<=fitSize.height())return {};
+    const auto r=bounds();
+    const auto piece=r.intersected(QRectF(rect())).translated(-r.topLeft());
+    const auto x=raster.width()/r.width(),y=raster.height()/r.height();
+    // Snap the requested buffer, never the gesture. Small pans see the
+    // prefetched border immediately and larger pans request whole strips.
+    constexpr int step=128,margin=24;
+    auto first=[](double p){return qFloor((p-margin)/step)*step;};
+    auto last=[](double p){return qCeil((p+margin)/step)*step-1;};
+    QRect area(QPoint(first(piece.left()*x),first(piece.top()*y)),
+               QPoint(last(piece.right()*x),last(piece.bottom()*y)));
+    return {raster,area.intersected(QRect(QPoint(),raster))};
+}
 void ImageView::setPicking(bool v) {picking=v;setCursor(v?Qt::CrossCursor:Qt::OpenHandCursor);}
 void ImageView::setGrid(bool v) {grid=v;update();}
 double ImageView::ratio() const {
     if (frame.isNull()) return 1;
     const double pad=std::min(24.,.032*std::min(width(),height()));
     auto size=nativeSize.isEmpty()?frame.size():nativeSize;
-    return fit()?std::min((width()-2*pad)/size.width(),(height()-2*pad)/size.height()):scale;
+    return fit()?std::min((width()-2*pad)/size.width(),(height()-2*pad)/size.height()):scale/devicePixelRatioF();
 }
 QRectF ImageView::bounds() const {
     QRectF r({},QSizeF(nativeSize.isEmpty()?frame.size():nativeSize)*ratio());
     r.moveCenter(QRectF(rect()).center()+pan);
+    // At native scale a half-pixel origin would mix adjacent sensor pixels.
+    if(!fit() && qFuzzyCompare(scale,1.)) {
+        const auto dpr=devicePixelRatioF();
+        r.moveTopLeft(QPointF(qRound(r.x()*dpr)/dpr,qRound(r.y()*dpr)/dpr));
+    }
     return r;
 }
 void ImageView::restrictPan() {
@@ -288,7 +330,13 @@ void ImageView::zoom(double r,QPointF anchor) {
     }
     restrictPan();update();emit zoomChanged();
 }
-void ImageView::resizeEvent(QResizeEvent *) {restrictPan();}
+void ImageView::resizeEvent(QResizeEvent *) {restrictPan();emit viewportChanged();}
+bool ImageView::event(QEvent *e) {
+    const auto changed=e->type()==QEvent::DevicePixelRatioChange;
+    const bool result=QWidget::event(e);
+    if(changed) {restrictPan();emit viewportChanged();}
+    return result;
+}
 void ImageView::paintEvent(QPaintEvent *) {
     QPainter p(this);
     p.fillRect(rect(),QColor("#131416"));
@@ -296,6 +344,11 @@ void ImageView::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::SmoothPixmapTransform,ratio()<2);
     auto r=bounds();
     p.drawImage(r,frame);
+    if(!detail.isNull() && !where.area.isEmpty()) {
+        const double dx=r.width()/where.raster.width(),dy=r.height()/where.raster.height();
+        const auto &a=where.area;
+        p.drawImage(QRectF(r.x()+a.x()*dx,r.y()+a.y()*dy,a.width()*dx,a.height()*dy),detail);
+    }
     if (grid) {
         p.setPen(QColor(255,255,255,130));
         for (int i=1;i<=2;++i) {
@@ -305,7 +358,7 @@ void ImageView::paintEvent(QPaintEvent *) {
         }
     }
 }
-void ImageView::wheelEvent(QWheelEvent *e) {zoom(ratio()*std::exp(e->angleDelta().y()*.0015),e->position());}
+void ImageView::wheelEvent(QWheelEvent *e) {zoom(pixelScale()*std::exp(e->angleDelta().y()*.0015),e->position());}
 void ImageView::mouseDoubleClickEvent(QMouseEvent *e) {if (!picking) zoom(fit()?1:0,e->position());}
 void ImageView::mousePressEvent(QMouseEvent *e) {
     if (e->button()!=Qt::LeftButton) return;
@@ -322,7 +375,11 @@ void ImageView::mouseMoveEvent(QMouseEvent *e) {
         auto pt=(e->position()-bounds().topLeft())/ratio();
         emit hovered(QPoint(int(pt.x()),int(pt.y())));
     }
-    if (!picking && e->buttons()&Qt::LeftButton) {pan=e->position()-start;restrictPan();update();}
+    if (!picking && e->buttons()&Qt::LeftButton) {
+        const auto before=pan;
+        pan=e->position()-start;restrictPan();update();
+        if(before!=pan)emit viewportChanged();
+    }
 }
 void ImageView::mouseReleaseEvent(QMouseEvent *) {setPicking(picking);}
 

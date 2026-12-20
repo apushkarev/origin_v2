@@ -95,7 +95,7 @@ Field surface(const Field &x,int w,int h,int r,double cutoff) {
 Field changes(const Trial &t,const Field &x,int w,int h,int r) {
     if(t.kind==None)return Field(x.size());
     if(t.kind==Current) {
-        SceneTone tone({{"pivot",pivot},{"shadows",100},{"highlights",-100}});
+        SceneTone tone({{"pivot",pivot},{"shadowAmount",.8},{"highlightAmount",-.8}},ToneFilter::Legacy);
         Field out=x;
         for(auto &s:out)s=std::log2(tone.gain(pivot*std::exp2(s)));
         return out;

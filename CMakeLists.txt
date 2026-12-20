@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.3.0 LANGUAGES CXX)
+project(Origin VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,8 +9,8 @@ include(CTest)
 include(cmake/LibRaw.cmake)
 
 add_library(origin_ui STATIC
-    src/edits.cpp src/edits.h
-    src/scene.cpp src/scene.h
+    src/edits.cpp src/edits.h src/autocurve.cpp src/autocurve.h
+    src/scene.cpp src/scene.h src/localtone.cpp src/localtone.h
     src/display.cpp src/display.h src/raw.cpp src/raw.h src/develop.cpp
     src/profile.cpp src/profile.h
     src/processing.cpp src/processing.h
@@ -55,12 +55,25 @@ set_target_properties(origin PROPERTIES
 )
 if(BUILD_TESTING)
     # Explicit offline experiments only. Keep source photos and renders out of application resources.
+    if(APPLE)
+        add_executable(preview_study EXCLUDE_FROM_ALL research/preview/measure.mm)
+        target_link_libraries(preview_study PRIVATE origin_ui "-framework Metal" "-framework Foundation")
+        target_compile_options(preview_study PRIVATE -fobjc-arc)
+        set_property(TARGET preview_study PROPERTY OBJCXX_STANDARD 20)
+        target_compile_definitions(preview_study PRIVATE MASKS_FILE="${CMAKE_CURRENT_SOURCE_DIR}/research/preview/masks.metal")
+    endif()
     add_executable(tone_study EXCLUDE_FROM_ALL research/shadows/study.cpp)
     target_link_libraries(tone_study PRIVATE origin_ui)
     add_executable(raw_tests tests/test_raw.cpp)
     target_link_libraries(raw_tests PRIVATE origin_ui)
     target_compile_definitions(raw_tests PRIVATE TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME camera_color COMMAND raw_tests)
+    add_executable(tone_tests tests/test_localtone.cpp)
+    target_link_libraries(tone_tests PRIVATE origin_ui)
+    add_test(NAME local_tone COMMAND tone_tests)
+    add_executable(preview_tests tests/test_preview.cpp)
+    target_link_libraries(preview_tests PRIVATE origin_ui)
+    add_test(NAME preview_and_auto COMMAND preview_tests)
     set(ORIGIN_OS1_DIR "" CACHE PATH "Optional Stylus 1 chart folder with ORF and Adobe and DxO DNGs")
     if(ORIGIN_OS1_DIR)
         add_test(NAME stylus COMMAND raw_tests --stylus "${ORIGIN_OS1_DIR}")

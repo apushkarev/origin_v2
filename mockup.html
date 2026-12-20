@@ -178,6 +178,17 @@ details[open]>summary:before{transform:rotate(45deg);margin-top:-3px}
 .numeric:hover,.numeric:focus{border-color:#52545a;color:#fff}
 #cat input:disabled{opacity:.42}
 #controls :disabled{cursor:default}
+#toneFilters{display:flex;margin:0 0 8px}
+#toneFilters button{flex:1;min-width:0;padding:0 2px;font-size:12px}
+#toneFilters button[aria-pressed="true"]{color:var(--accent)}
+#localTonePanel .slider{grid-template-columns:29% minmax(38px,1fr) 73px}
+#localTonePanel .numeric{font-size:11px}
+.zoneHeading{display:flex;gap:10px;align-items:center;font-weight:600;margin-top:6px}
+.zoneHeading span{flex:1;background:#404146;height:1px}
+#autoMethods{display:flex;gap:4px;margin:5px 0 8px;background:transparent;padding:0}
+#autoMethods button{flex:1;min-width:0;padding:0 2px;font-size:11px;background:#292b2f}
+#autoMethods button[aria-pressed="true"]{color:var(--accent);background:#423528}
+#autoLevels{margin:5px auto 10px;font:11px ui-monospace,monospace;white-space:pre;text-align:center;color:var(--sub)}
 #curvePanel summary .segments{margin-left:auto}
 #curvePanel[open] .reset{margin-left:3px}
 #curvePanel:not([open]) .segments{display:none}
@@ -435,6 +446,18 @@ dialog small{color:var(--dim);font-size:11px}
       <summary><span class="section-name">Scene tone</span><button class="icon section-help" data-help="tone" data-icon="help" title="About Scene tone"></button><button class="icon reset" data-reset="tone" title="Reset scene tone" data-icon="reset"></button></summary>
       <div class="group" id="tone"></div>
      </details>
+     <details open id="localTonePanel">
+      <summary><span class="section-name">Shadows &amp; Highlights</span><button class="icon section-help" data-help="localTone" data-icon="help" title="About Shadows &amp; Highlights"></button><button class="icon reset" data-icon="reset" data-reset="localTone" title="Reset Shadows &amp; Highlights"></button></summary>
+      <div class="group">
+       <div id="toneFilters" class="segments" role="group" aria-label="Shadows and highlights filter">
+        <button data-filter="surface">A &nbsp; Surface Blur</button><button data-filter="guarded">B &nbsp; Guarded Guided</button>
+       </div>
+       <div class="zoneHeading">Shadows<span></span><button class="icon" data-icon="reset" data-reset="shadow" title="Reset Shadows"></button></div>
+       <div id="shadow"></div>
+       <div class="zoneHeading">Highlights<span></span><button class="icon" data-icon="reset" data-reset="highlight" title="Reset Highlights"></button></div>
+       <div id="highlight"></div>
+      </div>
+     </details>
      <details open id="saturationPanel">
       <summary><span class="section-name">Saturation</span><button class="icon section-help" data-help="saturation" data-icon="help" title="About Saturation"></button><button class="icon reset" data-reset="saturation" title="Reset Saturation" data-icon="reset"></button></summary>
       <div class="group" id="saturation"></div>
@@ -449,6 +472,11 @@ dialog small{color:var(--dim);font-size:11px}
        <button class="icon reset" data-icon="reset" data-reset="curves" title="Reset current curve"></button>
       </summary>
       <div class="group">
+       <button class="setting" data-help="autoCurve">Auto curves · after OpenDRT</button>
+       <div id="autoMethods" class="segments" role="group" aria-label="Display auto curves">
+        <button data-auto="per-channel">Per Channel Contrast</button><button data-auto="dark-light">Find Dark/Light Colors</button>
+       </div>
+       <div id="autoLevels" hidden></div>
        <div class="channels line" role="group" aria-label="Curve channel"><button data-channel="0">RGB</button><button data-channel="1">Red</button><button data-channel="2">Green</button><button data-channel="3">Blue</button></div>
        <canvas id="curve" aria-label="Tone curve editor"></canvas>
       </div>
@@ -493,16 +521,19 @@ const sliderSpecs={
  placement:[['place','Profile EV',-3,3,.1,0]],
  cat:[['temp','CCT',2500,10000,10,6000,'heat'],['tint','Tint',-100,100,1,0,'tint']],
  tone:[['ev','Exposure',-4,4,.05,0],['contrast','Contrast',-100,100,1,0],['pivot','Pivot',.01,.5,.01,.18],
- ['highlights','Highlights',-100,100,1,0],['shadows','Shadows',-100,100,1,0],['whites','Whites',-100,100,1,0],['blacks','Blacks',-100,100,1,0]],
+ ['whites','Whites',-100,100,1,0],['blacks','Blacks',-100,100,1,0]],
+ shadow:[["shadowAmount","Amount",-0.8,0.8,0.01,0,""," EV"],["shadowWidth","Tonal Width",2,8,0.1,4,""," EV"],["shadowRadius","Radius",0.1,5,0.05,1,"","%"]],
+ highlight:[["highlightAmount","Amount",-0.8,0.8,0.01,0,""," EV"],["highlightWidth","Tonal Width",2,8,0.1,4,""," EV"],["highlightRadius","Radius",0.1,5,0.05,1,"","%"]],
  saturation:[["subSat","Subtractive",-100,100,1,0],["addSat","Additive",-100,100,1,0]],
  equalizer:[["eq005","0.05%",-100,100,1,0],["eq01","0.1%",-100,100,1,0],["eq05","0.5%",-100,100,1,0],["eq1","1%",-100,100,1,0],["eq2","2%",-100,100,1,0],["eq4","4%",-100,100,1,0]]
 };
 const fields=Object.values(sliderSpecs).flat(), named=Object.fromEntries(fields.map(a=>[a[0],a]));
 const defaults=Object.fromEntries(fields.map(([key,,,,,val])=>[key,val]));
 function identityCurve(){return [[0,0],[1,1]]}
-function fresh(){return {...defaults,lamp:'Sun-50',profile:'Nikon Z f',recovery:'Off',wbMode:'shot',sampledGains:null,
+function fresh(){return {...defaults,autoCurve:'off',toneFilter:'surface',lamp:'Sun-50',profile:'Nikon Z f',recovery:'Off',wbMode:'shot',sampledGains:null,
  locked:false,catOn:true,scene:Array.from({length:4},identityCurve),display:Array.from({length:4},identityCurve)}}
-const resetKeys={raw:['lamp','wbMode','sampledGains','locked','cct','rawTint','place','recovery'],cat:['catOn','temp','tint'],...Object.fromEntries(["tone","saturation","equalizer"].map(k=>[k,sliderSpecs[k].map(a=>a[0])]))};
+const resetKeys={raw:['lamp','wbMode','sampledGains','locked','cct','rawTint','place','recovery'],cat:['catOn','temp','tint'],...Object.fromEntries(["tone","shadow","highlight","saturation","equalizer"].map(k=>[k,sliderSpecs[k].map(a=>a[0])]))};
+resetKeys.localTone=['toneFilter',...resetKeys.shadow,...resetKeys.highlight];
 let gallery=[],index=0,s,tab='adjust',target=0,domain='display',channel=0,curveSpace='scene';
 let picking=false,clipping=false,skin=true,zoom=0,panX=0,panY=0;
 let curveIndex=null,loaded=false,frameRequest=0,revision=0;
@@ -583,7 +614,7 @@ function lightInfo(){
 function setSlider(key){
  const [,label,min,max,step,init,type]=named[key],v=s[key],r=$('in-'+key),n=$('num-'+key);
  r.value=v;
- n.value=type==='heat'?v+' K':key==='pivot'?v.toFixed(2):sign(v,step<1?2:0);
+ n.value=named[key][7]?v.toFixed(2)+named[key][7]:type==='heat'?v+' K':key==='pivot'?v.toFixed(2):sign(v,step<1?2:0);
  r.setAttribute('aria-valuetext',n.value);
  const left=100*(Math.min(v,init)-min)/(max-min),right=100*(Math.max(v,init)-min)/(max-min);
  r.style.setProperty('--track',type==='heat'?'linear-gradient(90deg,#609ef0,#c7d6e5 45%,#eedab1 59%,#ecaa49)':
@@ -594,7 +625,7 @@ function setSlider(key){
 function initSliders(){
  for(const [block,specs] of Object.entries(sliderSpecs)){
   for(const [k,label,lo,hi,step,zero] of specs){
-   const row=document.createElement('div'),name=(block==='cat'?'Post-conversion ':block==='planck'?'Scene light ':'')+label;
+   const row=document.createElement('div'),name=(block==='cat'?'Post-conversion ':block==='planck'?'Scene light ':block==='shadow'?'Shadows ':block==='highlight'?'Highlights ':'')+label;
    row.className='slider';
    row.innerHTML=`<button class="setting" data-help="${k}" aria-label="${name} help">${label}</button><input id="in-${k}" aria-label="${name}" type="range" min="${lo}" max="${hi}" step="${step}"><input class="numeric" type="text" inputmode="decimal" id="num-${k}" aria-label="${name} value">`;
    $(block).append(row);
@@ -633,6 +664,8 @@ function initSliders(){
  }
 }
 function sync(){
+ updateButtons('auto',s.autoCurve);
+ updateButtons('filter',s.toneFilter);
  $('wbMode').querySelector('[value=sampled]').hidden=!s.sampledGains;
  for(const k of ['profile','recovery','wbMode'])$(k).value=s[k];
  swatches();fields.forEach(a=>setSlider(a[0]));
@@ -700,13 +733,50 @@ function curveAt(points,x){
  return clamp(y0+(y1-y0)*t*t*(3-2*t)+h*t*(1-t)*((1-t)*tangent(j-1)-t*tangent(j)))
 }
 const scenePos=x=>clamp((Math.log2(Math.max(0.000703125,x)/.18)+8)/12);
-function curveTables(key){
+// The browser reference analyzes the whole encoded example before manual curves.
+function autoLevels(scene,weights){
+ const label=$('autoLevels');
+ label.hidden=s.autoCurve==='off';
+ if(label.hidden)return null;
+ const colors=s.autoCurve==='dark-light',N=4096,size=scene.length/4;
+ const totals=Array.from({length:3},()=>new Float64Array(N)),count=new Uint32Array(N);
+ const at=x=>encode[Math.min(8192,Math.round(8192*x))],bin=x=>Math.round((N-1)*x);
+ for(let j=0;j<scene.length;j+=4){
+  const r=at(scene[j]),g=at(scene[j+1]),b=at(scene[j+2]);
+  if(colors){
+   const i=bin(weights[0]*r+weights[1]*g+weights[2]*b);
+   count[i]++;totals[0][i]+=r;totals[1][i]+=g;totals[2][i]+=b;
+  }else{totals[0][bin(r)]++;totals[1][bin(g)]++;totals[2][bin(b)]++}
+ }
+ function endpoint(high){
+  return totals.map(values=>{
+   const n=Math.ceil(size*.001);
+   let skip=Math.floor(size*.001),left=n,total=0;
+   for(let j=0;j<N&&left;j++){
+    const i=high?N-1-j:j;
+    if(!colors){if((skip-=values[i])<0)return i/(N-1)}
+    else if(count[i]){
+     const take=Math.min(left,count[i]);total+=values[i]*take/count[i];left-=take;
+    }
+   }
+   return total/n;
+  })
+ }
+ const black=endpoint(false),white=endpoint(true);
+ for(let c=0;c<3;c++)if(white[c]-black[c]<.01){black[c]=0;white[c]=1}
+ const rgb=v=>v.map(x=>Math.round(x*255)).join(' ');
+ label.textContent='Black  '+rgb(black)+'     White  '+rgb(white);
+ return {black,white}
+}
+function curveTables(key,levels=null){
  const [master,...channels]=s[key];
- return channels.map(channel=>{
+ return channels.map((channel,c)=>{
   const lut=new Float32Array(8193);
   const neutral=[master,channel].every(p=>p.length===2&&p[0][1]===0&&p[1][1]===1);
   for(let i=0;i<lut.length;i++){
-   const a=i/8192,y=key==='scene'?a*3:encode[i];
+   const a=i/8192;
+   let y=key==='scene'?a*3:encode[i];
+   if(levels)y=clamp((y-levels.black[c])/(levels.white[c]-levels.black[c]));
    if(neutral){lut[i]=y;continue}
    const v=curveAt(channel,curveAt(master,key==='scene'?scenePos(y):y));
    lut[i]=key==='scene'?(v<=0?0:.18*2**(12*v-8)):v;
@@ -715,6 +785,7 @@ function curveTables(key){
  })
 }
 function toneTable(){
+ const logY=new Float32Array(16385);
  const lut=new Float32Array(16385),power=2**(s.contrast/100);
  const smooth=(a,b,x)=>{const z=clamp((x-a)/(b-a));return z*z*(3-2*z)};
  // The rendered proxy has no camera profile. Apply Profile EV before its
@@ -728,11 +799,11 @@ function toneTable(){
    const stops=Math.log2(Math.max(y/s.pivot,2**-24));
    const contrast=4*(power-1)*Math.tanh(stops/4),t=stops+contrast;
    const dark=smooth(-5.75,-2.75,t),bright=smooth(2.2,5.2,t);
-   const zone=t<0 ? -s.blacks*smooth(-10,-7,t)*(1-dark)+s.shadows*dark*(1-smooth(-2.25,0,t))
-            : s.highlights*smooth(0,1.8,t)*(1-bright)+s.whites*bright*(1-smooth(6,9,t));
+   logY[j]=clamp(Math.log2(y/.18)+contrast,-20,20);
+   const zone=t<0 ? -s.blacks*smooth(-10,-7,t)*(1-dark):s.whites*bright*(1-smooth(6,9,t));
    lut[j]=y*2**(contrast+.008*zone)/Math.max(.0001,inputY);
  }
- return lut
+ return {scale:lut,logY}
 }
 function requestRender(){
  if(!loaded||frameRequest)return;
@@ -783,19 +854,118 @@ function frequencyGains(data,m,weights){
  for(let n=0;n<delta.length;n++)delta[n]=2**clamp(delta[n],-1.5,1.5);
  return delta
 }
+// Match the RAW mask controls on the mockup's already-rendered pixels.
+const toneCache={source:null,key:'',bases:new Map()};
+function chooseFilter(id){
+ if(id!==s.toneFilter)change(()=>{s.toneFilter=id})
+}
+function guidedBase(ev,r){
+ const w=pxW,h=pxH,area=(2*r+1)**2;
+ function box(p){
+  const temp=new Float64Array(p.length),out=new Float64Array(p.length);
+  for(let y=0;y<h;++y){
+   const row=y*w;
+   let sum=0;
+   for(let i=-r;i<=r;i++)sum+=p[row+clamp(i,0,w-1)];
+   for(let x=0;x<w;++x){
+    temp[row+x]=sum;
+    sum+=p[row+Math.min(w-1,x+r+1)]-p[row+Math.max(0,x-r)];
+   }
+  }
+  for(let x=0;x<w;++x){
+   let sum=0;
+   for(let j=-r;j<=r;++j)sum+=temp[clamp(j,0,h-1)*w+x];
+   for(let y=0;y<h;++y){
+    out[y*w+x]=sum/area;
+    sum+=temp[Math.min(h-1,y+r+1)*w+x]-temp[Math.max(0,y-r)*w+x];
+   }
+  }
+  return out
+ }
+ const m=box(ev),a=box(Float64Array.from(ev,x=>x*x)),eps=.55**2;
+ for(let i=0;i<ev.length;i++){
+  const v=Math.max(0,a[i]-m[i]*m[i]);
+  a[i]=v/(v+eps/(1+(v/eps)**2));
+  m[i]*=1-a[i]
+ }
+ const slope=box(a),offset=box(m),out=new Float32Array(ev.length);
+ for(let i=0;i<ev.length;i++)out[i]=slope[i]*ev[i]+offset[i];
+ return out
+}
+function surfaceBase(ev,r){
+ // Sliding range histogram. The preview guide is bounded to −20…20 EV.
+ const w=pxW,h=pxH,step=32/1.1,bins=Math.ceil(40*step)+66;
+ const count=new Int32Array(bins),sum=new Float64Array(bins),out=new Float32Array(ev.length);
+ const index=new Uint16Array(ev.length);
+ for(let i=0;i<ev.length;++i)index[i]=32+Math.floor((ev[i]+20)*step);
+ for(let x=0;x<w;x++){
+  count.fill(0);sum.fill(0);
+  function addRow(y,d){
+   const row=clamp(y,0,h-1)*w;
+   for(let u=x-r;u<=x+r;u++){
+    const i=row+clamp(u,0,w-1),k=index[i];
+    count[k]+=d;sum[k]+=d*ev[i];
+   }
+  }
+  for(let y=-r;y<=r;y++)addRow(y,1);
+  for(let y=0;y<h;y++){
+   const i=y*w+x,m=index[i],c=ev[i];
+   let mass=0,delta=0;
+   for(let k=m-32;k<=m+32;k++)if(count[k]){
+    const d=sum[k]/count[k]-c,weight=count[k]*Math.max(0,1.1-Math.abs(d));
+    mass+=weight;delta+=weight*d
+   }
+   out[i]=c+delta/mass;
+   addRow(y-r,-1);addRow(y+r+1,1);
+  }
+ }
+ return out
+}
+function toneGains(data,matrix,weights,logY){
+ if(!s.shadowAmount&&!s.highlightAmount)return null;
+ const c=toneCache,key=JSON.stringify([matrix,weights,s.place,s.recovery,s.ev,s.contrast,s.pivot]);
+ if(data!==c.source||c.key!==key){
+  c.source=data;c.key=key;c.bases.clear();
+  c.ev=new Float32Array(pxW*pxH);
+  const [a,b,c1,d,e,f,g,h,k]=matrix,[yr,yg,yb]=weights;
+  for(let j=0;j<c.ev.length;++j){
+   const r=decode[data[4*j]],v=decode[data[4*j+1]],z=decode[data[4*j+2]];
+   const y=yr*(a*r+b*v+c1*z)+yg*(d*r+e*v+f*z)+yb*(g*r+h*v+k*z);
+   c.ev[j]=logY[clamp(Math.round(y*4096),0,16384)]
+  }
+ }
+ function base(percentage){
+  const r=Math.max(1,Math.round(Math.max(pxW,pxH)*percentage/100));
+  const id=s.toneFilter+r;
+  if(!c.bases.has(id)){
+   if(c.bases.size>=4)c.bases.delete(c.bases.keys().next().value);
+   c.bases.set(id,s.toneFilter==='guarded'?guidedBase(c.ev,r):surfaceBase(c.ev,r))
+  }
+  return c.bases.get(id)
+ }
+ const dark=s.shadowAmount&&base(s.shadowRadius),bright=s.highlightAmount&&base(s.highlightRadius);
+ const smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
+ const gain=new Float32Array(c.ev.length);
+ for(let j=0;j<gain.length;++j){
+  const a=dark?s.shadowAmount*smooth(-dark[j]/s.shadowWidth):0;
+  const b=bright?s.highlightAmount*smooth(bright[j]/s.highlightWidth):0;
+  gain[j]=2**((a+b)*smooth((c.ev[j]+10)/4))
+ }
+ return gain
+}
 function renderImage(){
  const data=input.data,dst=out.data,scene=scenePixels;
- const [mr,mg,mb]=curveTables('scene'),[dr,dg,db]=curveTables('display'),scale=toneTable();
+ const [mr,mg,mb]=curveTables('scene'),{scale,logY}=toneTable();
  const matrix=balanceMatrix(),[a,b,c,d,e,f,g,h,i]=matrix;
  const weights=target?[.22897,.69174,.07929]:[.2126,.7152,.0722],[yr,yg,yb]=weights;
- const local=frequencyGains(data,matrix,weights);
+ const local=frequencyGains(data,matrix,weights),tone=toneGains(data,matrix,weights,logY);
  const sub=s.subSat*.01,add=s.addSat*.01;
  function density(v,peak){return sub<0?v+(peak-v)*(-sub):v>0?v*(v/peak)**sub:v}
  for(let n=0;n<data.length;n+=4){
   const r=decode[data[n]],v=decode[data[n+1]],z=decode[data[n+2]];
   let R=a*r+b*v+c*z,G=d*r+e*v+f*z,B=g*r+h*v+i*z;
   const y=yr*R+yg*G+yb*B;
-  const gain=scale[Math.max(1,Math.min(16384,Math.round(y*4096)))]*(local?local[n/4]:1);
+  const gain=scale[Math.max(1,Math.min(16384,Math.round(y*4096)))]*(local?local[n/4]:1)*(tone?tone[n/4]:1);
   if(sub||add){
     const peak=Math.max(R,G,B);
     if(peak>0){
@@ -804,12 +974,13 @@ function renderImage(){
       R+=add*(R-lum);G+=add*(G-lum);B+=add*(B-lum);
     }
   }
-  const sr=scene[n]=mr[Math.max(0,Math.min(8192,Math.round(R*gain*2730.66667)))];
-  const sg=scene[n+1]=mg[Math.max(0,Math.min(8192,Math.round(G*gain*2730.66667)))];
-  const sb=scene[n+2]=mb[Math.max(0,Math.min(8192,Math.round(B*gain*2730.66667)))];
-  dst[n]=255*dr[Math.min(8192,Math.round(sr*8192))];
-  dst[n+1]=255*dg[Math.min(8192,Math.round(sg*8192))];
-  dst[n+2]=255*db[Math.min(8192,Math.round(sb*8192))];
+  scene[n]=mr[Math.max(0,Math.min(8192,Math.round(R*gain*2730.66667)))];
+  scene[n+1]=mg[Math.max(0,Math.min(8192,Math.round(G*gain*2730.66667)))];
+  scene[n+2]=mb[Math.max(0,Math.min(8192,Math.round(B*gain*2730.66667)))];
+ }
+ const tables=curveTables('display',autoLevels(scene,weights));
+ for(let n=0;n<data.length;n+=4){
+  for(let c=0;c<3;c++)dst[n+c]=255*tables[c][Math.min(8192,Math.round(scene[n+c]*8192))];
   dst[n+3]=data[n+3];
  }
  ctx.putImageData(out,0,0);
@@ -1287,6 +1458,7 @@ function showExport(){
 
 // Each help entry uses the same key as its control. Ranges come from sliderSpecs.
 const settingHelp={
+ autoCurve:{"title": "Auto curves · after OpenDRT", "text": "Choose one correction. Click it again to switch off. Both analyze the whole image in the selected display space before your manual Display curve.", "options": {"Per Channel Contrast": "Set the black and white points of each RGB channel independently, trimming 0.1% from each end. This can change the color balance.", "Find Dark/Light Colors": "Average the RGB values of the darkest and lightest 0.1% of pixels by display brightness. Use those two colors as black and white."}, "note": "Black and White show the measured input RGB points on a 0–255 scale. Midtones have no separate neutral correction. Recalculates when scene edits change. Your manual curve points are preserved."},
  profile:{
   text:'Choose the camera that captured the image. Its profile describes how the sensor responds to color under different lights.',
   note:"This preview saves your selection in the recipe. It uses an already rendered photograph, so switching profiles leaves the pixels unchanged."
@@ -1320,7 +1492,7 @@ const settingHelp={
   note:'This preview applies the gain before highlight compression. It uses rendered pixels, so it cannot show the camera profile’s color response.'
  },
  recovery:{
-  text:'Control how bright areas approach white. Use <strong>Highlights</strong> in Scene tone to fine-tune brightness in areas that still have detail.',
+  text:'Control how bright areas approach white. Use <strong>Highlights</strong> in Shadows &amp; Highlights to fine-tune brightness in areas that still have detail.',
   select:'recovery',
   options:{
    'Off':'Leave bright tones unchanged by Recovery.',
@@ -1340,12 +1512,17 @@ const settingHelp={
   text:'Fine-tune the converted image along the green–magenta axis. Move right to counter a green cast or left to counter a magenta cast.',
   note:'This works with every scene light. Zero adds no tint correction.'
  },
- tone:{"title":"Scene tone","text":"Exposure and Contrast set the overall brightness and separation. The four zone sliders apply up to 0.8 EV each with smooth transitions around the pivot.","options":{"Blacks and whites":"Set the deepest darks and brightest areas.","Shadows and highlights":"Shape a wider range of dark and light tones."},"note":"Hold Compare to check the original. Double-click a slider to restore its reset value."},
+ tone:{"title":"Scene tone","text":"Exposure sets brightness. Contrast acts around the pivot. Blacks and Whites trim the ends of the tonal range.","note":"Hold Compare to check the original. Double-click a slider to restore its reset value."},
  ev:{"text":"Adjust brightness after camera conversion and post-conversion CAT. Each additional stop doubles the linear light level before the other tone controls.","note":"This adds to Profile EV. To fine-tune brightness while keeping the camera profile input fixed, use this slider alone."},
  contrast:{"text":"Increase contrast to darken tones below the pivot and brighten tones above it. Decrease contrast to bring the two sides closer together.","note":"Contrast works on linear luminance Y in stops around the pivot. A common RGB gain preserves channel ratios."},
- pivot:{"text":"Choose the brightness that stays fixed as you adjust Contrast. The starting value of 0.18 represents middle gray in linear light.","note":"Pivot also positions the tonal zones. Zero contrast with all four zones at zero leaves brightness unchanged."},
- highlights:{"text":"Adjust a broad range of bright tones, such as a sunlit sky. Move left to darken them or right to make them brighter.","note":"Strongest at +1.8 to +2.2 stops relative to the pivot. A value of 25 changes the peak by 0.2 EV. The effect fades outside this zone."},
- shadows:{"text":"Adjust dark areas such as shaded faces or the underside of a roof. Move right to reveal more shadow detail or left to deepen it.","note":"Strongest at −2.75 to −2.25 stops relative to the pivot. A value of 25 changes the peak by 0.2 EV. The effect fades outside this zone."},
+ pivot:{"text":"Set the linear level that stays fixed for contrast. The default of 0.18 represents middle gray.","note":"Pivot also positions the Blacks and Whites trims. Shadows and Highlights use 18% gray as their reference."},
+ localTone:{"title":"Shadows & Highlights","text":"Set a nonzero Amount, then click the switch or press A or B. Both use the same controls. Only the brightness mask is filtered. One gain scales all three scene-linear channels before curves and OpenDRT.","options":{"A · Surface Blur":"Average nearby tones, giving less weight to differences up to 1.10 EV. Larger differences contribute nothing.","B · Guarded Guided":"Use a local linear fit with a 0.55 EV threshold. It follows strong edges more closely to limit halos."},"note":"Try Shadows +0.80 EV and Highlights −0.80 EV with both widths at 4 EV and both radii at 1%. Inspect bright edges at 100%. Recovery works separately on the sensor data."},
+ shadowAmount:{"title":"Shadows · Amount","text":"Raise to open shade or lower to deepen it. The effect tapers off from 6 to 10 stops below middle gray to protect black.","note":"Amount sets the maximum exposure change in stops. Zero bypasses this adjustment."},
+ shadowWidth:{"title":"Shadows · Tonal Width","text":"Set how many stops below 18% gray the local mask takes to reach full Amount. At 4 EV, a region 2 stops below gray receives half the adjustment.","note":"Smaller widths affect midtones more. Larger widths concentrate the change farther from gray."},
+ shadowRadius:{"title":"Shadows · Radius","text":"Set the neighborhood radius for the shadows mask as a percentage of the image’s long edge. At 1%, a 6000-pixel image uses a 60-pixel radius.","note":"Larger radii smooth the mask over broader areas. Check transitions and fine texture at 100%."},
+ highlightAmount:{"title":"Highlights · Amount","text":"Lower to hold back bright areas or raise to brighten them. Tone adjustments cannot recover missing sensor detail.","note":"Amount sets the maximum exposure change in stops. Zero bypasses this adjustment."},
+ highlightWidth:{"title":"Highlights · Tonal Width","text":"Set how many stops above 18% gray the local mask takes to reach full Amount. At 4 EV, a region 2 stops above gray receives half the adjustment.","note":"Smaller widths affect midtones more. Larger widths concentrate the change farther from gray."},
+ highlightRadius:{"title":"Highlights · Radius","text":"Set the neighborhood radius for the highlights mask as a percentage of the image’s long edge. At 1%, a 6000-pixel image uses a 60-pixel radius.","note":"Larger radii smooth the mask over broader areas. Check transitions and fine texture at 100%."},
  whites:{"text":"Adjust the brightest tones, such as reflections and white fabric. Move right to brighten them or left to soften them.","note":"Strongest at +5.2 to +6 stops relative to the pivot. A value of 25 changes the peak by 0.2 EV. The effect fades outside this zone."},
  blacks:{"text":"Adjust the darkest tones. Move right to deepen blacks or left to lift them. Watch the left edge of the histogram for lost separation.","note":"Strongest at −7 to −5.75 stops relative to the pivot. A value of 25 deepens the peak by 0.2 EV. The effect fades outside this zone."},
  saturation:{"title":"Saturation","text":"Adjust color in linear light before the curves. Subtractive runs first. Both controls preserve a neutral gray."},
@@ -1367,7 +1544,7 @@ const settingHelp={
 };
 function settingRange(key){
  const [,,lo,hi,step,zero,type]=named[key];
- const unit=type==='heat'?' K':key==='place'||key==='ev'?' EV':'';
+ const unit=named[key][7]|| (type==='heat'?' K':key==='place'||key==='ev'?' EV':'');
  const number=n=>String(n).replace('-','−');
  const range=number(lo)+' to '+(lo<0?'+':'')+number(hi)+unit;
  return `<dl class="help-range">
@@ -1414,7 +1591,8 @@ function bindControls(){
  all('[data-svg]').forEach(el=>el.innerHTML=svg(el.dataset.svg));
  const buttons=(key,fn)=>all('button[data-'+key+']').forEach(el=>el.onclick=e=>{e.preventDefault();fn(el.dataset[key])});
  bindSettingHelp();
- buttons('tab',selectTab);buttons('reset',resetPart);
+ buttons('tab',selectTab);buttons('reset',resetPart);buttons('filter',chooseFilter);
+ buttons('auto',mode=>change(()=>{s.autoCurve=mode===s.autoCurve?'off':mode}));
  buttons('scope',selectScope);
  buttons('domain',v=>{
    domain=v;updateButtons('domain',v);
@@ -1447,7 +1625,7 @@ function bindControls(){
   stripLeft:()=>$('thumbs').scrollBy({left:-$('thumbs').clientWidth*.67,behavior:'smooth'}),
   stripRight:()=>$('thumbs').scrollBy({left:$('thumbs').clientWidth*.67,behavior:'smooth'}),
   about:()=>dialog('Origin 2 · Interface study',`<p>Choose a <strong>Scene light</strong> in Conversion Settings and use the white balance picker on a neutral patch. Click the light readout for its spectrum.</p><p>Click a setting name for help. Drag a slider name to adjust its value, or double-click the slider to reset it.</p><p>Hold <strong>Compare</strong> to see the original photo and its scopes. Release to return to your edits.</p>
-   <dl><dt>Change photo</dt><dd>← / →</dd><dt>Compare</dt><dd>Hold Y</dd><dt>Filmstrip</dt><dd>F</dd><dt>WB picker</dt><dd>W</dd><dt>Clipping / Grid</dt><dd>J / G</dd><dt>Fit / zoom</dt><dd>0 / − / +</dd><dt>Reset a slider</dt><dd>Double-click</dd></dl>
+   <dl><dt>Change photo</dt><dd>← / →</dd><dt>Compare</dt><dd>Hold Y</dd><dt>Surface Blur / Guarded Guided</dt><dd>A / B</dd><dt>Filmstrip</dt><dd>F</dd><dt>WB picker</dt><dd>W</dd><dt>Clipping / Grid</dt><dd>J / G</dd><dt>Fit / zoom</dt><dd>0 / − / +</dd><dt>Reset a slider</dt><dd>Double-click</dd></dl>
    <p>The bundled OpenDRT previews and illuminant spectra come from your local research collection. Image adjustments, recovery and scene readings are illustrative. Edits stay in memory until the window closes. Save a recipe to keep a record.</p>`)
  };
  for(const [k,fn] of Object.entries(actions))if($(k))$(k).onclick=e=>{e.preventDefault();fn()};
@@ -1460,7 +1638,7 @@ function bindControls(){
  }});
  on('thumbs','scroll',stripEdges);
  on('thumbs','wheel',e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){$('thumbs').scrollLeft+=e.deltaY;e.preventDefault()}});
- for(const id of ['curvePanel','equalizerPanel'])on(id,'toggle',()=>{
+ for(const id of ['curvePanel','equalizerPanel','localTonePanel'])on(id,'toggle',()=>{
   const panel=$(id),controls=$('controls');
   if(!panel.open||tab!=='adjust')return;
   const bottom=panel.offsetTop+panel.offsetHeight;
@@ -1487,6 +1665,7 @@ function bindControls(){
    if(k==='z'||k==='o'){e.preventDefault();if(k==='o')e.shiftKey?actions.openFolder():actions.open();else historyStep(!e.shiftKey)}
    return
   }
+  if((k==='a'||k==='b')&&!e.altKey&&!e.repeat){chooseFilter(k==='a'?'surface':'guarded');return}
   if(k==='escape'){$('edits').hidden=true;setPicker(false);setCompare();return}
   if(k==='y'||(e.target===$('compare')&&(k===' '||k==='enter'))){
    e.preventDefault();if(!e.repeat)setCompare(k,true);return
@@ -1498,7 +1677,7 @@ function bindControls(){
 }
 function boot(images){
  initSliders();bindControls();images.forEach(addPhoto);
- Object.assign(gallery[0].settings,{temp:6250,tint:3,recovery:'Conservative',ev:.3,contrast:8,highlights:-24,shadows:22,whites:5,blacks:-6});
+ Object.assign(gallery[0].settings,{temp:6250,tint:3,recovery:'Conservative',ev:.3,contrast:8,highlightAmount:-.19,shadowAmount:.18,whites:5,blacks:-6});
  updateButtons('domain',domain);updateButtons('curve',curveSpace);updateButtons('channel',channel);press($('skin'),skin);setPicker(false);
  press($('film'),true);selectScope(activeScope);selectTab('adjust');loadPhoto(0);
  const sizeWatch=new ResizeObserver(()=>{fitFrame();drawScopes();drawCurve();stripEdges()});

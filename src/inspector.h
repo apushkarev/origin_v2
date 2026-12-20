@@ -31,13 +31,16 @@ private:
     LightGrid *swatches;
     QPushButton *lock,*spectrum,*bypass,*picker;
     QMap<QString, SliderRow *> controls;
-    Segments *space,*channel;
+    Segments *space,*channel,*toneFilter;
+    QLabel *legacyTone;
     CurveEditor *curve;
-    QLabel *info,*pixel;
+    QLabel *info,*pixel,*endpoints;
+    QPushButton *perChannel,*darkLight;
     QVBoxLayout *section(QString key,bool open=true);
     void setting(QVBoxLayout *v,QString key,QString label,QWidget *widget);
     void addSliders(QVBoxLayout *v,QString section);
     void conversion();
+    void localTone();
     void curves();
     void refreshCurve();
     void showHelp(QString key);

@@ -51,7 +51,10 @@ class ImageView : public QWidget {
     Q_OBJECT
 public:
     ImageView();
-    void showFrame(const QImage &image);
+    void showFrame(const QImage &image,const QImage &detail={},Viewport where={});
+    QSize fitPixels() const;
+    Viewport visiblePixels() const;
+    double pixelScale() const {return ratio()*devicePixelRatioF();}
     void setNativeSize(QSize size) {nativeSize=size;}
     void setPicking(bool value);
     void setGrid(bool value);
@@ -63,6 +66,7 @@ signals:
     void sample(QPoint pos);
     void hovered(QPoint pos);
     void zoomChanged();
+    void viewportChanged();
 protected:
     void paintEvent(QPaintEvent *) override;
     void wheelEvent(QWheelEvent *) override;
@@ -72,7 +76,9 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *) override;
     void resizeEvent(QResizeEvent *) override;
 private:
-    QImage frame;
+    QImage frame,detail;
+    Viewport where;
+    bool event(QEvent *event) override;
     QSize nativeSize;
     double scale=0;
     bool picking=false, grid=false;

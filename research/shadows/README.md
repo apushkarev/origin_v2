@@ -1,8 +1,17 @@
 # Local shadows and highlights
 
-[Open the offline comparison](../../build/research/shadows-highlights.html) to inspect four RAW photos, switch the matching rule, and test the mask width on a ramp. This is an offline experiment. Origin 0.3.0 keeps its existing shadows and highlights.
+[Open the offline comparison](../../build/research/shadows-highlights.html) to inspect four RAW photos, switch the matching rule, and test the mask width on a ramp. The comparison uses Origin 0.3.0 for the fixed-zone baseline. The [native controls](../../README.md#shadows--highlights) in 0.4.0 implement Surface 1.10 and the guarded guided filter. The browser mockup works on rendered examples.
 
-## Recommendation
+## Native implementation checks
+
+The native [local tone filters](../../src/localtone.cpp) use separate amounts, widths and radii. The default widths and radii match this study. Amounts start at zero. To reproduce the equal-amount trial, use Shadows +0.80 EV and Highlights −0.80 EV. The controls share a filter selection. Switching preserves the six settings and does not renormalize the strength to match the other method.
+
+- [Numerical tests](../../tests/test_localtone.cpp) check the two kernels against direct window sums at different radii, the gray and black anchors, a narrow-width ramp, combined EQ, cache invalidation and sidecar migration. For radii above 16 pixels Surface Blur uses a rolling histogram with 32 bins per 1.10 EV. Complete bins use the first two moments. The bins spanning the center and cutoffs use their mean. Peak gain error against direct evaluation on the 20-pixel test was 0.00012 EV. The error on other images can vary.
+- For both methods on all four photos, the mean absolute difference between the Fit preview encoded at JPEG quality 96 and the corresponding equal-amount study JPEG was below 0.0003 of one 8-bit code per channel. The test used the same in-memory settings and no sidecars. JPEG compression makes this a visual regression check.
+- A full-frame comparison on DSC_5630.NEF found a maximum difference of 0.4981 of one 8-bit code between the 100% preview and each 16-bit sRGB TIFF after dividing by 257. Preview and export use the same crop, resolution and spatial filter. The first Surface Blur render has additional cost at full resolution. Repeated A/B switches keep one alternate complete frame until another edit or view change.
+- [Window tests](../../tests/test_window.cpp) check A/B/A pixels at Fit and 100%, the two independent resets, undo, copy and paste, reopening a grade, and the compatibility notice. [RAW tests](../../tests/test_raw.cpp) exercise both TIFF paths with the EQ disabled and a combined spatial correction.
+
+## Original experiment
 
 Prototype a shadow amount and a highlight amount in EV. Give each a tonal width and radius, initially linked at 4 stops and 1% of the longer dimension. Keep the existing Blacks and Whites available as separate trims during evaluation. Estimate the correction on an edge-aware base in log₂ Y relative to 18% gray. Multiply the original linear AP1 by one exposure gain before OpenDRT. This protects channel ratios and preserves true black. The trial attenuates the correction from −6 to −10 EV, and reaches a constant gain above +4 EV. No fixed scene white is required.
 
@@ -37,4 +46,4 @@ mkdir -p build/research
 node research/shadows/report.mjs build/research/trials.json build/research/reproduced.html build/research/reproduced-metrics.json
 ```
 
-[study.cpp](study.cpp) uses Origin’s decoder, profile lookup and OpenDRT directly. The Bayer preview averages 4 × 4 blocks. The comparison uses default input scale, As shot gains, Sun-50, no recovery, and no sidecars. Full-resolution cost, preview parity and perceptual preference remain open. The direct surface blur is a numerical reference and scales quadratically with radius.
+[study.cpp](study.cpp) uses Origin’s decoder, profile lookup and OpenDRT directly. The Bayer preview averages 4 × 4 blocks. The comparison uses default input scale, As shot gains, Sun-50, no recovery, and no sidecars. The study compares previews. Full-resolution checks are reported above. Perceptual preference still needs evaluation. The direct surface blur is a numerical reference and scales quadratically with radius.

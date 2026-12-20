@@ -9,6 +9,12 @@
 
 namespace origin {
 namespace {
+bool tonePair(const Edit &a,const Edit &b) {
+    if(a.toneFilter==b.toneFilter || a.toneFilter==ToneFilter::Legacy || b.toneFilter==ToneFilter::Legacy)return false;
+    Edit other=a;
+    other.toneFilter=b.toneFilter;
+    return other==b;
+}
 // The modal operation owns its captures until the worker is finished. Widget
 // state changes only on the GUI thread, including error and cancellation paths.
 QString fileJob(QWidget *parent,const QString &label,std::function<void()> task,
@@ -149,15 +155,12 @@ Window::Window(bool gallery) {
             status->setText("Development failed");
             QMessageBox::warning(this,"Development failed",next.edited.error);return;
         }
+        const auto &p=photos[index];
+        if(previewEdit && tonePair(*previewEdit,p.edit))alternateTone=std::move(preview);
+        else alternateTone={};
         preview=std::move(next.edited);
-        if(!next.reference.pixels.isNull())fullOriginal=std::move(next.reference);
-        if(photos[index].raw) {
-            if(full && photos[index].edit==photos[index].raw->defaults(data))fullOriginal=preview;
-            describeRaw();
-        }
-        exportButton->setEnabled(true);
-        present();
-        emit rendered();
+        if(!next.reference.pixels.isNull())original=std::move(next.reference);
+        finishPreview();
     });
     // Finder sends one QFileOpenEvent per file, including to a running app.
     openBatch.setSingleShot(true);
@@ -181,8 +184,8 @@ Window::Window(bool gallery) {
         photo.base=photo.edit=data.defaults;
         if(photos.isEmpty()) {
             photo.edit.recovery="Conservative";
-            photo.edit.values.insert({{"temp",6250},{"tint",3},{"ev",.3},{"contrast",8},{"highlights",-24},
-                                      {"shadows",22},{"whites",5},{"blacks",-6}});
+            photo.edit.values.insert({{"temp",6250},{"tint",3},{"ev",.3},{"contrast",8},{"highlightAmount",-.19},
+                                      {"shadowAmount",.18},{"whites",5},{"blacks",-6}});
         }
         addPhoto(photo,photo.load(0));
     }
@@ -338,21 +341,27 @@ QWidget *Window::viewer() {
     auto *plus=button("plus",{},"plus","Zoom in");
     fit=button("fit","Fit");fit->setCheckable(true);
     actual=button("actual","100%");actual->setCheckable(true);
-    connect(minus,&QPushButton::clicked,this,[this]{view->zoom(view->ratio()/1.25);});
-    connect(plus,&QPushButton::clicked,this,[this]{view->zoom(view->ratio()*1.25);});
+    connect(minus,&QPushButton::clicked,this,[this]{view->zoom(view->pixelScale()/1.25);});
+    connect(plus,&QPushButton::clicked,this,[this]{view->zoom(view->pixelScale()*1.25);});
     connect(fit,&QPushButton::clicked,this,[this]{view->zoom(0);});
     connect(actual,&QPushButton::clicked,this,[this]{view->zoom(1);});
     connect(view,&ImageView::zoomChanged,this,[this]{
         fit->setChecked(view->fit());
-        actual->setChecked(!view->fit() && qFuzzyCompare(view->ratio(),1.));
-        if(index>=0 && photos[index].raw) {
-            bool requested=!view->fit() && view->ratio()>.25;
-            if(requested!=full) {
-                full=requested;
-                if(!full)fullOriginal={};
-                requestRender();
-            }
-        }
+        actual->setChecked(!view->fit() && qFuzzyCompare(view->pixelScale(),1.));
+        if(index>=0 && photos[index].raw && !preview.pixels.isNull())requestRender();
+    });
+    viewportTimer.setSingleShot(true);
+    viewportTimer.setInterval(24);
+    connect(view,&ImageView::viewportChanged,this,[this]{
+        if(index>=0 && photos[index].raw && !original.pixels.isNull() && !viewportTimer.isActive())
+            viewportTimer.start();
+    });
+    connect(&viewportTimer,&QTimer::timeout,this,[this]{
+        if(index<0 || !photos[index].raw)return;
+        // Let an in-flight strip land during a long drag. The next request
+        // will reuse its overlap and read the latest pointer position.
+        if(rendering) {viewportTimer.start();return;}
+        if(preview.pixels.size()!=view->fitPixels() || preview.viewport!=view->visiblePixels())requestRender();
     });
     line->addWidget(minus);line->addWidget(fit);line->addWidget(actual);line->addWidget(plus);
     line->addStretch();line->addSpacing(74);
@@ -495,8 +504,7 @@ void Window::select(int n,bool preserve) {
         auto &old=photos[index];
         old.raw.reset();old.initial={};old.initialTarget=-1;
     }
-    if(jump || reframed)full=false;
-    fullOriginal={};displayClip=false;
+    viewportTimer.stop();displayClip=false;
     if(!preserve) {selected={n};anchor=n;}
     index=n;input=source;
     welcome->hide();workspace->show();output->setEnabled(true);
@@ -530,7 +538,7 @@ void Window::select(int n,bool preserve) {
     pick(false);
     mouseHeld=keyHeld=grouping=grouped=false;
     original=p.raw?p.initial:origin::render(input,data,data.defaults,target,true);
-    preview={};
+    preview={};previewEdit.reset();alternateTone={};
     if(jump || reframed)view->zoom(0);
     present();
     sync();
@@ -609,22 +617,54 @@ void Window::inspect(QPoint pos) {
         .arg(clipped?(r.linear?"Clipped input channel":"Clipped sensor contributor"):"Before WB and exposure"));
 }
 
+void Window::finishPreview() {
+    const auto &p=photos[index];
+    previewEdit=p.edit;
+    if(p.raw) {
+        describeRaw();
+    }
+    exportButton->setEnabled(true);
+    present();
+    emit rendered();
+}
+
 void Window::requestRender() {
+    viewportTimer.stop();
     exportButton->setEnabled(false);
     if (rendering) {dirty=true;return;}
-    rendering=true;dirty=false;
-    // Immutable, implicitly shared inputs. Drop superseded frames on completion.
+    dirty=false;
     const auto &p=photos[index];
+    const auto fitSize=view->fitPixels();
+    const auto visible=view->visiblePixels();
+    auto matches=[&](const Frame &f){
+        return !p.raw || (f.pixels.size()==fitSize && f.viewport==visible);
+    };
+    const bool same=previewEdit && p.edit==*previewEdit;
+    if(same && matches(preview)) {finishPreview();return;}
+    // Never swap a partial render. The pair is invalidated by a photo,
+    // target, framing or resolution change, and by any other edit.
+    if(!alternateTone.pixels.isNull() && matches(alternateTone) && previewEdit && tonePair(*previewEdit,p.edit)) {
+        std::swap(preview,alternateTone);
+        finishPreview();
+        return;
+    }
+    alternateTone={};
+    rendering=true;
+    // Immutable, implicitly shared inputs. Drop superseded frames on completion.
     if(p.raw) {
-        const bool reset=p.edit==p.raw->defaults(data);
-        const auto base=reset?(full?fullOriginal:original):Frame{};
-        const bool needReference=full && !reset && fullOriginal.pixels.isNull();
-        if(full && base.pixels.isNull())status->setText("Developing full resolution…");
-        watcher.setFuture(QtConcurrent::run([raw=p.raw,catalog=data,settings=p.edit,space=target,one=full,base,needReference]{
+        if(!visible.area.isEmpty() && visible.raster!=preview.viewport.raster)status->setText("Developing visible area…");
+        watcher.setFuture(QtConcurrent::run([raw=p.raw,catalog=data,settings=p.edit,space=target,
+                                            fitSize,visible,base=original,reuse=same?preview:Frame{}]{
             RenderResult result;
             try {
-                if(needReference)result.reference=raw->render(raw->defaults(catalog),catalog,space,true);
-                result.edited=base.pixels.isNull()?raw->render(settings,catalog,space,one):base;
+                auto update=[&](Frame f,const Edit &grade){
+                    if(f.pixels.size()!=fitSize)f=raw->renderFit(grade,catalog,space,fitSize);
+                    raw->refine(f,grade,catalog,space,visible);
+                    return f;
+                };
+                const auto defaults=raw->defaults(catalog);
+                result.reference=update(base,defaults);
+                result.edited=settings==defaults?result.reference:update(reuse,settings);
             } catch(const std::exception &ex) {result.edited.error=QString::fromUtf8(ex.what());}
             return result;
         }));
@@ -638,24 +678,23 @@ void Window::requestRender() {
 void Window::present() {
     bool held=mouseHeld||keyHeld;
     compare->setText(held?"Original":"Compare");
-    const auto &base=full&&!fullOriginal.pixels.isNull()?fullOriginal:original;
-    const auto &frame=held || preview.pixels.isNull()?base:preview;
-    QImage shown=frame.screen;
+    const auto &frame=held || preview.pixels.isNull()?original:preview;
     status->clear();
-    if(clip->isChecked()) {
-        status->setText(displayClip || frame.sensorMask.isNull()?"Display clipping":
-                        QString(photos[index].raw->linear?"File · %1 clipped":"Sensor · %1 clipped").arg(photos[index].raw->clipped));
-        if(displayClip || frame.sensorMask.isNull())shown=clippingOverlay(frame);
-        else if(photos[index].raw->clipped) {
-            shown=shown.convertToFormat(QImage::Format_ARGB32);
-            for(int y=0;y<shown.height();++y) {
-                auto *line=reinterpret_cast<QRgb *>(shown.scanLine(y));
-                auto *mask=frame.sensorMask.constScanLine(y);
-                for(int x=0;x<shown.width();++x)if(mask[x])line[x]=qRgb(255,51,69);
-            }
+    if(clip->isChecked())status->setText(displayClip || frame.sensorMask.isNull()?"Display clipping":
+        QString(photos[index].raw->linear?"File · %1 clipped":"Sensor · %1 clipped").arg(photos[index].raw->clipped));
+    auto overlay=[this](const Rendered &image){
+        if(!clip->isChecked() || image.screen.isNull())return image.screen;
+        if(displayClip || image.sensorMask.isNull())return clippingOverlay(image);
+        if(!photos[index].raw->clipped)return image.screen;
+        auto shown=image.screen.convertToFormat(QImage::Format_ARGB32);
+        for(int y=0;y<shown.height();++y) {
+            auto *line=reinterpret_cast<QRgb *>(shown.scanLine(y));
+            auto *mask=image.sensorMask.constScanLine(y);
+            for(int x=0;x<shown.width();++x)if(mask[x])line[x]=qRgb(255,51,69);
         }
-    }
-    view->showFrame(shown);
+        return shown;
+    };
+    view->showFrame(overlay(frame),overlay(frame.detail),frame.viewport);
     inspector->display(frame,target);
 }
 
@@ -730,6 +769,10 @@ void Window::keyPressEvent(QKeyEvent *e) {
     if(e->key()==Qt::Key_Escape) {
         keyHeld=mouseHeld=false;compare->setDown(false);pick(false);present();return;
     }
+    if(e->key()==Qt::Key_A || e->key()==Qt::Key_B) {
+        if(!e->isAutoRepeat())findChild<QPushButton *>(e->key()==Qt::Key_A?"toneFilter0":"toneFilter1")->click();
+        return;
+    }
     if(e->key()==Qt::Key_Y) {
         if (!e->isAutoRepeat()) {keyHeld=true;present();}
         return;
@@ -743,6 +786,7 @@ void Window::keyPressEvent(QKeyEvent *e) {
     if(e->key()==Qt::Key_Question) {
         showDialog(this,"Origin 2  ·  "+qApp->applicationVersion(),paragraph(
             "<b>Y</b> &nbsp; Hold to compare &nbsp; · &nbsp; <b>F</b> &nbsp; Filmstrip &nbsp; · &nbsp; <b>← →</b> &nbsp; Photos"
+            "<p><b>A</b> &nbsp; Surface Blur &nbsp; · &nbsp; <b>B</b> &nbsp; Guarded Guided &nbsp; · &nbsp; Shadows &amp; Highlights</p>"
             "<p><b>W</b> &nbsp; White balance picker &nbsp; · &nbsp; <b>H</b> &nbsp; Pan &nbsp; · &nbsp; <b>Esc</b> &nbsp; Cancel</p>"
             "<p><b>"+QKeySequence(Qt::CTRL|Qt::Key_0).toString(QKeySequence::NativeText)+"</b> &nbsp; Fit &nbsp; · &nbsp; "
             "<b>"+QKeySequence(Qt::CTRL|Qt::Key_1).toString(QKeySequence::NativeText)+"</b> &nbsp; 100% &nbsp; · &nbsp; "
@@ -905,6 +949,7 @@ QJsonObject Window::recipe() const {
         record["format"]="origin-raw-1";record["raw"]=p.raw->metadata(p.edit);
         record["display"]="OpenDRT-1.1.0-Standard-100";
     }
+    if(p.edit.autoCurve!=AutoCurve::Off)record["autoLevels"]=preview.levels.json();
     record["framing"]=int(p.framing);
     return record;
 }
@@ -915,6 +960,21 @@ bool Window::save(const QString &path,bool recipe,QString *error) const {
     for (const auto &photo:photos)
         if(!photo.sample() && QFileInfo(photo.paths.first())==QFileInfo(path))
             return fail("Choose another filename to preserve your source.");
+    // A zoomed preview only owns a detail rectangle. Materialize the whole
+    // image at that scale on explicit export, never as a side effect of pan.
+    if(!recipe && !preview.viewport.area.isEmpty()) {
+        const auto &p=photos[index];
+        *error=fileJob(exportButton,"Developing the whole PNG…",
+            [path,raw=p.raw,e=p.edit,catalog=data,t=target,size=preview.viewport.raster,record=this->recipe()]{
+                const auto image=raw->renderFit(e,catalog,t,size).pixels;
+                QSaveFile file(path);
+                if(!file.open(QIODevice::WriteOnly))origin::fail(file.errorString());
+                if(!image.save(&file,"PNG"))origin::fail("Could not write PNG data.");
+                if(!file.commit())origin::fail(file.errorString());
+                writeExportRecord(path,record);
+            });
+        return error->isEmpty();
+    }
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))return fail(file.errorString());
     if (recipe) {
@@ -936,9 +996,11 @@ void Window::exportDialog() {
     auto *type=new Segments("exportType",raw?QStringList{"16-bit TIFF","Preview PNG","Recipe JSON"}:
                                            QStringList{"Preview PNG","Recipe JSON"});
     v->addWidget(type);
+    auto pngSize=preview.viewport.area.isEmpty()?preview.pixels.size():preview.viewport.raster;
     if(raw) v->addWidget(paragraph(QString("Develop %1 × %2 pixels with OpenDRT 1.1.0 and an embedded %3 profile. "
-        "TIFF uses the selected crop at full resolution. PNG saves the current preview. Overlays are excluded.")
-        .arg(raw->size().width()).arg(raw->size().height()).arg(output->currentText())));
+        "TIFF uses the selected crop at full resolution. PNG saves the whole image at %4 × %5. Overlays are excluded.")
+        .arg(raw->size().width()).arg(raw->size().height()).arg(output->currentText())
+        .arg(pngSize.width()).arg(pngSize.height())));
     else v->addWidget(paragraph(QString("Save the edited %1 × %2 %3 preview with its color profile or save this photo’s settings. "
         "Grid and clipping overlays are excluded.").arg(input.width()).arg(input.height()).arg(output->currentText())));
     v->addWidget(paragraph("Image exports include a matching .edits.json file."));

@@ -4,18 +4,19 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.3.0) or use `--version`. **Open**, **Open Folder**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped. TIFF and PNG export remain available.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.5.0) or use `--version`. **Open**, **Open Folder**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped. TIFF and PNG export remain available.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or choose **Open Folder**. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. **Open Folder**, dropping one folder or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
 1. **Conversion Settings** starts with **As shot** white balance and **Measured daylight → Sun** for all three supplied cameras. Changing Scene light selects the color transform. As shot keeps the camera’s green-normalized gains. **Follow source** explicitly links the gains to the chosen illuminant. To reproduce DSC_9435, choose **Honeycomb 4690 K** with **Follow source**. Planckian CCT snaps to the available anchors. Click the Kelvin readout for the spectrum.
 2. **Profile EV** scales balanced input before the camera profile. Its effect stays visible. **Scene tone → Exposure** changes brightness independently after the optional post-conversion CAT. For a capture one stop low, try Profile EV +1 with Exposure at 0. Click a setting name for help, drag it to adjust, type values or double-click a slider to reset.
-3. **Fit** averages 4 × 4 blocks in linear light. Zoom above 25% for full-resolution camera RGB. Only Bayer inputs need bilinear demosaicing. **100%** maps one image pixel to one Qt logical pixel. Open **Info** and move over the image to inspect camera RGB, calibration, profile revision and clipping. The Scene and Display scope switches are independent of the curve editor.
-4. **Export** offers a full-resolution 16-bit RGB TIFF with an embedded sRGB or Display P3 profile, an 8-bit PNG of the current render, or a JSON recipe with the RAW fingerprint, gains, profile revisions and adjustments. Display overlays are excluded. TIFF uses the selected framing at full resolution. The two example renders in `build/examples` include JSON diagnostics.
+3. **Fit** renders in linear light at the physical size of the photo in the viewer, including Retina scaling, up to the camera resolution. Zooming develops the visible region with a small margin. **100%** maps one source pixel to one physical display pixel. **50%** maps two source pixels across each display pixel. Pan to reuse the overlap. Open **Info** and move over the image to inspect camera RGB, calibration, profile revision and clipping. The Scene and Display scope switches are independent of the curve editor.
+4. **Export** offers a full-resolution 16-bit RGB TIFF with an embedded sRGB or Display P3 profile, an 8-bit PNG of the whole image at the current preview scale (up to native resolution), or a JSON recipe with the RAW fingerprint, gains, profile revisions and adjustments. Display overlays are excluded. TIFF uses the selected framing at full resolution. The two example renders in `build/examples` include JSON diagnostics.
 5. Right-click a thumbnail and choose **Copy Edits**. Select the first destination, then Command-click additional photos or Shift-click a range. Right-click a selected thumbnail and choose **Paste Edits**. Each destination keeps its camera, calibration, framing and independent undo history. The current edit and framing persist across launches. Undo and redo history live only in the current session.
 
 | Shortcut | Action |
 |---|---|
+| A / B | Switch between Surface Blur and Guarded Guided with all six settings held fixed |
 | Hold Y or Compare | Original development and its scopes, release to return |
 | F, ←, → | Toggle filmstrip, previous and next photo |
 | W, H, Escape | Sample camera white balance, pan, cancel |
@@ -56,13 +57,46 @@ An image export also writes a record such as `DSC_5630-origin.tif.edits.json`. T
 
 ## Scene tone and color
 
-The [offline A/B comparison](build/research/shadows-highlights.html) tests guided and surface-blur masks against the current controls. [Study code and results](research/shadows/README.md) describe the four photos, parameter sweep and limitations. The local operators are experimental and separate from the installed developer.
+### Shadows & Highlights
 
-The [interactive zone graph and research notes](tone-zones.html) illustrate the four zones. The implementation lives in [scene.cpp](src/scene.cpp). All new controls reset to zero.
+In **Adjust → Shadows & Highlights**, choose **A · Surface Blur** or **B · Guarded Guided**. Press **A** or **B** while viewing the image to switch with the same settings. Both Amounts start at zero. To compare the [study](build/research/shadows-highlights.html) settings, try **+0.80 EV** for Shadows and **−0.80 EV** for Highlights. Keep both widths at 4 EV and both radii at 1%. Check a skyline, a shaded face or the edge of a reflection at 100%. Hold **Y** for the original development.
 
-- **RGB contrast** applies the same slope independently to each linear AP1 channel and can change saturation. **Y contrast** then adjusts luminance with a shared RGB gain to preserve channel ratios. Both respond in stops around the same exposed **Pivot**, initially 0.18. Each zone follows the contrast controls with a smooth peak and tapered edges. Positive Blacks deepens the darkest tones. Positive Shadows, Highlights and Whites lift their own regions. A 25-point change moves the peak by 0.2 EV. Full travel in either direction reaches 0.8 EV.
+| Independent control for each region | Range | Default | Effect |
+|---|---|---|---|
+| Amount | −0.80 to +0.80 EV | 0 EV | Positive lifts the region and negative darkens it. Zero bypasses that region. |
+| Tonal Width | 2 to 8 EV | 4 EV | Distance from 18% gray to full strength. At 4 EV, a region 2 stops from gray receives half the adjustment. Increase the width to protect more midtones. |
+| Radius | 0.10% to 5% | 1% | Neighborhood radius as a percentage of the longer image dimension, rounded to at least one pixel. On a 6000-pixel image, 1% gives 60 pixels. |
+
+Each region has a reset button. The section reset also selects A. The two filters share your slider settings. After the first render of each, switching can reuse both complete previews including their scopes. Changing a setting, source, display target or preview resolution clears that pair.
+
+[Local tone](src/localtone.cpp) builds masks from log₂ luminance after post-conversion CAT, exposure and both contrasts. **Surface Blur** weights neighbors down to zero at a 1.10 EV difference. **Guarded Guided** uses a self-guided linear fit with a 0.55 EV threshold and less smoothing near strong edges. Both apply one gain to linear RGB, taper the adjustment between −6 and −10 EV to protect black, and leave the upper end open. **Recovery** acts separately on clipped sensor channels.
+
+Fit estimates the effect at preview resolution. The 100% view and TIFF export use the full-resolution image. Surface Blur can take longer at large radii. Above 16 pixels it uses a sliding histogram with a small approximation at the range kernel’s three corners. See [implementation checks](research/shadows/README.md).
+
+Older sidecars with nonzero Shadows or Highlights reopen with their [fixed zones](tone-zones.html) and an inspector notice. Select A or B to carry those peak amounts into the local controls. Undo restores the earlier method. Origin saves the method and both sets of controls in source sidecars and export records.
+
+### Other scene controls
+
+- **RGB contrast** applies the same slope independently to each linear AP1 channel and can change saturation. **Y contrast** then adjusts luminance with a shared gain to preserve channel ratios. Both use the exposed **Pivot**, initially 0.18. In [Scene tone](src/scene.cpp), positive Blacks deepens the darkest tones and positive Whites lifts the brightest tones. These two trims reach ±0.8 EV at full travel.
 - **Saturation** applies Subtractive first. Increasing it holds the strongest positive channel and darkens weaker ones. Reducing it moves the channels toward the maximum. Additive then scales the distance from neutral while preserving Y. Check the display for gamut clipping with large changes.
 - **Frequency equalizer** has six overlapping controls at 0.05%, 0.1%, 0.16%, 0.3%, 0.55% and 1% of the long edge. At 6000 pixels these correspond to about 3, 6, 9.6, 18, 33 and 60 pixels. Each pyramid octave is split in two for finer spacing. The largest band tapers to zero at 2%. Judge fine detail at 100%. TIFF development uses the same full-resolution spatial correction and needs additional memory while this section is active. Fit mode estimates the effect at preview resolution. Strong settings can emphasize noise or create halos.
+
+## Auto Curves
+
+Expand **Adjust → Curves**. The two buttons above the manual controls work in the selected display space after OpenDRT. Turn on one, switch directly to the other, or click the active button to bypass. Both start off. The manual Scene and Display curves retain all their points.
+
+| Mode | How Origin sets the black and white inputs |
+| --- | --- |
+| Per Channel Contrast | Trim 0.1% of each tail of each RGB channel independently. Stretch each remaining range to fill the available codes. This can move the overall color balance. |
+| Find Dark/Light Colors | Rank pixels by display brightness and average the complete RGB colors of the darkest 0.1% and brightest 0.1%. Map those two colors to black and white. A colored light source at either extreme can tint the result. |
+
+The readout shows the input RGB values on a 0–255 scale. For analysis, Origin uses 4096 bins and a fixed whole-photo sample at one quarter of each native dimension for photos over 2048 pixels on the long edge. Smaller images use native resolution. Channels spanning less than 1% pass through unchanged. These are Origin's implementations of [Adobe's documented modes](https://helpx.adobe.com/nz/photoshop/using/making-quick-tonal-adjustments.html), using the [0.1% convention](https://helpx.adobe.com/photoshop/desktop/adjust-color/color-corrections/apply-auto-tone-auto-contrast-and-auto-color.html). There is no separate midpoint neutralization.
+
+Scene edits, framing and display target can change the levels. Pan, zoom, window size and manual Display curves leave them fixed. Display scopes, preview and TIFF include the result. The sidecar saves the mode. An active correction also records normalized endpoints in the export JSON. Pasting an edit recalculates them from the destination photo. Older edits open with Auto Curves off.
+
+## Preview performance
+
+The [viewport and Metal study](research/preview/README.md) measures first zoom, a pan and both Shadows & Highlights filters on one D3500 NEF. The whole-photo preview stays visible while zoom detail arrives. Changing an edit updates this overview for scopes. At a fixed zoom and grade, panning reuses the previous rectangle and computes exposed strips with extra context for local corrections. PNG export at a zoomed scale explicitly builds the whole image for that file. TIFF always uses the full crop. The application develops RAWs on CPU. The optional Metal study is separate from the existing GPU waveform.
 
 ## White balance, highlights and scopes
 
@@ -86,7 +120,7 @@ The [interactive zone graph and research notes](tone-zones.html) illustrate the 
 
 The [camera library](config/data/cameras/index.json) contains the supplied 56-light `Nikon D3500.ssf-profile` unchanged. It excludes the chart lamp. The separate [capture package](config/data/capture/index.json) adds Honeycomb-4690. It was generated by SSF Works from `sessions/D3500.ssf-session.json` using Adaptive PCA 4/5/4, the same 100 skin samples, held-out rows and hierarchical RBF settings. The normalized sensitivities match the supplied hash. A repeated D50 fit matched every matrix, bound and cube value. Only the supplemental lamp is added to the active library. Honeycomb is the assumed session light.
 
-[profile.cpp](src/profile.cpp) verifies the package and cube hashes, transform schema and embedded reference values. It applies NN-B, the normalized 33³ JzAzBz cube with replicated-edge Catmull–Rom interpolation, the signed range extension and D50 XYZ to AP1 transform. [develop.cpp](src/develop.cpp) caches clean float AP1 and applies post-CAT, Exposure, monotonic scene tone, local luminance gain, saturation, scene curves, [OpenDRT 1.1.0 Standard](src/display.cpp), the target transfer and display curves. A preview change after conversion reuses the clean AP1 buffer. The viewer uses an sRGB presentation copy. A tagged P3 export retains the selected P3 output. The display transform follows the local Trichromate port of Jed Smith's OpenDRT. See [third-party notices](licenses/).
+[profile.cpp](src/profile.cpp) verifies the package and cube hashes, transform schema and embedded reference values. It applies NN-B, the normalized 33³ JzAzBz cube with replicated-edge Catmull–Rom interpolation, the signed range extension and D50 XYZ to AP1 transform. [develop.cpp](src/develop.cpp) caches clean float AP1 and applies post-CAT, Exposure, RGB and Y contrast, end trims and local luminance gains, saturation, scene curves, [OpenDRT 1.1.0 Standard](src/display.cpp), the target transfer and display curves. A preview change after conversion reuses the clean AP1 buffer. The viewer uses an sRGB presentation copy. A tagged P3 export retains the selected P3 output. The display transform follows the local Trichromate port of Jed Smith's OpenDRT. See [third-party notices](licenses/).
 
 The app prefers the adjacent `config/data` library, then its embedded copy. `ORIGIN_DATA` can point to a complete alternate data directory. Use SSF Works **Install in Origin…** or **File → Install existing profile in Origin…** and verify the destination. Reopen the folder after installation. An open RAW keeps its loaded profile until reloaded.
 

@@ -75,6 +75,7 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     conversion();
     addSliders(section("adaptation"),"cat");
     addSliders(section("tone"),"tone");
+    localTone();
     addSliders(section("saturation"),"saturation");
     addSliders(section("equalizer",false),"equalizer");
     curves();
@@ -100,7 +101,14 @@ void Inspector::source(const Edit &base,bool sensor) {
 }
 void Inspector::display(const Frame &f,int t) {
     if (t!=target) {target=t;setEdit(current);}
-    frame=f;scopes->setFrame(frame);refreshCurve();
+    auto codes=[](Vec v) {
+        return QString("%1 %2 %3").arg(qRound(v.x*255)).arg(qRound(v.y*255)).arg(qRound(v.z*255));
+    };
+    endpoints->setText("Black  "+codes(f.levels.black)+"     White  "+codes(f.levels.white));
+    if(frame.pixels.cacheKey()==f.pixels.cacheKey())return;
+    frame=f;
+    frame.detail={}; // scopes always use the whole photograph
+    scopes->setFrame(frame);refreshCurve();
 }
 
 QVBoxLayout *Inspector::section(QString key,bool open) {
@@ -114,21 +122,22 @@ QVBoxLayout *Inspector::section(QString key,bool open) {
     v->setContentsMargins(18,2,18,17);
     auto *expand=button(key,{}, {},title);
     expand->setProperty("sectionTitle",true);
+    const auto caption=QString(title).replace("&","&&").toUpper();
     expand->setCheckable(true);
     expand->setAccessibleName(title);
     auto toggle=[=](bool on){
         body->setVisible(on);
-        expand->setText((on?"⌄  ":"›  ")+title.toUpper());
+        expand->setText((on?"⌄  ":"›  ")+caption);
     };
     connect(expand,&QPushButton::toggled,this,toggle);
-    if (key=="curves" || key=="equalizer") connect(expand,&QPushButton::toggled,this,[this,head](bool expanded){
+    expand->setChecked(open);toggle(open);
+    if (key=="curves" || key=="equalizer" || key=="localTone") connect(expand,&QPushButton::toggled,this,[this,head](bool expanded){
         if (!expanded) return;
         QTimer::singleShot(0,this,[this,head]{
             auto *area=findChild<QScrollArea *>("controls");
             area->verticalScrollBar()->setValue(head->y());
         });
     });
-    expand->setChecked(open);toggle(open);
     auto *help=button("help-"+key,{},"help","About "+title);
     help->setFixedWidth(20);help->setIconSize({14,14});
     connect(help,&QPushButton::clicked,this,[this,key]{showHelp(key);});
@@ -231,8 +240,75 @@ void Inspector::conversion() {
     });
 }
 
+void Inspector::localTone() {
+    auto *v=section("localTone");
+    toneFilter=new Segments("toneFilter",{"A   Surface Blur","B   Guarded Guided"});
+    toneFilter->setAccessibleName("Shadows and highlights filter");
+    toneFilter->setToolTip("Press A or B to switch filters. Set a nonzero Amount to see a difference.");
+    connect(toneFilter,&Segments::selected,this,[this](int id){
+        auto e=current;
+        e.toneFilter=id==0?ToneFilter::Surface:ToneFilter::Guarded;
+        if(e!=current)emit edited(e);
+    });
+    v->addWidget(toneFilter);
+    legacyTone=new QLabel("Saved fixed zones active. Select A or B to use local masks with these amounts.");
+    legacyTone->setObjectName("legacyTone");
+    legacyTone->setWordWrap(true);
+    legacyTone->hide();
+    v->addWidget(legacyTone);
+    for(const QString key:{"shadow","highlight"}) {
+        auto *line=row(nullptr,0,9);
+        const QString title=key=="shadow"?"Shadows":"Highlights";
+        auto *label=new QLabel(title);
+        label->setObjectName("zoneHeading");
+        auto *divider=panel("divider");
+        divider->setFixedHeight(1);
+        auto *clear=button("reset-"+key,{},"reset","Reset "+title);
+        clear->setFixedSize(22,22);
+        clear->setIconSize({13,13});
+        connect(clear,&QPushButton::clicked,this,[this,key]{reset(key);});
+        line->addWidget(label);
+        line->addWidget(divider,1);
+        line->addWidget(clear);
+        v->addSpacing(3);
+        v->addLayout(line);
+        addSliders(v,key);
+    }
+}
+
 void Inspector::curves() {
     auto *v=section("curves",false);
+    auto *autoTitle=button("help-autoCurve","Auto curves · after OpenDRT",{},"About Auto Curves");
+    autoTitle->setProperty("label",true);
+    autoTitle->setCursor(Qt::WhatsThisCursor);
+    connect(autoTitle,&QPushButton::clicked,this,[this]{showHelp("autoCurve");});
+    v->addWidget(autoTitle);
+    auto *options=row(nullptr,0,5);
+    auto option=[&](QString id,QString text,QString tip,AutoCurve mode) {
+        auto *b=button(id,text,{},tip+" Click again to switch off.");
+        b->setCheckable(true);
+        b->setProperty("autoCurve",true);
+        b->setFixedHeight(28);
+        b->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        connect(b,&QPushButton::clicked,this,[this,mode](bool on){
+            auto e=current;
+            e.autoCurve=on?mode:AutoCurve::Off;
+            emit edited(e);
+        });
+        options->addWidget(b,1);
+        return b;
+    };
+    perChannel=option("autoPerChannel","Per Channel Contrast","Stretch each RGB channel independently.",AutoCurve::PerChannel);
+    darkLight=option("autoDarkLight","Find Dark/Light Colors","Use the average colors of the darkest and brightest regions.",AutoCurve::DarkLight);
+    v->addLayout(options);
+    endpoints=new QLabel;
+    endpoints->setObjectName("autoEndpoints");
+    endpoints->setAlignment(Qt::AlignCenter);
+    endpoints->setToolTip("Input black and white points in display RGB, from 0 to 255.");
+    v->addWidget(endpoints);
+    auto *divider=panel("divider");
+    divider->setFixedHeight(1);
+    v->addSpacing(3);v->addWidget(divider);v->addSpacing(3);
     space=new Segments("curveDomain",{"Scene","Display"});
     channel=new Segments("channel",{"RGB","Red","Green","Blue"});
     v->addWidget(space);v->addWidget(channel);
@@ -253,7 +329,11 @@ void Inspector::refreshCurve() {
 }
 
 void Inspector::setEdit(const Edit &e) {
+    if(e.autoCurve!=current.autoCurve)endpoints->setText("Analyzing…");
     current=e;
+    perChannel->setChecked(e.autoCurve==AutoCurve::PerChannel);
+    darkLight->setChecked(e.autoCurve==AutoCurve::DarkLight);
+    endpoints->setVisible(e.autoCurve!=AutoCurve::Off);
     camera->setCurrentText(e.camera);
     const auto lamp=catalog.light(e);
     family->setCurrentText(lamp.group);family->setEnabled(!e.locked && !e.matrixOnly());
@@ -273,9 +353,13 @@ void Inspector::setEdit(const Edit &e) {
     spectrum->setText(lamp.id=="Honeycomb-4690"?"4690 K  ·  SPD":
         QString("%1 K  ·  %2%3").arg(qRound(lamp.cct)).arg(lamp.duv>=0?"+":"").arg(lamp.duv,0,'f',4));
     recovery->setCurrentText(e.recovery);bypass->setChecked(e.cat);
+    const bool legacy=e.toneFilter==ToneFilter::Legacy;
+    toneFilter->select(legacy?-1:e.toneFilter==ToneFilter::Surface?0:1);
+    legacyTone->setVisible(legacy);
     for (const auto &key:catalog.sections.value("planck")) controls[key]->setVisible(lamp.group=="Planckian");
     for (auto it=controls.cbegin();it!=controls.cend();++it) {
-        const bool enabled=(it.key()!="cct" || !e.locked) &&
+        const bool enabled=(!legacy || (!it.key().endsWith("Width") && !it.key().endsWith("Radius"))) &&
+            (it.key()!="cct" || !e.locked) &&
             (e.cat || (it.key()!="temp" && it.key()!="tint"));
         it.value()->updateValue(e.values[it.key()],enabled);
     }
@@ -292,7 +376,10 @@ void Inspector::reset(QString key) {
             e.locked=false;e.lamp=base.lamp;e.recovery=base.recovery;e.wb=base.wb;e.sampled.reset();
             sections={"planck","placement"};
         } else if (key=="adaptation") {e.cat=true;sections={"cat"};}
-        else sections={key};
+        else if (key=="localTone") {
+            e.toneFilter=base.toneFilter;
+            sections={"shadow","highlight"};
+        } else sections={key};
         for(const auto &section:sections)
             for(const auto &id:catalog.sections.value(section)) e.values[id]=base.values[id];
     }
@@ -354,7 +441,7 @@ void Inspector::showHelp(QString key) {
             add("<b>"+i.key()+"</b> &nbsp;"+i.value().toString());
     }
     if(catalog.sliders.contains(key)) {
-        const QString unit=s.track=="heat"?" K":key=="place" || key=="ev"?" EV":"";
+        const QString unit=s.track=="heat"?" K":key=="place" || key=="ev"?" EV":s.unit;
         add(QString("<b>%1 to %2%5</b> &nbsp;·&nbsp; Step %3%5 &nbsp;·&nbsp; Default %4%5")
             .arg(s.low).arg(s.high).arg(s.step).arg(s.reset).arg(unit));
     }

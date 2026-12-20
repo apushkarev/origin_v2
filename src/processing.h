@@ -1,5 +1,7 @@
 #pragma once
 
+#include "localtone.h"
+#include "autocurve.h"
 #include <QImage>
 #include <QJsonObject>
 #include <QMap>
@@ -20,7 +22,7 @@ struct Light {
 struct SliderSpec {
     QString name;
     double low, high, step, reset;
-    QString track;
+    QString track,unit;
 };
 
 using Curve = QList<QPointF>;
@@ -30,6 +32,8 @@ struct Edit {
     std::optional<std::array<double,3>> sampled;
     bool matrixOnly() const {return lamp=="Embedded DNG" || lamp=="LibRaw matrix";}
     bool setNeutral(double r,double g,double b);
+    AutoCurve autoCurve = AutoCurve::Off;
+    ToneFilter toneFilter = ToneFilter::Surface;
     bool locked = false, cat = true;
     std::array<std::array<Curve, 4>, 2> curves;
     bool operator==(const Edit &) const = default;
@@ -56,17 +60,26 @@ struct Sample {
     float x;
     std::array<float, 4> scene, display; // R, G, B and luminance in scope coordinates
 };
-struct Frame {
-    QImage pixels;   // target-encoded export, no overlays
-    QImage screen;   // sRGB for QWidget
+struct Viewport {
+    QSize raster;  // scaled whole image, in device pixels, capped at native size
+    QRect area;    // visible portion and a narrow pan margin in raster coordinates
+    bool operator==(const Viewport &) const = default;
+};
+struct Rendered {
+    QImage pixels,screen,sensorMask; // output codes, sRGB presentation, clipping
+};
+struct Frame : Rendered {
+    Rendered detail;
+    Viewport viewport;
+    int newPixels=0;
+    AutoLevels levels;
     QVector<Sample> samples;
     int sampleColumns=0;
-    QImage sensorMask;
     double extensionFraction=0;
     QString error;
 };
 Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int target, bool original = false);
-QImage clippingOverlay(const Frame &frame);
+QImage clippingOverlay(const Rendered &frame);
 bool pickNeutral(const QImage &image,QPoint position,Edit &edit);
 
 } // namespace origin

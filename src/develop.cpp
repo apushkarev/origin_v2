@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QSaveFile>
+#include <QRegion>
+#include <QPainter>
 #include <QtEndian>
 #include <algorithm>
 #include <atomic>
@@ -110,10 +112,14 @@ struct Output {
     const Edit &edit;
     SceneTone tone;
     Equalizer equalizer;
+    LocalTone localTone;
+    bool spatial() const {return equalizer.enabled || localTone.enabled();}
     int target;
+    AutoLevels levels;
     Matrix correction=identity;
     bool active[2][3]{};
-    Output(const Edit &e,const Catalog &data,int t):edit(e),tone(e.values),equalizer(e.values),target(t) {
+    Output(const Edit &e,const Catalog &data,int t):edit(e),tone(e.values,e.toneFilter),
+        equalizer(e.values),localTone(e.values,e.toneFilter),target(t) {
         if(e.cat && (e.values["temp"]!=6000 || e.values["tint"]!=0)) {
             double duv=data.color["whiteDuv"].toDouble();
             correction=adapt(ap1xyz,white(data,e.values["temp"],duv+e.values["tint"]*.00025),white(data,6000,duv));
@@ -136,6 +142,7 @@ struct Output {
     }
     Vec display(Vec ap1) const {
         auto out=openDrt(ap1,target);
+        if(edit.autoCurve!=AutoCurve::Off)out=levels.map(out);
         const auto &curves=edit.curves[1];
         for(int i=0;i<3;++i)if(active[1][i])out[i]=evaluate(curves[i+1],evaluate(curves[0],out[i]));
         return out;
@@ -145,11 +152,12 @@ struct InputKey {
     QString lamp;
     Vec wb;
     double ev,tint;
-    int step;
+    QSize raster;
+    QRect area;
     Recovery recovery;
     bool operator==(const InputKey &b) const {
         return lamp==b.lamp && wb.x==b.wb.x && wb.y==b.wb.y && wb.z==b.wb.z &&
-            ev==b.ev && tint==b.tint && step==b.step && recovery==b.recovery;
+            ev==b.ev && tint==b.tint && raster==b.raster && area==b.area && recovery==b.recovery;
     }
 };
 } // namespace
@@ -172,37 +180,75 @@ bool RawPhoto::pickNeutral(QPoint pos,Edit &e) const {
     return e.setNeutral(mean.x,mean.y,mean.z);
 }
 
+namespace {
+// Area-average bilinear camera samples in linear light, before the nonlinear
+// camera transform. Compute boundaries from absolute pixel indices to keep
+// identical footprints across independently rendered strips.
+struct Footprint {
+    int first,last;
+    double left,right;
+    Footprint(int i,int source,int dest) {
+        const qint64 lo=qint64(i)*source,hi=lo+source;
+        first=int(lo/dest);
+        last=int((hi-1)/dest);
+        left=1.-double(lo%dest)/dest;
+        right=double((hi-1)%dest+1)/dest;
+    }
+    double weight(int p) const {return p==first?left:p==last?right:1.;}
+};
+}
+
 struct SceneBuffer {
     InputKey key;
     int width,height;
     std::vector<Pixel> clean;
     QImage mask;
+    mutable ToneCache toneCache;
     double extended=0;
     SceneBuffer(const RawPhoto &raw,const CameraTransform &convert,InputKey k)
-        :key(k),width((raw.size().width()+k.step-1)/k.step),height((raw.size().height()+k.step-1)/k.step),
+        :key(k),width(k.area.width()),height(k.area.height()),
          clean(width*height),mask(width,height,QImage::Format_Grayscale8) {
         if(mask.isNull())fail("Could not allocate sensor mask.");
         auto *start=mask.bits();
         const auto pitch=mask.bytesPerLine();
+        const auto native=raw.size();
+        const bool direct=k.raster==native;
+        const bool quarter=4*k.raster==native;
+        std::vector<Footprint> columns;
+        if(!direct && !quarter) {
+            columns.reserve(width);
+            for(int x=0;x<width;++x)columns.emplace_back(x+k.area.x(),native.width(),k.raster.width());
+        }
+        const double norm=(double(k.raster.width())/native.width())*(double(k.raster.height())/native.height());
         std::atomic_int count=0;
         rows(height,[&](int y){
             int tally=0;
             auto *line=start+y*pitch;
+            const int gy=y+k.area.y();
+            const Footprint vertical(gy,native.height(),k.raster.height());
             for(int x=0;x<width;++x) {
+                const int gx=x+k.area.x();
                 bool hit=false,extended;
                 Vec sensor;
-                if(k.step==1)sensor=convert.read(x,y,hit);
-                else if(raw.linear) {
-                    const int right=std::min(4*x+4,raw.size().width());
-                    const int bottom=std::min(4*y+4,raw.size().height());
-                    for(int v=4*y;v<bottom;++v)for(int u=4*x;u<right;++u)
+                if(direct)sensor=convert.read(gx,gy,hit);
+                else if(!quarter) {
+                    const auto &horizontal=columns[x];
+                    for(int v=vertical.first;v<=vertical.last;++v) {
+                        Vec row;
+                        for(int u=horizontal.first;u<=horizontal.last;++u)
+                            row=row+convert.read(u,v,hit)*horizontal.weight(u);
+                        sensor=sensor+row*vertical.weight(v);
+                    }
+                    sensor=sensor*norm;
+                } else if(raw.linear) {
+                    for(int v=4*gy;v<4*gy+4;++v)for(int u=4*gx;u<4*gx+4;++u)
                         sensor=sensor+convert.read(u,v,hit);
-                    sensor=sensor*(1./((right-4*x)*(bottom-4*y)));
+                    sensor=sensor*(1./16);
                 } else {
                     // Average one R, two greens and one B per CFA cell, in linear light.
                     // Sensor flag union stays independent of either gain.
                     for(int dy=0;dy<4;++dy)for(int dx=0;dx<4;++dx) {
-                        int u=4*x+dx,v=4*y+dy;
+                        int u=4*gx+dx,v=4*gy+dy;
                         if(raw.orientation>=5)std::swap(u,v);
                         if(raw.orientation&1)u=raw.crop.width()-1-u;
                         if(raw.orientation&2)v=raw.crop.height()-1-v;
@@ -211,7 +257,7 @@ struct SceneBuffer {
                         const int c=raw.channels[site];
                         if(raw.flags[i] && k.recovery!=Recovery::Off) {
                             // Keep the same CFA footprint and trusted sites as Off.
-                            sensor[c]+=convert.read(4*x+dx,4*y+dy,hit)[c]*raw.normalizer;
+                            sensor[c]+=convert.read(4*gx+dx,4*gy+dy,hit)[c]*raw.normalizer;
                         } else {
                             hit|=raw.flags[i]!=0;
                             sensor[c]+=double(raw.pixels[i])-raw.black[site];
@@ -229,40 +275,90 @@ struct SceneBuffer {
     }
 };
 std::vector<float> Output::detail(const SceneBuffer &scene) const {
-    if(!equalizer.enabled)return {};
-    std::vector<float> y(scene.clean.size());
+    if(!spatial())return {};
+    std::vector<float> y(equalizer.enabled?scene.clean.size():0);
+    std::vector<float> stops(localTone.enabled()?scene.clean.size():0);
     rows(scene.height,[&](int row){
         for(int x=0;x<scene.width;++x) {
             int i=row*scene.width+x;
-            y[i]=float(ap1xyz.b.dot(correction*scene.clean[i].rgb()));
+            const auto rgb=correction*scene.clean[i].rgb();
+            if(equalizer.enabled)y[i]=float(ap1xyz.b.dot(rgb));
+            if(localTone.enabled())stops[i]=tone.maskStops(rgb,ap1xyz.b);
         }
     });
-    return equalizer.gains(std::move(y),scene.width,scene.height);
+    int length=std::max(scene.key.raster.width(),scene.key.raster.height());
+    auto gains=equalizer.gains(std::move(y),scene.width,scene.height,length);
+    localTone.apply(stops,scene.width,scene.height,gains,&scene.toneCache,length);
+    return gains;
 }
-void RawPhoto::clearCache() const {QMutexLocker guard(&cacheLock);cache.reset();}
+void RawPhoto::clearCache() const {
+    QMutexLocker guard(&cacheLock);
+    cache.reset();regionCache.reset();analysisCache.reset();analyzed.reset();
+}
 
-std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const Catalog &catalog,bool full) const {
+std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const Catalog &catalog,
+                                                        QSize raster,QRect area,bool analysis) const {
     const CameraTransform convert(*this,edit,catalog);
-    const int step=(full || (!linear && (size().width()%4 || size().height()%4)))?1:4;
-    const InputKey key{edit.lamp,gains(edit),edit.values["place"],edit.values["rawTint"],step,convert.recovery};
-    std::shared_ptr<const SceneBuffer> clean;
+    const bool partial=!area.isEmpty();
+    const QRect all(QPoint(),raster);
+    if(!partial)area=all;
+    if(raster.isEmpty() || raster.width()>size().width() || raster.height()>size().height() || !all.contains(area))
+        fail("Invalid preview dimensions.");
+    const InputKey key{edit.lamp,gains(edit),edit.values["place"],edit.values["rawTint"],raster,area,convert.recovery};
+    QMutexLocker guard(&cacheLock);
+    auto &slot=analysis?analysisCache:partial?regionCache:cache;
+    if(!slot || !(slot->key==key)) {
+        slot.reset();
+        slot=std::make_shared<SceneBuffer>(*this,convert,key);
+    }
+    return slot;
+}
+
+AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int target) const {
+    if(edit.autoCurve==AutoCurve::Off)return {};
+    Edit upstream=edit;
+    upstream.curves[1]=catalog.defaults.curves[1];
     {
         QMutexLocker guard(&cacheLock);
-        if(!cache || !(cache->key==key)) {
-            cache.reset();
-            cache=std::make_shared<SceneBuffer>(*this,convert,key);
-        }
-        clean=cache;
+        if(analyzed && *analyzed==upstream && analyzedTarget==target)return endpoints;
     }
-    return clean;
+    // Fixed whole-photo analysis grid for preview, every tile and TIFF.
+    // Panning, display scaling and manual display curves cannot move anchors.
+    auto grid=size();
+    if(std::max(grid.width(),grid.height())>2048)grid=grid/4;
+    const auto clean=sceneBuffer(upstream,catalog,grid,{},true);
+    const Output output(upstream,catalog,target);
+    const auto gains=output.detail(*clean);
+    std::vector<Pixel> codes(clean->clean.size());
+    rows(clean->height,[&](int y){
+        for(int x=0;x<clean->width;++x) {
+            const int i=y*clean->width+x;
+            auto ap1=output.scene(clean->clean[i],gains.empty()?1:gains[i]);
+            codes[i]=Pixel(openDrt(ap1,target));
+        }
+    });
+    AutoHistogram histogram(edit.autoCurve,target);
+    for(const auto &p:codes)histogram.add(p.rgb());
+    QMutexLocker guard(&cacheLock);
+    analyzed=upstream;analyzedTarget=target;
+    endpoints=histogram.levels();
+    return endpoints;
 }
 
+// The inexpensive import thumbnail stays independent of the viewer's size.
 Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool full) const {
-    const Output output(edit,catalog,target);
-    const auto clean=sceneBuffer(edit,catalog,full);
+    const auto native=size();
+    return renderFit(edit,catalog,target,full?native:QSize((native.width()+3)/4,(native.height()+3)/4));
+}
+
+Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSize raster) const {
+    Output output(edit,catalog,target);
+    output.levels=autoLevels(edit,catalog,target);
+    const auto clean=sceneBuffer(edit,catalog,raster);
     const auto gains=output.detail(*clean);
     const int w=clean->width,h=clean->height;
     Frame frame;
+    frame.levels=output.levels;
     frame.extensionFraction=clean->extended;frame.sensorMask=clean->mask;
     frame.pixels=QImage(w,h,QImage::Format_ARGB32);
     if(frame.pixels.isNull())fail("Could not allocate RAW preview.");
@@ -289,6 +385,63 @@ Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool f
     });
     frame.screen=target?frame.pixels.convertedToColorSpace(targetSpace(0)):frame.pixels;
     return frame;
+}
+
+// Reuse overlap in output coordinates. Only the missing strips and their
+// filter support need camera conversion. Neither a clip overlay nor a scope
+// is ever baked into these pixels.
+void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int target,Viewport view) const {
+    frame.newPixels=0;
+    if(view==frame.viewport)return;
+    if(view.area.isEmpty()) {frame.detail={};frame.viewport={};return;}
+    const QRect all(QPoint(),view.raster);
+    if(!all.contains(view.area) || view.raster.expandedTo(size())!=size())fail("Invalid zoom region.");
+    Output output(edit,catalog,target);
+    output.levels=frame.levels;
+    const int length=std::max(view.raster.width(),view.raster.height());
+    const int stride=output.equalizer.alignment(length);
+    // Two samples per reduction and one per expansion in pyramid coordinates.
+    const int pad=std::max(output.localTone.padding(length),3*(stride-1));
+    Rendered tile;
+    tile.pixels=QImage(view.area.size(),QImage::Format_ARGB32);
+    tile.sensorMask=QImage(view.area.size(),QImage::Format_Grayscale8);
+    if(tile.pixels.isNull() || tile.sensorMask.isNull())fail("Could not allocate zoom tile.");
+    tile.pixels.setColorSpace(targetSpace(target));
+    QRegion missing(view.area);
+    const auto old=frame.viewport;
+    if(old.raster==view.raster && old.area.intersects(view.area)) {
+        const auto overlap=view.area.intersected(old.area);
+        const auto offset=old.area.topLeft()-view.area.topLeft();
+        QPainter(&tile.pixels).drawImage(offset,frame.detail.pixels);
+        QPainter(&tile.sensorMask).drawImage(offset,frame.detail.sensorMask);
+        missing-=overlap;
+    }
+    auto *dst=tile.pixels.bits(),*mask=tile.sensorMask.bits();
+    const auto pitch=tile.pixels.bytesPerLine(),maskPitch=tile.sensorMask.bytesPerLine();
+    for(const QRect &part:missing) {
+        auto halo=part.adjusted(-pad,-pad,pad,pad).intersected(all);
+        halo.setLeft(halo.left()/stride*stride);
+        halo.setTop(halo.top()/stride*stride);
+        const auto clean=sceneBuffer(edit,catalog,view.raster,halo);
+        const auto gains=output.detail(*clean);
+        frame.newPixels+=part.width()*part.height();
+        rows(part.height(),[&](int dy){
+            const int y=part.y()+dy,row=y-view.area.y();
+            auto *line=reinterpret_cast<QRgb *>(dst+row*pitch);
+            auto *bits=mask+row*maskPitch;
+            const auto *sourceMask=clean->mask.constScanLine(y-halo.y());
+            for(int x=part.left();x<=part.right();++x) {
+                const int i=(y-halo.y())*clean->width+x-halo.x(),j=x-view.area.x();
+                auto ap1=output.scene(clean->clean[i],gains.empty()?1:gains[i]);
+                auto rgb=output.display(ap1);
+                line[j]=qRgb(qRound(rgb.x*255),qRound(rgb.y*255),qRound(rgb.z*255));
+                bits[j]=sourceMask[x-halo.x()];
+            }
+        });
+    }
+    tile.screen=target?tile.pixels.convertedToColorSpace(targetSpace(0)):tile.pixels;
+    frame.detail=std::move(tile);
+    frame.viewport=view;
 }
 
 namespace {
@@ -318,7 +471,8 @@ QByteArray tiffHeader(int width,int height,int target) {
 QJsonObject RawPhoto::exportTiff(const QString &dest,const Edit &edit,const Catalog &catalog,int target) const {
     if(QFileInfo(dest)==QFileInfo(path))fail("Choose a different path to protect the RAW file.");
     const CameraTransform convert(*this,edit,catalog);
-    const Output output(edit,catalog,target);
+    Output output(edit,catalog,target);
+    output.levels=autoLevels(edit,catalog,target);
     const int w=size().width(),h=size().height();
     QSaveFile file(dest);
     if(!file.open(QIODevice::WriteOnly))fail(file.errorString());
@@ -326,7 +480,7 @@ QJsonObject RawPhoto::exportTiff(const QString &dest,const Edit &edit,const Cata
     if(file.write(header)!=header.size())fail(file.errorString());
     // Spatial corrections need a full image. Use the same buffer and scale
     // as 100% preview, keeping the streaming path for non-spatial edits.
-    auto spatial=output.equalizer.enabled?sceneBuffer(edit,catalog,true):nullptr;
+    auto spatial=output.spatial()?sceneBuffer(edit,catalog,size()):nullptr;
     auto gains=spatial?output.detail(*spatial):std::vector<float>{};
     constexpr int batch=256;
     QByteArray block(qsizetype(w)*6*batch,Qt::Uninitialized);
@@ -353,6 +507,7 @@ QJsonObject RawPhoto::exportTiff(const QString &dest,const Edit &edit,const Cata
     auto report=metadata(edit);
     report["width"]=w;report["height"]=h;report["bits"]=16;
     report["rangeExtensionFraction"]=spatial?spatial->extended:double(extended)/(w*h);
+    if(edit.autoCurve!=AutoCurve::Off)report["autoLevels"]=output.levels.json();
     report["target"]=target?"Display P3":"sRGB";report["settings"]=edit.json();
     report["source"]=QFileInfo(path).fileName();
     report["framing"]=int(framing);

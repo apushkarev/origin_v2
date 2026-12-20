@@ -14,7 +14,7 @@ public:
     bool empty() const {return photos.isEmpty();}
     void openFolder(const QString &path);
     void openFiles(const QStringList &paths);
-    bool ready() const {return !rendering && !preview.pixels.isNull();}
+    bool ready() const {return !rendering && !viewportTimer.isActive() && !preview.pixels.isNull();}
     bool save(const QString &path, bool recipe, QString *error) const;
 signals:
     void rendered();
@@ -64,11 +64,15 @@ private:
     bool grouping=false,grouped=false,mouseHeld=false,keyHeld=false;
     QImage input;
     Frame original,preview;
+    // One other developed frame for instant filter comparisons.
+    Frame alternateTone;
+    std::optional<Edit> previewEdit;
+    void finishPreview();
     struct RenderResult {Frame edited,reference;};
     QFutureWatcher<RenderResult> watcher;
     bool rendering=false,dirty=false;
-    bool full=false,displayClip=false;
-    Frame fullOriginal;
+    bool displayClip=false;
+    QTimer viewportTimer;
     Inspector *inspector;
     ImageView *view;
     QLabel *name,*count,*status;

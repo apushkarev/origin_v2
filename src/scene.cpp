@@ -16,10 +16,12 @@ double contrastOffset(double stops,double slope) {
 }
 }
 
-SceneTone::SceneTone(const QMap<QString,double> &v)
+SceneTone::SceneTone(const QMap<QString,double> &v,ToneFilter filter)
     :exposure(std::exp2(v["ev"])),pivot(v["pivot"]),contrast(std::exp2(v["contrast"]/100)),
-     rgbContrast(std::exp2(v["rgbContrast"]/100)),blacks(-v["blacks"]*.008),shadows(v["shadows"]*.008),
-     highlights(v["highlights"]*.008),whites(v["whites"]*.008),
+     rgbContrast(std::exp2(v["rgbContrast"]/100)),blacks(-v["blacks"]*.008),
+     shadows(filter==ToneFilter::Legacy?v["shadowAmount"]:0.),
+     highlights(filter==ToneFilter::Legacy?v["highlightAmount"]:0.),
+     whites(v["whites"]*.008),
      add(v["addSat"]*.01),subtract(v["subSat"]*.01),
      neutral(contrast==1 && !blacks && !shadows && !highlights && !whites) {}
 
@@ -41,7 +43,7 @@ double SceneTone::gain(double luminance) const {
     return exposure*std::exp2(contrastEv+zone);
 }
 
-Vec SceneTone::apply(Vec rgb,Vec luma,double detail) const {
+Vec SceneTone::channelContrast(Vec rgb) const {
     // Both controls see exposed values at the same linear pivot. Keep
     // signed AP1 excursions, and apply exposure once in the shared gain.
     if(rgbContrast!=1) {
@@ -50,6 +52,20 @@ Vec SceneTone::apply(Vec rgb,Vec luma,double detail) const {
             rgb[c]*=std::exp2(contrastOffset(s,rgbContrast));
         }
     }
+    return rgb;
+}
+
+// Guide from exposed and contrasted AP1, before the end trims, EQ and chroma.
+// The local mask stays referenced to 18% even when the contrast pivot moves.
+float SceneTone::maskStops(Vec rgb,Vec luma) const {
+    const double y=luma.dot(channelContrast(rgb))*exposure;
+    if(y<=0)return -20;
+    const double shift=contrast==1?0:contrastOffset(std::log2(std::max(y/pivot,0x1p-24)),contrast);
+    return float(std::max(-20.,std::log2(y/.18)+shift));
+}
+
+Vec SceneTone::apply(Vec rgb,Vec luma,double detail) const {
+    rgb=channelContrast(rgb);
     return saturate(rgb*(gain(luma.dot(rgb))*detail),luma);
 }
 
@@ -110,9 +126,32 @@ struct Plane {
 };
 }
 
-std::vector<float> Equalizer::gains(std::vector<float> luminance,int width,int height) const {
+float Equalizer::weight(double size) const {
+    if(size<=scales.front())return levels.front();
+    for(size_t i=1;i<scales.size();++i)if(size<=scales[i]) {
+        double t=std::log(size/scales[i-1])/std::log(scales[i]/scales[i-1]);
+        return std::lerp(levels[i-1],levels[i],float(t));
+    }
+    // Taper the last control out over one octave instead of boosting global shading.
+    return levels.back()*float(std::max(0.,1-std::log2(size/scales.back())));
+}
+
+// Anchor downsampling to the whole image, even when developing a strip.
+// One active band needs the next coarser plane for its residual.
+int Equalizer::alignment(int longEdge) const {
+    int align=1;
+    if(enabled)for(int stride=1;stride<longEdge;stride*=2) {
+        const double spacing=100.*stride/longEdge;
+        if(spacing*std::exp2(-.25)>=2)break;
+        if(weight(spacing*std::exp2(-.25)) || weight(spacing*std::exp2(.25)))align=2*stride;
+    }
+    return align;
+}
+
+std::vector<float> Equalizer::gains(std::vector<float> luminance,int width,int height,int longEdge) const {
     if(!enabled)return {};
     if(width<1 || height<1 || luminance.size()!=size_t(width)*height)fail("Invalid equalizer plane.");
+    if(!longEdge)longEdge=std::max(width,height);
     // Log Y makes the controls independent of exposure. Guard sensor noise.
     for(auto &value:luminance)value=std::log2(std::max(value,0x1p-16f));
     std::vector<Plane> pyramid;
@@ -120,15 +159,6 @@ std::vector<float> Equalizer::gains(std::vector<float> luminance,int width,int h
     while(std::max(pyramid.back().w,pyramid.back().h)>1)
         pyramid.push_back(pyramid.back().reduce());
 
-    auto weight=[&](double size) {
-        if(size<=scales.front())return levels.front();
-        for(size_t i=1;i<scales.size();++i)if(size<=scales[i]) {
-            double t=std::log(size/scales[i-1])/std::log(scales[i]/scales[i-1]);
-            return std::lerp(levels[i-1],levels[i],float(t));
-        }
-        // Taper the last control out over one octave instead of boosting global shading.
-        return levels.back()*float(std::max(0.,1-std::log2(size/scales.back())));
-    };
     // Reconstruct just the weighted residuals. Reuse the fine plane for
     // the result. The unmodified parent is needed by the next finer octave.
     Plane delta=pyramid.back();
@@ -138,7 +168,7 @@ std::vector<float> Equalizer::gains(std::vector<float> luminance,int width,int h
         // Split each octave at half a stop in scale so adjacent controls
         // such as 0.10% and 0.16% can act separately. The extra separable
         // [1 4 1]/6 adds 1/3 pixel² variance to the current Gaussian level.
-        const double spacing=std::ldexp(100.,i)/std::max(width,height);
+        const double spacing=std::ldexp(100.,i)/longEdge;
         const float small=weight(spacing*std::exp2(-.25)),large=weight(spacing*std::exp2(.25));
         std::vector<float> middle;
         if(small!=large) {

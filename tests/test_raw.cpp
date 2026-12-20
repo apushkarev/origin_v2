@@ -20,13 +20,13 @@ void checkTone(const Catalog &data) {
     const double pivot=v["pivot"];
     for(int state=0;state<81;++state) {
         int trits=state;
-        for(auto key:{"blacks","shadows","highlights","whites"}) {
-            v[key]=((trits%3)-1)*100;
+        for(const QString key:{"blacks","shadowAmount","highlightAmount","whites"}) {
+            v[key]=((trits%3)-1)*(key.endsWith("Amount")?.8:100.);
             trits/=3;
         }
         for(int contrast:{-100,0,100}) {
             v["contrast"]=contrast;
-            SceneTone tone(v);
+            SceneTone tone(v,ToneFilter::Legacy);
             require(tone.gain(pivot)==1,"Pivot changed");
             double last=0;
             for(int i=-1200;i<=1200;++i) {
@@ -37,9 +37,9 @@ void checkTone(const Catalog &data) {
         }
     }
     for(auto [key,stop]:std::array<std::pair<QString,double>,4>{{
-        {"blacks",-6},{"shadows",-2.5},{"highlights",2},{"whites",5.5}}}) {
-        v=data.defaults.values;v[key]=100;
-        SceneTone tone(v);
+        {"blacks",-6},{"shadowAmount",-2.5},{"highlightAmount",2},{"whites",5.5}}}) {
+        v=data.defaults.values;v[key]=key.endsWith("Amount")?.8:100.;
+        SceneTone tone(v,ToneFilter::Legacy);
         double peak=std::log2(tone.gain(pivot*std::exp2(stop)));
         require(std::abs(peak-(key=="blacks"?-.8:.8))<1.e-10,"Zone peak incorrect");
         require(tone.gain(pivot*std::exp2(-stop))==1,"Zone crossed pivot");
@@ -170,22 +170,34 @@ void checkSpatialExport(RawPhoto &patch,const Profile &p,const Catalog &data) {
     edit.curves[0][0]={{.1,0},{.91,1}};
     edit.curves[1][1]={{.15,0},{.8,1}};
     edit.values["eq055"]=50;edit.values["subSat"]=25;edit.values["addSat"]=-10;
-    auto result=patch.render(edit,data,0,true);
-    auto dest=tmp.filePath("result.tif");
-    patch.exportTiff(dest,edit,data,0);
-    QFile record(dest+".edits.json");
-    require(record.open(QIODevice::ReadOnly) &&
-        QJsonDocument::fromJson(record.readAll()).object()["settings"].toObject()==edit.json(),"TIFF edit record");
-    QFile tiff(dest);require(tiff.open(QIODevice::ReadOnly),"Spatial export");
-    auto bytes=tiff.readAll().right(121*6);
-    for(int j=0;j<121;++j) {
-        auto rgb=result.pixels.pixelColor(j%11,j/11);
-        int channels[]={rgb.red(),rgb.green(),rgb.blue()};
-        for(int c=0;c<3;++c) {
-            double sample=qFromLittleEndian<quint16>(bytes.constData()+6*j+2*c)/257.;
-            require(std::abs(channels[c]-sample)<.51,"EQ preview and TIFF differ");
+    auto check=[&](const QString &name) {
+        auto result=patch.render(edit,data,0,true);
+        auto dest=tmp.filePath(name+".tif");
+        patch.exportTiff(dest,edit,data,0);
+        QFile record(dest+".edits.json");
+        require(record.open(QIODevice::ReadOnly) &&
+            QJsonDocument::fromJson(record.readAll()).object()["settings"].toObject()==edit.json(),"TIFF edit record");
+        QFile tiff(dest);require(tiff.open(QIODevice::ReadOnly),"Spatial export");
+        auto bytes=tiff.readAll().right(121*6);
+        for(int j=0;j<121;++j) {
+            auto rgb=result.pixels.pixelColor(j%11,j/11);
+            int channels[]={rgb.red(),rgb.green(),rgb.blue()};
+            for(int c=0;c<3;++c) {
+                double sample=qFromLittleEndian<quint16>(bytes.constData()+6*j+2*c)/257.;
+                require(std::abs(channels[c]-sample)<.51,"Spatial preview and TIFF differ");
+            }
         }
-    }
+        return result.pixels;
+    };
+    check("equalizer");
+    edit.values["eq055"]=0;
+    const auto off=patch.render(edit,data,0,true).pixels;
+    edit.values["shadowAmount"]=.7;edit.values["highlightAmount"]=-.8;
+    require(check("surface")!=off,"Surface Blur bypassed");
+    edit.toneFilter=ToneFilter::Guarded;
+    require(check("guarded")!=off,"Guarded Guided bypassed");
+    edit.values["eq055"]=50;
+    check("combined");
 }
 struct Error {
     double peak=0;

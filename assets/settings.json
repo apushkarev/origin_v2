@@ -84,22 +84,6 @@
         0.18
       ],
       [
-        "highlights",
-        "Highlights",
-        -100,
-        100,
-        1,
-        0
-      ],
-      [
-        "shadows",
-        "Shadows",
-        -100,
-        100,
-        1,
-        0
-      ],
-      [
         "whites",
         "Whites",
         -100,
@@ -114,6 +98,70 @@
         100,
         1,
         0
+      ]
+    ],
+    "shadow": [
+      [
+        "shadowAmount",
+        "Amount",
+        -0.8,
+        0.8,
+        0.01,
+        0,
+        "",
+        " EV"
+      ],
+      [
+        "shadowWidth",
+        "Tonal Width",
+        2,
+        8,
+        0.1,
+        4,
+        "",
+        " EV"
+      ],
+      [
+        "shadowRadius",
+        "Radius",
+        0.1,
+        5,
+        0.05,
+        1,
+        "",
+        "%"
+      ]
+    ],
+    "highlight": [
+      [
+        "highlightAmount",
+        "Amount",
+        -0.8,
+        0.8,
+        0.01,
+        0,
+        "",
+        " EV"
+      ],
+      [
+        "highlightWidth",
+        "Tonal Width",
+        2,
+        8,
+        0.1,
+        4,
+        "",
+        " EV"
+      ],
+      [
+        "highlightRadius",
+        "Radius",
+        0.1,
+        5,
+        0.05,
+        1,
+        "",
+        "%"
       ]
     ],
     "saturation": [
@@ -229,7 +277,7 @@
       "note": "This preview applies the gain before highlight compression. It uses rendered pixels, so it cannot show the camera profile’s color response."
     },
     "recovery": {
-      "text": "Control how bright areas approach white. Use <strong>Highlights</strong> in Scene tone to fine-tune brightness in areas that still have detail.",
+      "text": "Control how bright areas approach white. Use <strong>Highlights</strong> in Shadows &amp; Highlights to fine-tune brightness in areas that still have detail.",
       "select": "recovery",
       "options": {
         "Off": "Leave bright tones unchanged by Recovery.",
@@ -259,11 +307,7 @@
     },
     "tone": {
       "title": "Scene tone",
-      "text": "Exposure sets brightness. RGB contrast and Y contrast share the same pivot. The four tone zones follow both contrast controls.",
-      "options": {
-        "Blacks and whites": "Set the deepest darks and brightest areas.",
-        "Shadows and highlights": "Shape a wider range of dark and light tones."
-      },
+      "text": "Exposure sets brightness. RGB contrast and Y contrast share the same pivot. Blacks and Whites trim the ends of the tonal range.",
       "note": "Hold Compare to check the original. Double-click a slider to restore its reset value."
     },
     "ev": {
@@ -276,15 +320,7 @@
     },
     "pivot": {
       "text": "Set the linear level that stays fixed for both contrast controls. The default of 0.18 represents middle gray.",
-      "note": "Pivot also positions the four tone zones."
-    },
-    "highlights": {
-      "text": "Adjust a broad range of bright tones, such as a sunlit sky. Move left to darken them or right to make them brighter.",
-      "note": "Strongest at +1.8 to +2.2 stops relative to the pivot. A value of 25 changes the peak by 0.2 EV. The effect fades outside this zone."
-    },
-    "shadows": {
-      "text": "Adjust dark areas such as shaded faces or the underside of a roof. Move right to reveal more shadow detail or left to deepen it.",
-      "note": "Strongest at −2.75 to −2.25 stops relative to the pivot. A value of 25 changes the peak by 0.2 EV. The effect fades outside this zone."
+      "note": "Pivot also positions the Blacks and Whites trims. Shadows and Highlights use 18% gray as their reference."
     },
     "whites": {
       "text": "Adjust the brightest tones, such as reflections and white fabric. Move right to brighten them or left to soften them.",
@@ -354,6 +390,54 @@
       "title": "1% of the long edge",
       "text": "Adjust local contrast around 1% of the image’s longer dimension. For a 6000 px image the scale is about 60 px. Neighboring bands overlap.",
       "note": "Positive values emphasize detail. Negative values soften it. Inspect at 100% for noise and halos."
+    },
+    "localTone": {
+      "title": "Shadows & Highlights",
+      "text": "Set a nonzero Amount, then click the switch or press A or B. Both use the same controls. Only the brightness mask is filtered. One gain scales all three scene-linear channels before curves and OpenDRT.",
+      "options": {
+        "A · Surface Blur": "Average nearby tones, giving less weight to differences up to 1.10 EV. Larger differences contribute nothing.",
+        "B · Guarded Guided": "Use a local linear fit with a 0.55 EV threshold. It follows strong edges more closely to limit halos."
+      },
+      "note": "Try Shadows +0.80 EV and Highlights −0.80 EV with both widths at 4 EV and both radii at 1%. Inspect bright edges at 100%. Recovery works separately on the sensor data."
+    },
+    "shadowAmount": {
+      "title": "Shadows · Amount",
+      "text": "Raise to open shade or lower to deepen it. The effect tapers off from 6 to 10 stops below middle gray to protect black.",
+      "note": "Amount sets the maximum exposure change in stops. Zero bypasses this adjustment."
+    },
+    "shadowWidth": {
+      "title": "Shadows · Tonal Width",
+      "text": "Set how many stops below 18% gray the local mask takes to reach full Amount. At 4 EV, a region 2 stops below gray receives half the adjustment.",
+      "note": "Smaller widths affect midtones more. Larger widths concentrate the change farther from gray."
+    },
+    "shadowRadius": {
+      "title": "Shadows · Radius",
+      "text": "Set the neighborhood radius for the shadows mask as a percentage of the image’s long edge. At 1%, a 6000-pixel image uses a 60-pixel radius.",
+      "note": "Larger radii smooth the mask over broader areas. Check transitions and fine texture at 100%."
+    },
+    "highlightAmount": {
+      "title": "Highlights · Amount",
+      "text": "Lower to hold back bright areas or raise to brighten them. Tone adjustments cannot recover missing sensor detail.",
+      "note": "Amount sets the maximum exposure change in stops. Zero bypasses this adjustment."
+    },
+    "highlightWidth": {
+      "title": "Highlights · Tonal Width",
+      "text": "Set how many stops above 18% gray the local mask takes to reach full Amount. At 4 EV, a region 2 stops above gray receives half the adjustment.",
+      "note": "Smaller widths affect midtones more. Larger widths concentrate the change farther from gray."
+    },
+    "highlightRadius": {
+      "title": "Highlights · Radius",
+      "text": "Set the neighborhood radius for the highlights mask as a percentage of the image’s long edge. At 1%, a 6000-pixel image uses a 60-pixel radius.",
+      "note": "Larger radii smooth the mask over broader areas. Check transitions and fine texture at 100%."
+    },
+    "autoCurve": {
+      "title": "Auto curves · after OpenDRT",
+      "text": "Choose one correction. Click it again to switch off. Both analyze the whole image in the selected display space before your manual Display curve.",
+      "options": {
+        "Per Channel Contrast": "Set the black and white points of each RGB channel independently, trimming 0.1% from each end. This can change the color balance.",
+        "Find Dark/Light Colors": "Average the RGB values of the darkest and lightest 0.1% of pixels by display brightness. Use those two colors as black and white."
+      },
+      "note": "Black and White show the measured input RGB points on a 0–255 scale. Midtones have no separate neutral correction. Recalculates when scene edits change. Your manual curve points are preserved."
     }
   }
 }

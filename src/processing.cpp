@@ -57,7 +57,7 @@ Catalog::Catalog() {
             const auto key = v[0].toString();
             sections[section.key()] << key;
             sliders[key] = {v[1].toString(), v[2].toDouble(), v[3].toDouble(), v[4].toDouble(),
-                            v[5].toDouble(), v.at(6).toString()};
+                            v[5].toDouble(), v.at(6).toString(),v.at(7).toString()};
             defaults.values[key] = sliders[key].reset;
         }
     }
@@ -100,6 +100,9 @@ QJsonObject Edit::json() const {
                        {"wbMode", wb=="Follow source" ? "source" : wb=="Sampled" ? "sampled" : "shot"}, {"catOn", cat}};
     if(sampled)result["sampledGains"]=QJsonArray{(*sampled)[0],1.,(*sampled)[2]};
     result["eqVersion"]=3;
+    result["autoCurve"]=autoCurve==AutoCurve::PerChannel?"per-channel":
+                        autoCurve==AutoCurve::DarkLight?"dark-light":"off";
+    result["toneFilter"]=toneFilter==ToneFilter::Surface?"surface":toneFilter==ToneFilter::Guarded?"guarded":"legacy";
     for (auto i = values.begin(); i != values.end(); ++i) result[i.key()] = i.value();
     for (int i = 0; i < 2; ++i) {
         QJsonArray set;
@@ -232,24 +235,38 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int
     result.pixels.setColorSpace(targetSpace(target));
     const auto gain=toneTable(edit);
     const auto matrix=balance(catalog,edit,target);
-    const SceneTone tone(edit.values);
+    const SceneTone tone(edit.values,edit.toneFilter);
+    const LocalTone localTone(edit.values,edit.toneFilter);
     const Equalizer eq(edit.values);
     const auto weights=target?Vec{.22897,.69174,.07929}:Vec{.2126,.7152,.0722};
     std::vector<float> detail;
-    if(!original && eq.enabled) {
-        std::vector<float> y(input.width()*input.height());
+    auto place=[&](QVector3D v) {
+        return v*gain[std::clamp(qRound(weights.dot({v.x(),v.y(),v.z()})*4096),1,16384)];
+    };
+    if(!original && (eq.enabled || localTone.enabled())) {
+        const int count=input.width()*input.height();
+        std::vector<float> y(eq.enabled?count:0),guide(localTone.enabled()?count:0);
         for(int row=0;row<input.height();++row) {
             const auto *line=reinterpret_cast<const QRgb *>(input.constScanLine(row));
             for(int x=0;x<input.width();++x) {
                 QRgb p=line[x];
                 auto v=matrix.mapVector({linear[qRed(p)],linear[qGreen(p)],linear[qBlue(p)]});
-                y[row*input.width()+x]=float(weights.dot({v.x(),v.y(),v.z()}));
+                int i=row*input.width()+x;
+                if(eq.enabled)y[i]=float(weights.dot({v.x(),v.y(),v.z()}));
+                if(localTone.enabled()) {
+                    auto rgb=place(v);
+                    guide[i]=tone.maskStops({rgb.x(),rgb.y(),rgb.z()},weights);
+                }
             }
         }
         detail=eq.gains(std::move(y),input.width(),input.height());
+        localTone.apply(guide,input.width(),input.height(),detail);
     }
     using Lut=std::array<float,3>;
     QVector<Lut> scene(8193), display(8193);
+    const bool automatic=!original && edit.autoCurve!=AutoCurve::Off;
+    AutoHistogram histogram(original?AutoCurve::Off:edit.autoCurve,target);
+    std::vector<Lut> encoded(automatic?input.width()*input.height():0);
     for (int c=0; c<3; ++c) {
         const auto &a=edit.curves[0], &b=edit.curves[1];
         const bool straight=a[0]==catalog.defaults.curves[0][0] && a[c+1]==a[0];
@@ -258,7 +275,7 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int
             const double z=evaluate(a[c+1],evaluate(a[0],stops(3*x)));
             scene[j][c]=straight ? 3*x : z<=0 ? 0 : .18*std::exp2(z*12-8);
             const double code=x<=.0031308 ? 12.92*x : 1.055*std::pow(x,1/2.4)-.055;
-            display[j][c]=255*evaluate(b[c+1],evaluate(b[0],code));
+            display[j][c]=automatic?code:255*evaluate(b[c+1],evaluate(b[0],code));
         }
     }
     result.sampleColumns=input.width();
@@ -271,16 +288,21 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int
             QVector3D v(linear[qRed(p)],linear[qGreen(p)],linear[qBlue(p)]);
             if (!original) {
                 v=matrix.mapVector(v);
-                v*=gain[std::clamp(qRound(weights.dot({v.x(),v.y(),v.z()})*4096),1,16384)];
+                v=place(v);
                 const auto sat=tone.apply({v.x(),v.y(),v.z()},weights,
                                           detail.empty()?1.:detail[y*input.width()+x]);
                 v={float(sat.x),float(sat.y),float(sat.z)};
                 int rgb[3];
                 for (int c=0;c<3;++c) {
                     v[c]=scene[std::clamp(qRound(v[c]*8192/3),0,8192)][c];
-                    rgb[c]=qRound(display[std::clamp(qRound(v[c]*8192),0,8192)][c]);
+                    const auto out=display[std::clamp(qRound(v[c]*8192),0,8192)][c];
+                    if(automatic)encoded[y*input.width()+x][c]=out;
+                    else rgb[c]=qRound(out);
                 }
-                p=qRgba(rgb[0],rgb[1],rgb[2],qAlpha(p));
+                if(automatic) {
+                    const auto &q=encoded[y*input.width()+x];
+                    histogram.add({q[0],q[1],q[2]});
+                } else p=qRgba(rgb[0],rgb[1],rgb[2],qAlpha(p));
             }
             dst[x]=p;
             {
@@ -291,11 +313,25 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int
             }
         }
     }
+    if(automatic) {
+        result.levels=histogram.levels();
+        const auto &curves=edit.curves[1];
+        for(int y=0;y<input.height();++y) {
+            auto *row=reinterpret_cast<QRgb *>(result.pixels.scanLine(y));
+            for(int x=0;x<input.width();++x) {
+                int i=y*input.width()+x;
+                Vec out;
+                for(int c=0;c<3;++c)out[c]=evaluate(curves[c+1],evaluate(curves[0],result.levels.map(encoded[i][c],c)));
+                row[x]=qRgba(qRound(out.x*255),qRound(out.y*255),qRound(out.z*255),qAlpha(row[x]));
+                result.samples[i].display={float(out.x),float(out.y),float(out.z),float(weights.dot(out))};
+            }
+        }
+    }
     result.screen=target ? result.pixels.convertedToColorSpace(targetSpace(0)) : result.pixels;
     return result;
 }
 
-QImage clippingOverlay(const Frame &frame) {
+QImage clippingOverlay(const Rendered &frame) {
     QImage shown=frame.screen.convertToFormat(QImage::Format_ARGB32);
     for (int y=0;y<shown.height();++y) {
         auto *dst=reinterpret_cast<QRgb *>(shown.scanLine(y));

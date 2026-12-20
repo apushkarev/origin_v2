@@ -44,6 +44,9 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
     Edit next=edit;
     auto obj=record["settings"].toObject();
     next.camera=obj["profile"].toString();
+    const auto mode=obj.value("autoCurve");
+    check(mode.isUndefined() || mode=="off" || mode=="per-channel" || mode=="dark-light");
+    next.autoCurve=mode=="per-channel"?AutoCurve::PerChannel:mode=="dark-light"?AutoCurve::DarkLight:AutoCurve::Off;
     const bool raw=!lights.isEmpty();
     next.lamp=obj["lamp"].toString();
     // readSidecar already checked the filename, size and mtime. Require the
@@ -83,6 +86,23 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
         double n=value.toDouble();
         check(value.isDouble() && std::isfinite(n) && n>=i->low && n<=i->high);
         next.values[i.key()]=n;
+    }
+    if(obj.contains("toneFilter")) {
+        const auto filter=obj.value("toneFilter").toString();
+        check(filter=="surface" || filter=="guarded" || filter=="legacy");
+        next.toneFilter=filter=="guarded"?ToneFilter::Guarded:
+                        filter=="legacy"?ToneFilter::Legacy:ToneFilter::Surface;
+    } else {
+        // Older grades used fixed zones and a -100..100 scale. Preserve their
+        // exact gain until the photographer explicitly selects a local filter.
+        next.toneFilter=ToneFilter::Surface;
+        for(const auto &key:{QString("shadow"),QString("highlight")}) {
+            auto old=obj.value(key+"s");
+            if(old.isUndefined())continue;
+            check(old.isDouble() && std::abs(old.toDouble())<=100);
+            next.values[key+"Amount"]=old.toDouble()*.008;
+            if(old.toDouble()!=0)next.toneFilter=ToneFilter::Legacy;
+        }
     }
     for(int d=0;d<2;++d) {
         auto channels=obj[d?"display":"scene"].toArray();

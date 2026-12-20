@@ -41,11 +41,19 @@ struct RawPhoto {
     bool pickNeutral(QPoint pos,Edit &edit) const;
     QJsonObject metadata(const Edit &edit) const;
     Frame render(const Edit &edit,const Catalog &catalog,int target,bool full) const;
+    Frame renderFit(const Edit &,const Catalog &,int target,QSize raster) const;
+    // Update only the missing part of this grade's zoomed view.
+    void refine(Frame &,const Edit &,const Catalog &,int target,Viewport) const;
     QJsonObject exportTiff(const QString &output,const Edit &edit,const Catalog &catalog,int target) const;
     void clearCache() const;
 private:
-    std::shared_ptr<const SceneBuffer> sceneBuffer(const Edit &,const Catalog &,bool full) const;
+    std::shared_ptr<const SceneBuffer> sceneBuffer(const Edit &,const Catalog &,QSize raster,
+                                                   QRect area={},bool analysis=false) const;
+    AutoLevels autoLevels(const Edit &,const Catalog &,int target) const;
     mutable QMutex cacheLock;
-    mutable std::shared_ptr<const SceneBuffer> cache;
+    mutable std::shared_ptr<const SceneBuffer> cache,regionCache,analysisCache;
+    mutable std::optional<Edit> analyzed;
+    mutable int analyzedTarget=-1;
+    mutable AutoLevels endpoints;
 };
 }
