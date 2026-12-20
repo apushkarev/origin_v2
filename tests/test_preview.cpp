@@ -60,11 +60,14 @@ int difference(const QImage &x,const QImage &y) {
 }
 
 // Ordinary CI also exercises CPU fallback. For a hardware check, set
-// ORIGIN_REQUIRE_METAL=1 so an unavailable device or shader fails the test.
+// ORIGIN_REQUIRE_METAL=1 and ORIGIN_REQUIRE_CAMERA_METAL=1 to require both passes.
 void compare(const Frame &cpu,const Frame &gpu) {
     check(!cpu.metal,"Reference used the preview renderer");
     check(gpu.metal || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"Expected a Metal preview");
+    check(gpu.metalCamera || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"),"Expected Metal camera conversion");
+    check(!cpu.metalCamera,"Camera cache leaked into CPU reference");
     check(cpu.sensorMask==gpu.sensorMask && cpu.levels.json()==gpu.levels.json(),"Preview metadata mismatch");
+    check(std::abs(cpu.extensionFraction-gpu.extensionFraction)<.0001,"Profile extension count");
     check(cpu.sampleColumns==gpu.sampleColumns && cpu.samples.size()==gpu.samples.size(),"Preview sample shape");
     double scene=0,display=0;
     for(qsizetype j=0;j<cpu.samples.size();++j) {
@@ -130,6 +133,45 @@ void signedInputs(const Catalog &catalog) {
     }
 }
 
+// Alternate preview settings while rendering the CPU reference in between.
+// Fully clipped samples are reconstructed using WB and must be resampled
+// after a WB change while recovery is enabled.
+void cameraChanges(const Catalog &catalog) {
+    RawPhoto raw;
+    raw.profile=std::make_shared<Profile>(Profile::installed(":/config/data"));
+    raw.asShot={1.2,1,1.5};
+    raw.linear=true;
+    raw.crop=QRect(0,0,107,79);
+    raw.sensorSize=raw.size();
+    raw.limit={12000,12000,12000,0};
+    raw.scale=1;
+    for(int y=0;y<raw.size().height();y++)for(int x=0;x<raw.size().width();x++) {
+        bool clip=x<5;
+        raw.pixels.push_back(clip?12000:1400+10*x);
+        raw.pixels.push_back(clip?12000:2200+8*y);
+        raw.pixels.push_back(clip?12000:1200+5*x);
+        raw.flags.push_back(clip?7:0);
+    }
+    auto e=raw.defaults(catalog);
+    auto run=[&] {
+        auto gpu=raw.renderFit(e,catalog,0,raw.size(),RenderMode::Preview);
+        compare(raw.renderFit(e,catalog,0,raw.size()),gpu);
+        return gpu.pixels;
+    };
+    auto initial=run();
+    e.values["place"]=.25;run();
+    e.lamp="P5000";run();
+    e.values["rawTint"]=12;run();
+    e.wb="Follow source";run();
+    for(auto mode:{"Conservative","Guided"}) {
+        e.recovery=mode;e.wb="As shot";run();
+        e.wb="Sampled";e.sampled={{1.5,1,1.15}};run();
+        e.wb="Follow source";run();
+    }
+    e=raw.defaults(catalog);
+    check(run()==initial,"Changing camera inputs left stale pixels");
+}
+
 void verify(const RawPhoto &raw,Edit e,const Catalog &catalog,QSize raster,int target) {
     auto proof=raw.renderFit(e,catalog,target,raster);
     auto gpu=raw.renderFit(e,catalog,target,raster,RenderMode::Preview);
@@ -141,6 +183,7 @@ void verify(const RawPhoto &raw,Edit e,const Catalog &catalog,QSize raster,int t
         auto overlap=view.viewport.area.intersected(part);
         int count=part.width()*part.height()-overlap.width()*overlap.height();
         raw.refine(view,e,catalog,target,{raster,part});
+        check(view.detail.metalCamera==gpu.metalCamera,"Unexpected detail camera backend");
         check(view.detail.metal==gpu.metal,"Unexpected detail backend");
         check(view.newPixels==count,"Regenerated unchanged pixels");
         check(view.pixels.cacheKey()==whole && view.levels.json()==proof.levels.json(),"Pan changed Fit preview");
@@ -216,6 +259,6 @@ void integration(const Catalog &c) {
 
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    try {Catalog c;endpoints(c);signedInputs(c);integration(c);}
+    try {Catalog c;endpoints(c);signedInputs(c);cameraChanges(c);integration(c);}
     catch(const std::exception &e) {fprintf(stderr,"%s\n",e.what());return 1;}
 }

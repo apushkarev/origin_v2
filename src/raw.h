@@ -53,7 +53,8 @@ struct RawPhoto {
     void clearCache() const;
 private:
     std::shared_ptr<const SceneBuffer> sceneBuffer(const Edit &,const Catalog &,QSize raster,
-                                                   QRect area={},bool analysis=false) const;
+                                                   QRect area={},RenderMode mode=RenderMode::Reference,
+                                                   bool analysis=false) const;
     AutoLevels autoLevels(const Edit &,const Catalog &,int target) const;
     mutable QMutex cacheLock;
     mutable std::shared_ptr<const SceneBuffer> cache,regionCache,analysisCache;

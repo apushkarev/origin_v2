@@ -679,6 +679,7 @@ private slots:
         };
         QVERIFY(!backend().isEmpty() && !backend().contains("%31"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(backend().contains("Metal"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"))QVERIFY(backend().contains("Metal · camera"));
         if(qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU"))QVERIFY(backend().contains("CPU"));
         const double dpr=view->devicePixelRatioF();
         QCOMPARE(view->fitPixels(),QSize(qCeil(view->bounds().width()*dpr),qCeil(view->bounds().height()*dpr)));
@@ -724,6 +725,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QVERIFY(before.area!=view->visiblePixels().area);
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(backend().contains("Metal"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"))QVERIFY(backend().contains("Metal · camera"));
         QCOMPARE(anchors->text(),levels);
         QTest::keyClick(w.get(),Qt::Key_2,Qt::ControlModifier);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);

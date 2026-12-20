@@ -5,7 +5,7 @@
 
 namespace origin {
 // Camera conversion produces packed, signed linear AP1. A SceneBuffer is
-// immutable, so its Metal copy also stays valid across downstream edits.
+// immutable, so its AP1 allocation stays valid across downstream edits.
 struct ScenePixel {
     float r,g,b;
     explicit ScenePixel(Vec v={}):r(v.x),g(v.y),b(v.z){}
@@ -14,6 +14,16 @@ struct ScenePixel {
 
 #ifdef Q_OS_MACOS
 struct MetalInput;
+// A mapped, shared Metal allocation. CPU reconstruction writes the sensor
+// buffer directly. Only CPU spatial masks need to read the AP1 buffer.
+struct MetalPixels {
+    std::shared_ptr<MetalInput> buffer;
+    std::span<ScenePixel> pixels;
+};
+MetalPixels cameraInput(size_t count);
+MetalPixels cameraToAP1(const MetalPixels &input,const std::shared_ptr<const Anchor> &anchor,
+                        Vec multiplier,Matrix tint,double &extensionFraction);
+
 struct PreviewPass {
     std::span<const ScenePixel> input;
     std::span<const float> gains;

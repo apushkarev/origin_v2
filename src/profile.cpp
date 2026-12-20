@@ -35,10 +35,7 @@ Matrix Matrix::inverse() const {
     Vec p=cross(b,c)*(1/det),q=cross(c,a)*(1/det),r=cross(a,b)*(1/det);
     return {{p.x,q.x,r.x},{p.y,q.y,r.y},{p.z,q.z,r.z}};
 }
-namespace {
-constexpr Matrix lms{{.41478972,.579999,.014648},{-.20151,1.120649,.0531008},{-.0166008,.2648,.6684799}};
-constexpr Matrix opponent{{.5,.5,0},{3.524,-4.066708,.542708},{.199076,1.096799,-1.295875}};
-const Matrix inverseLms=lms.inverse(),inverseOpponent=opponent.inverse();
+namespace jz {
 constexpr double d0=1.6295499532821565e-11,m1=.1593017578125,m2=134.034375;
 constexpr double c1=.8359375,c2=18.8515625,c3=18.6875;
 double spow(double x,double p) {return std::copysign(std::pow(std::abs(x),p),x);}
@@ -50,6 +47,9 @@ double unpq(double v) {
     double a=spow(v,1/m2);
     return 10*spow(std::max(0.,a-c1)/(c2-c3*a),1/m1);
 }
+} // namespace jz
+namespace {
+using namespace jz;
 Vec encode(Vec xyz65) {
     auto [x,y,z]=xyz65;
     auto [l,m,s]=lms*Vec{1.15*x-.15*z,.66*y+.34*x,z};

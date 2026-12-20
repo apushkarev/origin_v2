@@ -587,11 +587,17 @@ void Window::describeRaw() {
     const auto &r=*p.raw;
     auto gains=r.gains(p.edit);
     const auto &f=preview.pixels.isNull()?original:preview;
+    const bool zoomed=!f.viewport.area.isEmpty();
+    const bool metal=f.metal && (!zoomed || f.detail.metal);
+    const bool camera=f.metalCamera && (!zoomed || f.detail.metalCamera);
+    QString renderer="CPU";
+    if(metal)renderer=camera?"Metal · camera, scene and display":"Metal · scene and display";
     inspector->describe(QString("<b>%27 &nbsp; · &nbsp; %1</b><p>%2<br>ISO %3 &nbsp; · &nbsp; %4 s<br>"
-        "%5 × %6 %28 → %7 × %8<br>Preview renderer &nbsp; %31<br>Black %9 &nbsp; · &nbsp; White %10<br>Input limit %11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
+        "%5 × %6 %28 → %7 × %8<br>Black %9 &nbsp; · &nbsp; White %10<br>Input limit %11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
+        "<p><b>Preview renderer</b><br>%31<br>%24 × %25 preview</p>"
         "<p><b>%29</b><br>Revision %14<br>%15 &nbsp; · &nbsp; %16"
         "<br>Gains %17 &nbsp; 1 &nbsp; %18<br>Input scale %19<br>%20</p>"
-        "<p>Profile EV &nbsp;%21<br>Scene Exposure &nbsp;%22 EV<br>Profile range extension &nbsp;%23%<br>%24 × %25 preview</p>"
+        "<p>Profile EV &nbsp;%21<br>Scene Exposure &nbsp;%22 EV<br>Profile range extension &nbsp;%23%</p>"
         "<p><b>OpenDRT 1.1.0</b><br>Standard &nbsp; · &nbsp; 100 nits &nbsp; · &nbsp; %26</p>"
         "<p style='color:#bfc1c8'>%30 Shift+J shows display clipping.</p>")
         .arg(r.format,p.name.toHtmlEscaped()).arg(r.iso).arg(r.shutter,0,'g',4)
@@ -605,7 +611,7 @@ void Window::describeRaw() {
              r.linear?"J shows clipping in the exported RGB data. The original sensor mask is unavailable.":
                       r.warpPending?"J shows sensor clipping. Sensor geometry retained. DNG lens warp unapplied.":
                       "J shows sensor clipping. Full resolution uses bilinear demosaicing.")
-        .arg(f.metal && (f.viewport.area.isEmpty() || f.detail.metal) ? "Metal · scene and display" : "CPU"));
+        .arg(renderer));
 }
 void Window::inspect(QPoint pos) {
     if(index<0 || !photos[index].raw || !findChild<QPushButton *>("info")->isChecked())return;

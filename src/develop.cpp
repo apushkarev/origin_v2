@@ -5,6 +5,7 @@
 #include <QColorSpace>
 #include <QDataStream>
 #include <QFileInfo>
+#include <QDebug>
 #include <QJsonArray>
 #include <QSaveFile>
 #include <QRegion>
@@ -60,7 +61,7 @@ Matrix adapt(Matrix space,Vec source,Vec dest) {
 }
 struct CameraTransform {
     const RawPhoto &raw;
-    const Anchor *lamp=nullptr;
+    std::shared_ptr<const Anchor> lamp;
     Vec wb,multiplier;
     Matrix tint=identity;
     Recovery recovery=Recovery::Off;
@@ -83,7 +84,8 @@ struct CameraTransform {
             multiplier=Vec{1,1,1}*(multiplier.y/source.y);
             return;
         }
-        lamp=&raw.profile->at(e.lamp);
+        lamp=raw.profile->anchors.value(e.lamp);
+        if(!lamp)fail(raw.profile->camera+" has no transform for "+e.lamp);
         if(catalog.groups["Planckian"].contains(e.lamp) && e.values["rawTint"]!=0)
             tint=adapt(lamp->linear,white(catalog,5000,e.values["rawTint"]*.00025),white(catalog,5000,0));
     }
@@ -153,9 +155,17 @@ struct InputKey {
     QSize raster;
     QRect area;
     Recovery recovery;
+    bool cameraPass;
+    bool sameGains(const InputKey &b) const {
+        return wb.x==b.wb.x && wb.y==b.wb.y && wb.z==b.wb.z;
+    }
+    bool sameSamples(const InputKey &b) const {
+        return raster==b.raster && area==b.area && recovery==b.recovery &&
+               (recovery==Recovery::Off || sameGains(b));
+    }
     bool operator==(const InputKey &b) const {
-        return lamp==b.lamp && wb.x==b.wb.x && wb.y==b.wb.y && wb.z==b.wb.z &&
-            ev==b.ev && tint==b.tint && raster==b.raster && area==b.area && recovery==b.recovery;
+        return lamp==b.lamp && sameGains(b) && ev==b.ev && tint==b.tint &&
+               sameSamples(b) && cameraPass==b.cameraPass;
     }
 };
 } // namespace
@@ -199,16 +209,53 @@ struct Footprint {
 struct SceneBuffer {
     InputKey key;
     int width,height;
-    std::vector<ScenePixel> clean;
+    std::vector<ScenePixel> reference;
+    std::span<const ScenePixel> clean; // owned by reference or by the Metal AP1 buffer
+    bool metalCamera=false;
     QImage mask;
     mutable ToneCache toneCache;
 #ifdef Q_OS_MACOS
+    MetalPixels sensor;
     mutable std::shared_ptr<MetalInput> metal;
 #endif
     double extended=0;
-    SceneBuffer(const RawPhoto &raw,const CameraTransform &convert,InputKey k)
-        :key(k),width(k.area.width()),height(k.area.height()),
-         clean(width*height),mask(width,height,QImage::Format_Grayscale8) {
+    SceneBuffer(const RawPhoto &raw,const CameraTransform &convert,InputKey k,const SceneBuffer *previous)
+        :key(k),width(k.area.width()),height(k.area.height()) {
+        const size_t n=size_t(width)*height;
+#ifdef Q_OS_MACOS
+        if(k.cameraPass) {
+            // Same raw photo, crop, sampling footprint and recovery inputs.
+            // A lamp, exposure or tint change does not require demosaicing.
+            const bool reuse=previous && previous->metalCamera && key.sameSamples(previous->key);
+            if(reuse) {
+                sensor=previous->sensor;
+                mask=previous->mask;
+            } else {
+                sensor=cameraInput(n);
+                if(sensor.buffer)sample(raw,convert,sensor.pixels,true);
+            }
+            if(sensor.buffer) {
+                auto ap1=cameraToAP1(sensor,convert.lamp,convert.multiplier,convert.tint,extended);
+                if(ap1.buffer) {
+                    if(qEnvironmentVariableIsSet("ORIGIN_PREVIEW_TRACE"))
+                        qInfo()<<"Metal camera"<<k.lamp<<k.area.size()<<(reuse?"cached RGB":"sampled RGB");
+                    metalCamera=true;
+                    metal=std::move(ap1.buffer);
+                    clean=ap1.pixels;
+                    return;
+                }
+                sensor={};
+            }
+        }
+#endif
+        // Fallback uses the original double-precision sensor and profile path.
+        reference.resize(n);
+        sample(raw,convert,reference,false);
+        clean=reference;
+    }
+    void sample(const RawPhoto &raw,const CameraTransform &convert,std::span<ScenePixel> dest,bool sensorOnly) {
+        const auto &k=key;
+        mask=QImage(width,height,QImage::Format_Grayscale8);
         if(mask.isNull())fail("Could not allocate sensor mask.");
         auto *start=mask.bits();
         const auto pitch=mask.bytesPerLine();
@@ -266,8 +313,11 @@ struct SceneBuffer {
                     }
                     sensor=sensor*Vec{.25,.125,.25}*(1/raw.normalizer);
                 }
-                clean[y*width+x]=convert(sensor,extended);
-                tally+=extended;
+                if(sensorOnly)dest[y*width+x]=ScenePixel(sensor);
+                else {
+                    dest[y*width+x]=convert(sensor,extended);
+                    tally+=extended;
+                }
                 line[x]=hit?255:0;
             }
             count+=tally;
@@ -309,19 +359,28 @@ void RawPhoto::clearCache() const {
 }
 
 std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const Catalog &catalog,
-                                                        QSize raster,QRect area,bool analysis) const {
+                                                        QSize raster,QRect area,RenderMode mode,bool analysis) const {
     const CameraTransform convert(*this,edit,catalog);
     const bool partial=!area.isEmpty();
     const QRect all(QPoint(),raster);
     if(!partial)area=all;
     if(raster.isEmpty() || raster.width()>size().width() || raster.height()>size().height() || !all.contains(area))
         fail("Invalid preview dimensions.");
-    const InputKey key{edit.lamp,gains(edit),edit.values["place"],edit.values["rawTint"],raster,area,convert.recovery};
+    bool cameraPass=false;
+#ifdef Q_OS_MACOS
+    cameraPass=mode==RenderMode::Preview && !qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU")
+               && !qEnvironmentVariableIsSet("ORIGIN_PROFILE_CPU");
+#endif
+    const InputKey key{edit.lamp,convert.wb,edit.values["place"],edit.values["rawTint"],
+                       raster,area,convert.recovery,cameraPass};
     QMutexLocker guard(&cacheLock);
     auto &slot=analysis?analysisCache:partial?regionCache:cache;
     if(!slot || !(slot->key==key)) {
-        slot.reset();
-        slot=std::make_shared<SceneBuffer>(*this,convert,key);
+        // Exports can read a CPU reference without evicting the interactive buffers.
+        if(!cameraPass && slot && slot->metalCamera)
+            return std::make_shared<SceneBuffer>(*this,convert,key,nullptr);
+        if(slot && (!cameraPass || !key.sameSamples(slot->key)))slot.reset();
+        slot=std::make_shared<SceneBuffer>(*this,convert,key,slot.get());
     }
     return slot;
 }
@@ -338,7 +397,7 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
     // Panning, display scaling and manual display curves cannot move anchors.
     auto grid=size();
     if(std::max(grid.width(),grid.height())>2048)grid=grid/4;
-    const auto clean=sceneBuffer(upstream,catalog,grid,{},true);
+    const auto clean=sceneBuffer(upstream,catalog,grid,{},RenderMode::Reference,true);
     const Output output(upstream,catalog,target);
     const auto gains=output.detail(*clean);
     std::vector<ScenePixel> codes(clean->clean.size());
@@ -366,7 +425,7 @@ Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool f
 Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSize raster,RenderMode mode) const {
     Output output(edit,catalog,target);
     output.levels=autoLevels(edit,catalog,target);
-    const auto clean=sceneBuffer(edit,catalog,raster);
+    const auto clean=sceneBuffer(edit,catalog,raster,{},mode);
     const auto gains=output.detail(*clean);
     const int w=clean->width,h=clean->height;
     Frame frame;
@@ -381,6 +440,9 @@ Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSi
     frame.samples.resize(cols*((h+sy-1)/sy));
     frame.metal=mode==RenderMode::Preview &&
         output.preview(*clean,gains,frame.pixels.rect(),frame.pixels,{},sx,sy,frame.samples);
+    if(clean->metalCamera && !frame.metal)
+        return renderFit(edit,catalog,target,raster,RenderMode::Reference);
+    frame.metalCamera=clean->metalCamera;
     auto *trace=frame.samples.data();
     auto *start=frame.pixels.bits();const auto pitch=frame.pixels.bytesPerLine();
     if(!frame.metal)rows(h,[&](int y){
@@ -422,6 +484,7 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
     if(tile.pixels.isNull() || tile.sensorMask.isNull())fail("Could not allocate zoom tile.");
     tile.pixels.setColorSpace(targetSpace(target));
     tile.metal=frame.metal;
+    tile.metalCamera=frame.metalCamera;
     QRegion missing(view.area);
     const auto old=frame.viewport;
     if(old.raster==view.raster && old.area.intersects(view.area)) {
@@ -431,6 +494,7 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
         QPainter(&tile.sensorMask).drawImage(offset,frame.detail.sensorMask);
         missing-=overlap;
         tile.metal=tile.metal && frame.detail.metal;
+        tile.metalCamera=tile.metalCamera && frame.detail.metalCamera;
     }
     auto *dst=tile.pixels.bits(),*mask=tile.sensorMask.bits();
     const auto pitch=tile.pixels.bytesPerLine(),maskPitch=tile.sensorMask.bytesPerLine();
@@ -438,8 +502,10 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
         auto halo=part.adjusted(-pad,-pad,pad,pad).intersected(all);
         halo.setLeft(halo.left()/stride*stride);
         halo.setTop(halo.top()/stride*stride);
-        const auto clean=sceneBuffer(edit,catalog,view.raster,halo);
-        const auto gains=output.detail(*clean);
+        auto clean=sceneBuffer(edit,catalog,view.raster,halo,
+                               tile.metalCamera?RenderMode::Preview:RenderMode::Reference);
+        tile.metalCamera=tile.metalCamera && clean->metalCamera;
+        auto gains=output.detail(*clean);
         frame.newPixels+=part.width()*part.height();
         const auto src=part.translated(-halo.topLeft());
         const auto dest=part.topLeft()-view.area.topLeft();
@@ -449,7 +515,11 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
                             clean->mask.constScanLine(src.y()+y)+src.x(),part.width());
             continue;
         }
-        tile.metal=false;
+        if(clean->metalCamera) {
+            clean=sceneBuffer(edit,catalog,view.raster,halo);
+            gains=output.detail(*clean);
+        }
+        tile.metal=tile.metalCamera=false;
         rows(part.height(),[&](int dy){
             const int y=part.y()+dy,row=y-view.area.y();
             auto *line=reinterpret_cast<QRgb *>(dst+row*pitch);

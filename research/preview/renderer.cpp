@@ -10,6 +10,8 @@
 using namespace origin;
 namespace {
 void compare(const Rendered &a,const Rendered &b) {
+    if(!b.metalCamera && !qEnvironmentVariableIsSet("ORIGIN_PROFILE_CPU"))
+        fail("Camera shader did not run");
     if(a.metal || !b.metal || a.pixels.size()!=b.pixels.size() || a.sensorMask!=b.sensorMask)
         fail("Missing Metal path or mismatched image/mask");
     int different=0,peak=0;
@@ -38,6 +40,55 @@ double median(Work fn) {
     std::sort(ms.begin(),ms.end());
     return ms[2];
 }
+// Compare the same UI path, varying only the camera backend. Decode and
+// compile once. Flush photo caches before each complete sequence of edits.
+void cameraBenchmark(const QString &path) {
+    Catalog catalog;
+    auto raw=RawPhoto::open(path);
+    const auto native=raw->size();
+    const auto fit=native.scaled(1920,1440,Qt::KeepAspectRatio);
+    const int width=std::min(2048,native.width()/2),height=std::min(1280,native.height()/2);
+    Viewport zoom{native,QRect((native.width()-width)/2,(native.height()-height)/2,width,height)};
+    auto pan=zoom;
+    pan.area.translate(171,67);
+    if(!raw->profile->anchors.contains("Sun-50") || !raw->profile->anchors.contains("D50"))
+        fail("Camera benchmark requires Sun and D50");
+    std::printf("Fit %dx%d  native detail %dx%d\n",fit.width(),fit.height(),width,height);
+    const char *names[]={"First Fit","Profile EV","Scene light","White balance (Off)","Scene EV",
+                         "First zoom","Pan 171 x 67"};
+    constexpr int steps=std::size(names);
+    std::array<double,5> timings[2][steps];
+    for(int round=-1;round<5;round++)for(int j=0;j<2;j++) {
+        const int gpu=(j+round+1)%2;
+        if(gpu)qunsetenv("ORIGIN_PROFILE_CPU");
+        else qputenv("ORIGIN_PROFILE_CPU","1");
+        raw->clearCache();
+        auto e=raw->defaults(catalog);
+        e.lamp="Sun-50";e.wb="As shot";e.recovery="Off";
+        Frame f;
+        auto measure=[&](int step,const Viewport *view=nullptr) {
+            QElapsedTimer t;t.start();
+            if(view)raw->refine(f,e,catalog,0,*view);
+            else f=raw->renderFit(e,catalog,0,fit,RenderMode::Preview);
+            if(round>=0)timings[gpu][step][round]=t.nsecsElapsed()/1.e6;
+            const auto &result=view?f.detail:static_cast<const Rendered &>(f);
+            if(!result.metal || result.metalCamera!=bool(gpu))fail("Unexpected preview backend");
+        };
+        measure(0);
+        e.values["place"]=.35;measure(1);
+        e.lamp="D50";measure(2);
+        e.wb="Follow source";measure(3);
+        e.values["ev"]=.25;measure(4);
+        measure(5,&zoom);measure(6,&pan);
+        if(f.newPixels!=width*height-(width-171)*(height-67))fail("Incorrect pan overlap");
+    }
+    for(int i=0;i<steps;i++) {
+        for(auto &pathTimes:timings)std::sort(pathTimes[i].begin(),pathTimes[i].end());
+        std::printf("%-22s CPU profile %.2f ms   Metal profile %.2f ms\n",
+                    names[i],timings[0][i][2],timings[1][i][2]);
+    }
+}
+
 void run(const QString &path,bool timing) {
     Catalog catalog;
     auto raw=RawPhoto::open(path);
@@ -70,6 +121,9 @@ void run(const QString &path,bool timing) {
             grade(4);
             return 0.;
         };
+        // A reference request never evicts the user's Metal preview.
+        // Start each group with an empty cache so both warm-ups populate it.
+        raw->clearCache();
         const double c=render(RenderMode::Reference,cpu);
         const double g=render(RenderMode::Preview,gpu);
         if(cpu.levels.json()!=gpu.levels.json())fail("Auto levels changed");
@@ -113,6 +167,10 @@ int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     if(argc<2)return 2;
     try {
+        if(argc==3 && QString::fromLocal8Bit(argv[1])=="--camera") {
+            cameraBenchmark(QString::fromLocal8Bit(argv[2]));
+            return 0;
+        }
         for(int i=1;i<argc;++i)run(QString::fromLocal8Bit(argv[i]),i==1);
     } catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 }

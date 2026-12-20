@@ -22,6 +22,13 @@ struct Matrix {
     Vec operator*(Vec v) const {return {a.dot(v),b.dot(v),c.dot(v)};}
     Matrix inverse() const;
 };
+namespace jz {
+double pq(double v);
+double unpq(double v);
+inline constexpr Matrix lms{{.41478972,.579999,.014648},{-.20151,1.120649,.0531008},{-.0166008,.2648,.6684799}};
+inline constexpr Matrix opponent{{.5,.5,0},{3.524,-4.066708,.542708},{.199076,1.096799,-1.295875}};
+inline const Matrix inverseLms=lms.inverse(),inverseOpponent=opponent.inverse();
+}
 struct Anchor {
     QString id;
     double cct=0,duv=0;

@@ -1,14 +1,14 @@
 # Origin 2
 
-Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and DNG**, **Olympus Stylus 1 and XZ-2 ORF and DNG**, and **three-channel integer Linear DNG** files. See the [implementation plan](PLAN.md) and [interface reference](mockup.html).
+Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and DNG**, **Nikon Z f NEF**, **Olympus Stylus 1 and XZ-2 ORF and DNG**, and **three-channel integer Linear DNG** files. See the [implementation plan](PLAN.md) and [interface reference](mockup.html).
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.6.0) or use `--version`. **Open**, **Open Folder**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped. TIFF and PNG export remain available.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.7.0) or use `--version`. **Open**, **Open Folder**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped. TIFF and PNG export remain available.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or choose **Open Folder**. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. **Open Folder**, dropping one folder or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
-1. **Conversion Settings** starts with **As shot** white balance and **Measured daylight → Sun** for all three supplied cameras. Changing Scene light selects the color transform. As shot keeps the camera’s green-normalized gains. **Follow source** explicitly links the gains to the chosen illuminant. To reproduce DSC_9435, choose **Honeycomb 4690 K** with **Follow source**. Planckian CCT snaps to the available anchors. Click the Kelvin readout for the spectrum.
+1. **Conversion Settings** starts with **As shot** white balance and **Measured daylight → Sun** for all four supplied cameras. Changing Scene light selects the color transform. As shot keeps the camera’s green-normalized gains. **Follow source** explicitly links the gains to the chosen illuminant. To reproduce DSC_9435, choose **Honeycomb 4690 K** with **Follow source**. Planckian CCT snaps to the available anchors. Click the Kelvin readout for the spectrum.
 2. **Profile EV** scales balanced input before the camera profile. Its effect stays visible. **Scene tone → Exposure** changes brightness independently after the optional post-conversion CAT. For a capture one stop low, try Profile EV +1 with Exposure at 0. Click a setting name for help, drag it to adjust, type values or double-click a slider to reset.
 3. **Fit** renders in linear light at the physical size of the photo in the viewer, including Retina scaling, up to the camera resolution. Zooming develops the visible region with a small margin. **100%** maps one source pixel to one physical display pixel. **50%** maps two source pixels across each display pixel. Pan to reuse the overlap. Open **Info** and move over the image to inspect camera RGB, calibration, profile revision and clipping. The Scene and Display scope switches are independent of the curve editor.
 4. **Export** offers a full-resolution 16-bit RGB TIFF with an embedded sRGB or Display P3 profile, an 8-bit PNG of the whole image at the current preview scale (up to native resolution), or a JSON recipe with the RAW fingerprint, gains, profile revisions and adjustments. Display overlays are excluded. TIFF uses the selected framing at full resolution. The two example renders in `build/examples` include JSON diagnostics.
@@ -96,15 +96,19 @@ Scene edits, framing and display target can change the levels. Pan, zoom, window
 
 ## Preview performance
 
-On macOS, **Info → Preview renderer** shows the active backend. **Metal · scene and display** accelerates the RAW preview after camera conversion. The GPU reuses linear AP1 input for changes to CAT, exposure, contrast, trims, saturation and curves. It applies spatial gains, OpenDRT and the measured Auto Curves levels, and generates the scope samples. This covers Fit, zoomed regions, newly exposed strips and the original view for Compare.
+On macOS, check **Info → Preview renderer** while viewing a RAW.
 
-Camera conversion, recovery, Shadows & Highlights mask generation, the frequency equalizer and whole-photo Auto Curves analysis remain on CPU. The CPU also renders saved files. A missing Metal device or a failed render switches the preview to the CPU path. Launch from the project folder with the following command for an independent comparison.
+- **Metal · camera, scene and display** runs the SSF camera profile or embedded matrix on Metal. Changing Scene light, Profile EV or Planckian tint reuses the sampled camera RGB. Changing WB can also reuse it when Recovery is Off. With recovery enabled, a change to the gains requires fresh sampling.
+- **Metal · scene and display** means the CPU supplied linear AP1. Both Metal paths reuse AP1 for post-conversion edits, apply spatial gains, OpenDRT and automatic and manual curves, and return scope samples. This covers Fit, zoom, newly exposed strips and Compare.
+- **CPU** is the reference renderer. Origin uses it automatically if the display pass cannot run. A camera pass failure can still leave scene and display processing on Metal.
+
+The CPU handles RAW decoding, demosaicing, highlight recovery, resampling, Shadows & Highlights masks, the frequency equalizer, whole-photo Auto Curves analysis and file exports. To compare previews against the CPU reference, launch from the project folder.
 
 ```sh
 "build/Origin 2.app/Contents/MacOS/Origin 2" --cpu-preview
 ```
 
-The override lasts for that launch. The waveform uses its own backend. See the [Metal preview measurements](research/preview/metal.md) for timing and CPU agreement.
+The override lasts for that launch. Set `ORIGIN_PROFILE_CPU=1` to force just the camera stage to CPU. The waveform uses its own backend. See [camera conversion measurements](research/preview/camera.md) and [scene and display measurements](research/preview/metal.md).
 
 The [viewport and Metal study](research/preview/README.md) measures first zoom, a pan and both Shadows & Highlights filters on one D3500 NEF. The whole-photo preview stays visible while zoom detail arrives. Changing an edit updates this overview for scopes. At a fixed zoom and grade, panning reuses the previous rectangle and computes exposed strips with extra context for local corrections. PNG export at a zoomed scale explicitly builds the whole image for that file. TIFF always uses the full crop. The optional local-tone Metal experiments remain separate from the app.
 
@@ -133,6 +137,8 @@ The [camera library](config/data/cameras/index.json) contains the supplied 56-li
 [profile.cpp](src/profile.cpp) verifies the package and cube hashes, transform schema and embedded reference values. It applies NN-B, the normalized 33³ JzAzBz cube with replicated-edge Catmull–Rom interpolation, the signed range extension and D50 XYZ to AP1 transform. [develop.cpp](src/develop.cpp) caches clean float AP1 and applies post-CAT, Exposure, RGB and Y contrast, end trims and local luminance gains, saturation, scene curves, [OpenDRT 1.1.0 Standard](src/display.cpp), the target transfer and display curves. A preview change after conversion reuses the clean AP1 buffer. The viewer uses an sRGB presentation copy. A tagged P3 export retains the selected P3 output. The display transform follows the local Trichromate port of Jed Smith's OpenDRT. See [third-party notices](licenses/).
 
 The app prefers the adjacent `config/data` library, then its embedded copy. `ORIGIN_DATA` can point to a complete alternate data directory. Use SSF Works **Install in Origin…** or **File → Install existing profile in Origin…** and verify the destination. Reopen the folder after installation. An open RAW keeps its loaded profile until reloaded.
+
+The **Nikon Z f** profile was checked with `can-1.NEF`. The companion `can-1.dng` requires unsupported RAW image opcodes and stops before camera conversion.
 
 The installed **Olympus XZ-2** profile `def0517e8c649888` uses PC170023 / PC170024, Adaptive PCA 4/5/4 and the 4690 K Honeycomb capture spectrum assumption. See the [measurement notes](../ssf_works_v2/results/XZ-2/README.md). As with the Stylus 1, the absolute input scale remains provisional.
 
@@ -174,4 +180,4 @@ open "build/dev/Origin 2.app"
 
 ## Scope of this build
 
-Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, GPU processing for the camera profile and spatial filters, linear DNG and AP1/ACEScct master exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.
+Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, GPU processing for spatial filters, linear DNG and AP1/ACEScct master exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.

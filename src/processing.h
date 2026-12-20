@@ -67,7 +67,7 @@ struct Viewport {
     bool operator==(const Viewport &) const = default;
 };
 struct Rendered {
-    bool metal=false;
+    bool metal=false,metalCamera=false;
     QImage pixels,screen,sensorMask; // output codes, sRGB presentation, clipping
 };
 struct Frame : Rendered {

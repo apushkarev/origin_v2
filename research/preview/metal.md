@@ -1,5 +1,7 @@
 # Metal preview in Origin 2 · 0.6.0
 
+[Stage 2 in 0.7.0](camera.md) adds camera conversion. The measurements below describe the first stage.
+
 Open a RAW and check **Info → Preview renderer**. **Metal · scene and display** means the visible result used the Metal compute pass. The application chooses CPU when Metal is unavailable. Use `--cpu-preview` on a fresh launch to compare the two paths. The waveform still has its own switch.
 
 ## Measurements on Apple M3 Max

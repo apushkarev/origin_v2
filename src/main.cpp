@@ -73,13 +73,16 @@ int main(int argc,char **argv) {
     window.openFiles(paths);
     if(parser.isSet("snapshot")) {
         window.resize(1440,950);
-        auto capture=[&]{
-            QTimer::singleShot(150,&window,[&]{
+        // Showing the window can change the device scale after the first
+        // preview. Wait for the final Fit render before capturing either path.
+        auto *capture=new QTimer(&window);
+        capture->setInterval(150);
+        QObject::connect(&window,&origin::Window::rendered,capture,[capture]{capture->start();});
+        QObject::connect(capture,&QTimer::timeout,&window,[&]{
+            if(window.empty() || window.ready())
                 app.exit(window.grab().save(parser.value("snapshot"),"PNG")?0:1);
-            });
-        };
-        if(window.ready() || window.empty())capture();
-        else QObject::connect(&window,&origin::Window::rendered,&window,capture);
+        });
+        capture->start();
     }
     window.show();
     return app.exec();
