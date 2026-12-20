@@ -1,0 +1,44 @@
+#pragma once
+
+#include "profile.h"
+#include "processing.h"
+#include <QMutex>
+#include <QRect>
+
+namespace origin {
+struct SceneBuffer;
+enum class Framing { Camera, Full, ThreeTwo, FourThree };
+enum class Recovery { Off, Conservative, Guided };
+struct RawPhoto {
+    static QImage thumbnail(const QString &path,Edit &base);
+    static std::shared_ptr<RawPhoto> open(const QString &path,const QString &root=dataRoot(),Framing framing=Framing::Camera);
+    std::shared_ptr<const Profile> profile;
+    QString path,digest,sensorDigest,decoder,format;
+    QSize sensorSize;
+    QRect crop;
+    QString cropSource;
+    Framing framing=Framing::Camera;
+    int orientation=0,iso=0,white=0;
+    double shutter=0,scale=0,normalizer=0;
+    bool calibrated=false,linear=false,embedded=false;
+    Matrix cameraToXYZ{};
+    Vec asShot;
+    std::array<int,4> black{},limit{},channels{};
+    int clipped=0,underBlack=0;
+    std::vector<quint16> pixels;
+    std::vector<quint8> flags;
+    QSize size() const;
+    Edit defaults(const Catalog &catalog) const;
+    Vec gains(const Edit &edit) const;
+    Vec camera(int x,int y,bool *clipped=nullptr,quint8 *mask=nullptr) const;
+    Vec recover(int x,int y,Vec sensor,quint8 mask,Vec gains,Recovery mode) const;
+    bool pickNeutral(QPoint pos,Edit &edit,const Catalog &data) const;
+    QJsonObject metadata(const Edit &edit) const;
+    Frame render(const Edit &edit,const Catalog &catalog,int target,bool full) const;
+    QJsonObject exportTiff(const QString &output,const Edit &edit,const Catalog &catalog,int target) const;
+    void clearCache() const;
+private:
+    mutable QMutex cacheLock;
+    mutable std::shared_ptr<const SceneBuffer> cache;
+};
+}

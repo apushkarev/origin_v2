@@ -1,0 +1,145 @@
+[
+  {
+    "title": "Evening marina",
+    "name": "V1-0132__DSF0003.tif",
+    "w": 2560,
+    "h": 1920,
+    "depth": 16,
+    "src": [
+      "previews/0-srgb.jpg",
+      "previews/0-p3.jpg"
+    ]
+  },
+  {
+    "title": "Boats at dusk",
+    "name": "V1-0134__DSF0003.tif",
+    "w": 2560,
+    "h": 1920,
+    "depth": 8,
+    "src": [
+      "previews/1-srgb.jpg",
+      "previews/1-p3.jpg"
+    ]
+  },
+  {
+    "title": "Road to the oak",
+    "name": "V1-0133__DSF0003.tif",
+    "w": 2560,
+    "h": 1920,
+    "depth": 8,
+    "src": [
+      "previews/2-srgb.jpg",
+      "previews/2-p3.jpg"
+    ]
+  },
+  {
+    "title": "Clouds over the valley",
+    "name": "flickr_23090570.tif",
+    "w": 2560,
+    "h": 1707,
+    "depth": 16,
+    "src": [
+      "previews/3-srgb.jpg",
+      "previews/3-p3.jpg"
+    ]
+  },
+  {
+    "title": "Red sails",
+    "name": "L1025022_edited.tif",
+    "w": 2560,
+    "h": 1707,
+    "depth": 16,
+    "src": [
+      "previews/4-srgb.jpg",
+      "previews/4-p3.jpg"
+    ]
+  },
+  {
+    "title": "Bicycle",
+    "name": "L1025379_edited.tif",
+    "w": 2560,
+    "h": 1707,
+    "depth": 16,
+    "src": [
+      "previews/5-srgb.jpg",
+      "previews/5-p3.jpg"
+    ]
+  },
+  {
+    "title": "Lavender",
+    "name": "V1-0019_100a.tif",
+    "w": 2560,
+    "h": 1707,
+    "depth": 16,
+    "src": [
+      "previews/6-srgb.jpg",
+      "previews/6-p3.jpg"
+    ]
+  },
+  {
+    "title": "Wildflowers",
+    "name": "3R6H5484_kpb645_aces.tif",
+    "w": 2560,
+    "h": 2560,
+    "depth": 16,
+    "src": [
+      "previews/7-srgb.jpg",
+      "previews/7-p3.jpg"
+    ]
+  },
+  {
+    "title": "Red uniform",
+    "name": "L1166311.tif",
+    "w": 2560,
+    "h": 1704,
+    "depth": 16,
+    "src": [
+      "previews/8-srgb.jpg",
+      "previews/8-p3.jpg"
+    ]
+  },
+  {
+    "title": "Old town",
+    "name": "L1000246.tif",
+    "w": 2560,
+    "h": 1704,
+    "depth": 16,
+    "src": [
+      "previews/9-srgb.jpg",
+      "previews/9-p3.jpg"
+    ]
+  },
+  {
+    "title": "Red storefront",
+    "name": "V1-0018_L0000100.tif",
+    "w": 2560,
+    "h": 1707,
+    "depth": 16,
+    "src": [
+      "previews/10-srgb.jpg",
+      "previews/10-p3.jpg"
+    ]
+  },
+  {
+    "title": "Yellow chairs",
+    "name": "V1-0017_L0000100.tif",
+    "w": 2560,
+    "h": 1707,
+    "depth": 16,
+    "src": [
+      "previews/11-srgb.jpg",
+      "previews/11-p3.jpg"
+    ]
+  },
+  {
+    "title": "Portrait",
+    "name": "V1-0054_L0000100.tif",
+    "w": 1707,
+    "h": 2560,
+    "depth": 16,
+    "src": [
+      "previews/12-srgb.jpg",
+      "previews/12-p3.jpg"
+    ]
+  }
+]

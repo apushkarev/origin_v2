@@ -1,0 +1,202 @@
+# Origin v2 · RAW converter plan
+
+**Goal** — develop Nikon D3500, Nikon Z f, Leica M9, Olympus Stylus 1 and Olympus XZ-2 RAW files on macOS with camera-specific SSF Works profiles. Choose the illuminant, recover clipped channels where evidence remains, edit in linear light, and export a faithful scene master or the same OpenDRT rendering shown in the preview. Retain a path to Windows from the first GPU experiment.
+
+[Joint roadmap](../ssf_works/docs/raw_pipeline/plan.md) · [Profile generator](../ssf_works_v2/PROFILE_PLAN.md) · [Draft interchange format](../ssf_works_v2/PROFILE_FORMAT.md) · [Research and A/B viewer](../ssf_works/docs/raw_pipeline/research.html)
+
+## Current build and reference
+
+The [interactive mockup](mockup.html) is the reference for layout, default expansion, labels, help, shortcuts and gestures. The [first native window](src/window.cpp) implements that workspace in C++20 and Qt 6 Widgets. See the [build and test guide](README.md). Make future interaction changes in both versions and compare at desktop and compact window sizes.
+
+**Available now.** The native developer opens D3500 Bayer NEF and DNG plus three-channel integer Linear DNG. The installed D3500 profile defaults to Measured daylight → Sun. Choose Honeycomb 4690 K to reproduce the DSC_9435 baseline. Other compatible Linear DNGs use the embedded matrix and as-shot neutral. The app provides individual and folder import, per-photo edits, batch paste, input and display clipping, partial-channel recovery, post-conversion neutral sampling, a Metal waveform and 16-bit OpenDRT sRGB or Display P3 TIFF export. See [current controls and limits](README.md).
+
+**Next milestone.** Validate the broader decoder set and characterize exposure scale beyond the two measured files. Float DNG, more camera profiles, recovery validation, interpolation between anchors, recipe reopening, AP1 master and linear DNG export are pending. Keep the current CPU implementation as the numeric reference for future GPU work.
+
+## Decisions and first RAW deliverable
+
+- **Display** — use [OpenDRT 1.1.0](https://github.com/jedypod/open-display-transform/releases/tag/v1.1.0) for preview and SDR delivery, following the visual A/B. Keep the alternative rendering experiments in the research project. Record the exact OpenDRT source, settings and notices. The [upstream implementation](https://github.com/jedypod/open-display-transform/blob/v1.1.0/display-transforms/opendrt/OpenDRT.dctl) and [local NumPy port](../trichromate_dev_v2/src/trichromate/gui/opendrt.py) identify GPLv3. Review distribution and dependency terms before sharing binaries.
+- **Camera color** — load a self-contained NN-B + JzAzBz profile from SSF Works. Keep all fitting, ALGLIB, spectral training data and model selection in the generator. Require no Python runtime in the proposed native converter.
+- **First RAW build** — open D3500 DSC_9435 with the matching profile for the assumed 4690 K honeycomb lamp. Show a correctly oriented, zoomable OpenDRT sRGB preview, exposure control, sensor clipping overlay, numeric pixel inspector and a 16-bit sRGB TIFF export. Compare the same saved pixels in an independent color-managed application. Use the matching flat and patch geometry for laboratory comparisons only. The chart image and exported mean patch vectors are two different tests.
+
+## O0 · Native window and processing boundary
+
+Keep the CMake [Qt 6 Widgets](https://doc.qt.io/qt-6/qtwidgets-index.html) shell. It renders immutable settings on a worker, coalesces pending changes and discards superseded results. Prototype a Rust core built by Cargo behind the same interface. Evaluate [CXX](https://cxx.rs/) for a small typed interface carrying image handles, immutable parameters, jobs and results. Keep Qt objects on the GUI thread. Put [LibRaw](https://www.libraw.org/docs/API-CXX.html) and any DNG SDK calls behind narrow native adapters with explicit buffer ownership. Catch errors at the boundary and test cancellation while closing or switching files.
+
+Start with CPU float32 evaluation and a float64 reference in SSF Works. Try [wgpu](https://wgpu.rs/) compute with one WGSL implementation targeting **Metal on macOS and Direct3D 12 on Windows**. Port the math and fixtures from existing code. Only add backend-specific kernels if a measured problem warrants maintaining them. Start with a color-managed CPU image handoff to Qt, measuring readback separately. Investigate native texture presentation only after verifying monitor conversion and synchronization.
+
+**Decision test.** Render one real preview and a test ramp through a 33³ tricubic lookup, scene exposure and OpenDRT. Measure cold startup, warm slider-to-display latency, memory, copies and parity. Try a 2 MP preview with a provisional p95 target of 50 ms for warm exposure updates on a named reference Mac. Ensure a CPU-only build can render the same file. Compile an early Windows build and require a real D3D12 render comparison before claiming parity. Record hardware and drivers. If the Rust bridge or packaging outweighs the benefit, keep the same fixtures and image API in C++/Qt and evaluate wgpu-native. Keep a single production CPU implementation.
+
+### O0a · Main window
+
+| Region | Implementation reference |
+|---|---|
+| Header | Origin 2, Open, Open Folder, Undo, Redo, then OpenDRT, target (sRGB or Display P3) and Export. Keep one editing workspace. |
+| Image header | Previous and next, filename, position, Linear DNG framing, hold-to-Compare, clipping and grid. Put numerical pixel information in Info. |
+| Viewer | Fit with a small margin, pan, wheel zoom about the pointer, double-click to toggle Fit and 100%. Preserve framing when comparing. |
+| Lower toolbar | Filmstrip and hand on the left. Center zoom out, Fit, 100% and zoom in. The filmstrip opens beneath the viewer with an outlined selection and an edit mark. |
+| Right sidebar | A fixed square scope area above Adjust and Info. Only the controls beneath the tabs scroll. Keep scope selection and the active tab when changing photos. |
+| Adjust | Camera profile first. Then **Conversion Settings**, **Post-conversion CAT**, **Scene tone** and **Curves**, in that order. The first three open at startup. Curves starts closed. Give CAT its own pipette and enable switch. Right-click an interior curve point to remove it. Collapsing a section preserves its effect. |
+| Info | Source and preview sizes, file and camera details, profile, selected light, balance mode, exposures and display path. Hover the RAW viewer for camera RGB before white balance and exposure. |
+
+Use the mockup's charcoal surfaces, amber active state, muted uppercase collapsible headings and brighter mixed-case setting names. Every setting label opens help with its purpose, choices or range, step and reset value as applicable. Keep section help and reset independent of disclosure. Drag slider labels for continuous changes, allow numeric entry and double-click tracks to reset. Group a drag into one undo step. A click on the CCT/Duv readout opens the active spectrum. Keep the control text, defaults and ranges in [settings.json](assets/settings.json).
+
+**Compare** shows the full original while the mouse button or Y is held. The scopes follow it. Release, Escape, cancellation or window deactivation restores the edit, including after a release outside the button. Comparison changes neither history nor export. For rendered images the original is the loaded rendering. RAW comparison uses the initial development at the same display target. Use F for filmstrip, W for post-CAT neutral sampling, H for pan, J for clipping, G for grid, 0 for Fit, ± for zoom and the arrow keys to step through photos outside an active control.
+
+**Folder workflow.** Opening a directory shows just its supported photographs, with a single progress dialog across the batch. The strip uses embedded thumbnails. Command-click toggles a selection and Shift-click selects a range. The thumbnail menu copies settings and pastes to selected destinations while keeping independent history. Command+0 fits, Command+1 selects 100% and Command+2 selects 50%. Use Ctrl for these shortcuts on Windows.
+
+**Linear DNG framing.** Prefer original output dimensions from DNG metadata, then a matching RAW header and verified model dimensions. Keep a centered crop without distortion, with Full DNG and 3∶2 or 4∶3 overrides. Use the same geometry for preview, picking, masks and TIFF. All nine DxO D3500 files have valid exported dimensions but unusable original-size fields. Their decoded RGB matched rawpy and each defaulted to 6000 × 4000.
+
+### DSC_9435 · verified first RAW build
+
+- Installed the unchanged 56-light Nikon D3500 package `1fed4842324c8452` in [the camera library](config/data/cameras/index.json). The [capture package](config/data/capture/index.json) adds Honeycomb-4690 for this chart. SSF Works regenerated the same Adaptive 4/5/4 sensitivity hash from the saved session. The D50 coefficients, domain, linear fallback and cube matched exactly. The loader keeps the main D50 and checks the SSF hash before adding the extra lamp.
+- Both unpacked 6016 × 4016 mosaics matched rawpy byte for byte. The default crop starts at (8,8) and produces 6000 × 4000. Both have zero saturated sites. [Calibration](config/data/d3500-reference.json) uses 398 uncorrected M13 cell samples per file and the capture gains. The flat field is used for estimating the SSF. The image itself keeps the original illumination falloff.
+- Native XYZ and AP1 agreed with Python within 1e−8 on 1,742 patch and range vectors. Both tagged TIFFs agreed with the independent calculation to one 16-bit code at each of 864 sampled sites. These tests check implementation parity. They do not establish physical accuracy for an unknown lamp, validate reconstruction or measure absolute scene brightness.
+- See the [verification guide](README.md) for the fixtures, assumptions and remaining limitations. The following stages describe the full converter target.
+
+## O1 · Decode and characterize one image
+
+1. Read camera identity, dimensions, orientation, sensor crop, CFA layout, channel black/white, available black deltas, linearization, bad pixels, as-shot WB and any prior corrections. Support Bayer and three-plane LinearRaw DNG as distinct paths. Identify which decoding steps have already run. Report unsupported layouts or required opcodes explicitly.
+2. Preserve unpacked source samples and compute per-site saturation and validity in the corresponding sensor coordinates before any WB, lens gain or exposure. Linearize, subtract calibrated black, normalize to a documented common float scale and preserve signed noise and values above 1. Keep separate sensor, input-file and display clipping indicators. Avoid bounded integer development as an intermediate.
+3. Propagate validity through defect correction and demosaicing. Establish a CPU baseline using a matched Bayer path with no reconstruction. For an already linear DNG, skip demosaicing and distinguish recorded limits from inferred sensor clipping. Preserve metadata WB state. Unknown camera coordinates require a warning or an explicit compatible profile.
+4. Validate the profile hash, camera ID and supported input state. Load D50 test vectors first, then the 4690 K package. Characterize reconstructed samples using the [shared evaluation order](../ssf_works_v2/PROFILE_FORMAT.md). Compare intermediate values before display rendering. Log the fraction of pixels invoking the range extension. Reject incompatible profiles instead of borrowing another camera's matrix.
+5. Convert D50 XYZ to linear [ACEScg](https://docs.acescentral.com/encodings/acescg/) at ACES white. Keep this signed, unbounded buffer available for edits. Provide a 1:1 inspection mode with full-resolution reconstruction.
+
+**Exit test** — reproduce the [decoder experiment](../ssf_works/docs/raw_pipeline/recovery.md) on the [12 Bayer and two linear DNG fixtures](../ssf_works_v2/data/test_images/highlight%20restoration/). The older WB/scaling path produced **835,660** newly white trusted sites. Require zero newly clipped trusted sites through the equivalent scaling stage. Check midtone scale, compare every channel of both LinearRaw inputs to the stored samples and verify unchanged sensor flags while moving WB and exposure. Recheck this independently of profile quality.
+
+## O1a · Install and recognize the five studio cameras
+
+Use the [studio capture list](../ssf_works_v2/PROFILE_PLAN.md) to build one multi-illuminant package per camera. Read `config/data/cameras/index.json` and resolve `config/data/cameras/<camera-id>/<revision>/manifest.json` using the [shared format](../ssf_works_v2/PROFILE_FORMAT.md). Include this data tree in packaged builds. Test offline startup with no SSF Works checkout or calibration files present.
+
+| Camera | Stable ID | Matching and round-trip fixtures |
+|---|---|---|
+| Nikon D3500 | `nikon-d3500` | `NIKON D3500` NEF and Nikon D3500 DNG, starting with DSC_9435. |
+| Nikon Z f | `nikon-z-f` | `NIKON Z f` NEF and Nikon Z f DNG from Session 5. |
+| Leica M9 | `leica-m9` | `Leica Camera AG` with `M9 Digital Camera` in the native DNG. |
+| Olympus Stylus 1 | `olympus-stylus-1` | Session 4 ORF reports `STYLUS1,1s`. Its DNG reports `Olympus STYLUS 1s` as UniqueCameraModel. Verify the camera variant before saving an alias. Prompt for an explicit selection if identity remains ambiguous. |
+| Olympus XZ-2 | `olympus-xz-2` | Olympus `XZ-2` ORFs and corresponding Olympus XZ-2 DNGs from all seven exposure pairs. |
+
+Read make, model and DNG UniqueCameraModel from the source. Normalize case and whitespace, then check approved aliases, sensor variant and input coordinates. Show the resolved camera, package revision and available lights. Allow a library refresh after installation. Keep existing edits pinned to their saved package. An unknown, missing or ambiguous match needs a visible diagnostic and a manual choice.
+
+**Exit test** — open one matching studio chart per camera and test every available native/DNG pairing. Compare black subtraction, white levels, scale and WB before comparing the developed patches. Initial SSF Works measurements show different RAW and DNG signal scales for the same exposures. Derive normalization from the decoder and calibration metadata. Avoid hard-coded file ratios. Check the two Olympus cameras cannot select each other's packages. Reopen saved edits after installing a newer revision and after relocating the data directory.
+
+## O2 · Conversion Settings, post-conversion CAT and exposure
+
+Use two independently resettable sections. **Conversion Settings** groups Scene light, source lock, white balance, the spectrum readout, Profile EV and Recovery. **Post-conversion CAT** adjusts the white of the developed scene with a chromatic adaptation transform (CAT). It works with every light, including a fixed fluorescent or LED preset.
+
+### Scene light · six source groups
+
+Show one group selector and the controls for the active group. Populate it from the verified camera profile. Counts below describe the current SSF Works defaults. Place the source lock, **Follow source / As shot** selector and CCT/Duv readout below the swatches or Planckian controls. Put **Profile EV** and **Recovery** underneath.
+
+| Group | Lights | Control |
+|---|---:|---|
+| Planckian | 14 | **CCT (K)** slider with numeric entry, plus **Tint** on a green–magenta axis. The `Planck` anchors span 2200–10000 K. CCT selects the matrix and LUT. Tint applies a CAT before conversion. |
+| Fluorescent | 27 | A grid of colored squares, nine columns by three rows where space permits. Wrap at narrower widths. Keep FL1–FL12 followed by FL3.1–FL3.15 in catalog order. |
+| Blue Bump LED | 5 | The same square selector for LED-B1–LED-B5. Use the profile family `Blue-pump LED`. |
+| Special LED | 4 | The same selector for LED-BH1, LED-RGB1, LED-V1 and LED-V2. |
+| D50 | 1 | Select the Daylight D50 profile directly. Keep it distinct from Planckian P5000. |
+| Measured daylight | 5 | The same selector for Zenith-04, Sun-50, Shade-clear-111, Shade-cloud-285 and **Blue sky** (`Blue-sky-D12000`). Label the fifth square as a proxy. |
+
+The six groups cover all **56 default lights**. Group Blue sky with Measured daylight in the UI while preserving its `Sky proxy` family and ID in the profile and sidecar. Show **More lights…** in the panel menu only for additional installed anchors such as a shade proxy, extra daylight, capture lamp or custom SPD. A custom SPD requires a profile built in SSF Works. Flag missing saved IDs explicitly.
+
+**Display-referred squares.** Integrate each packaged SPD against the CIE 1931 2° observer on its full wavelength grid. Start at Y = 0.40 relative to display white and convert XYZ directly to the active sRGB or Display P3 target. All 41 squares fit both gamuts at that luminance in the current library. For future out-of-gamut colors reduce chroma toward display white at constant Y. Apply the target transfer and monitor conversion once each. Keep the squares independent of image WB, both CAT controls, scene edits and OpenDRT.
+
+Put a short ID under every square. At Y = 0.40, FL4 and FL3.1 both round to `#DD9C5C` in 8-bit sRGB despite their different spectra. Use a selection outline and checkmark, keyboard navigation and accessible names. Show the selected ID, CCT and Duv when known, plus the SPD on request. Select the exact matrix and LUT by string ID, keeping FL3.1 distinct from FL3.10.
+
+### Camera conversion
+
+1. **Choose the source.** Offer an as-shot suggestion with uncertainty. A gray sample can match several lamps. Neutral picks always leave the camera conversion fixed. For Planckian CCT, interpolate compatible matrices and corresponding LUT nodes in reciprocal temperature using the [profile rules](../ssf_works_v2/PROFILE_FORMAT.md). Cache the result. Clamp at installed endpoints with a visible indication. Preview profiles declare discrete lights, so snap to labeled anchors until the intervals pass validation. Keep every other group discrete.
+2. **Balance once.** Start with green-normalized metadata gains. In **Follow source** mode, update the gains with the chosen lamp or interpolated Planckian white. **As shot** uses metadata gains. The picker sets post-conversion CCT and tint from converted, pre-CAT pixels. Account for WB already baked into LinearRaw. Apply Planckian tint to recovered, balanced camera RGB before NN-B and the JzAzBz LUT. Zero tint is identity. Tint leaves the CCT, illuminant SPD and interpolation weights unchanged.
+3. **Validate the tint transform.** Prototype a Bradford CAT `A` in XYZ for the residual green–magenta correction around the balanced D50 white. Express it in balanced camera coordinates as `M⁻¹ A M`. Test the profile’s 3 × 3 `linear` camera-to-XYZ matrix as `M` for conditioning, neutral accuracy and continuity throughout the CCT range. Verify against chart and skin samples before adopting it. Never apply an XYZ matrix directly to sensor channels.
+4. **Profile EV** applies a visible gain to balanced, calibrated camera RGB before NN-B and the JzAzBz LUT. Keep the gain in the converted result. Start at 0 EV, with an optional reference-patch match for controlled sessions. Shutter and ISO alone cannot establish scene reflectance.
+
+### Exposure order and preset compatibility
+
+Given recovered and balanced camera RGB `x` including any Planckian tint, let `F` be the full camera profile. Let `p` be Profile EV and `e` be Scene tone → Exposure.
+
+```text
+XYZ_D50     = F(2^p × x)
+clean_AP1   = D50_to_AP1(XYZ_D50)
+scene_input = 2^e × post_CAT(clean_AP1)
+```
+
+Apply each exposure once. A capture one stop below calibration can use **Profile EV +1, Exposure 0**. Leave that gain visible. Raising Exposure to +1 adds another stop. A nonlinear profile may change color with input level, so the two sliders are independent. Only an explicit edit to Exposure can offset the brightness. Neither slider changes sensor clipping evidence.
+
+Record `profileEvMode = visible-pre-profile` with both values. Preserve the historical normalized placement experiments. For a confirmed legacy recipe with compensated placement `p` and scene exposure `e`, retain `p` and use `e − p` for scene exposure to reproduce its brightness where the intervening stages are linear. Flag ambiguous versions or out-of-range translations for review. For Python parity, call `profile.xyz(2**p * x, light, balanced=True)` with its optional placement and exposure at zero. See the [profile contract](../ssf_works_v2/PROFILE_FORMAT.md).
+
+| Setting | Range or choices | Reset |
+|---|---|---|
+| Planckian CCT, Tint | 2200–10000 K in 10 K steps, −100…+100 by 1 | 5500 K, 0 |
+| Profile EV | −3…+3 EV by 0.1 | 0 |
+| Recovery | Off, Conservative, Guided | Off |
+| Post-conversion CAT | 2500–10000 K in 10 K steps, tint −100…+100 by 1 | Enabled, 6000 K, 0 and identity |
+| Scene tone → Exposure | −4…+4 EV by 0.05 | 0 |
+| Contrast, Highlights, Shadows, Whites, Blacks | −100…+100 by 1 | 0 |
+| Pivot | 0.01–0.50 by 0.01 | 0.18 |
+
+### Post-conversion CAT · CCT and tint
+
+Place this optional correction immediately after the profile and D50 XYZ → linear AP1 conversion. Provide **CCT (K)** and **Tint** sliders with numeric entry, bypass and reset. Interpret the controls as the scene white to neutralize. Reset to the exact ACES working white and an identity transform. Treat the displayed 6000 K and zero tint as the exact identity preset. Express tint as a signed offset from the working white’s Duv in CIE 1960 uv. Check that increasing Kelvin warms the image and positive tint adds magenta.
+
+Convert linear AP1 to XYZ, adapt the selected white to the ACES white at equal Y, then return to AP1. Cache the composite 3 × 3 matrix. Preserve signed and above-white values. A change here reuses the developed AP1 buffer and leaves RAW gains, lamp, recovery, camera profile and sensor clipping flags untouched. Follow it with scene exposure (one 2^EV gain, initially 0 EV), tone, scene curves and display rendering.
+
+**Exit tests**
+
+- Verify that the six groups expose all 56 lights exactly once. Select Blue sky under Measured daylight, reopen the edit and check its proxy ID. Test partial packages, keyboard selection, sRGB/P3 squares and a deliberately mismatched camera, including the Z f/D700 reversal in the [old registry](../origin_raw/cameras.json). Compare LED-B4/P5000, FL11/P4000 and D50/P5000 at matched neutrals.
+- Check exact Planckian endpoints, continuity across validated intervals, gray picks and WB reset without doubled gains. Compare each stage to Python on the seven D3500 pairs and the Z f. Match the [bracket study](../ssf_works/docs/raw_pipeline/capture_ev.md) under its original 648-patch fit and reference assumptions, then report deviations for the full profile.
+- Use an unclipped linear neutral ramp and identity profile to verify gains of 1×, 2× and 4× for (p,e) = (0,0), (+1,0) and (+1,+1). For real profiles compare each value with the reference reader. Confirm changing Exposure reuses the profiled buffer and changing Profile EV invalidates it.
+- Test each CAT alone and both together. Check identity at reset, the direction of both axes, neutral ramps, skin and bright saturated samples. On a fixed FL11 profile, changing post-conversion CCT or tint must update the preview and live scopes with no camera-profile evaluation. Reopen the edit and verify the same output.
+
+## O3 · Recover actual highlight loss
+
+The first implementation offers Off, Conservative and Guided. Conservative uses a neutral estimate, and Guided uses weighted nearby intact ratios with a neutral fallback. Neither modifies fully lost cores. Validate on more fixtures before expanding recovery.
+
+Keep this in camera space using original evidence, upstream of the nonlinear profile. Use surviving channels and their noise levels. A balanced coordinate system may be used internally if gains are tracked and applied only once. Cache source masks independently of reconstruction. Recompute any WB-dependent fallback when the rendered neutral changes.
+
+- **One or two missing channels** — estimate log color ratios from valid nearby donors using confidence-weighted multiscale filtering and edge direction from surviving channels. Fit brightness from valid components, enforce saturation lower bounds and feather the transition. Protect unmasked samples.
+- **All channels lost** — segment connected cores, assess boundary color consistency, area and edge contact. Compare propagation on small coherent cores with a conservative neutral or emitter-color fallback on uncertain regions. Mark inferred tone and color. Texture and peak brightness are unknown here.
+- **Inspection** — Off, Conservative and experimental Guided modes, a confidence overlay, per-channel mask, hold-to-Compare at the current zoom and reset. Keep the estimate separate from the Highlights tone slider.
+
+**Exit test** — use [synthetic +1/+2 EV masks and real RAW crops](../ssf_works/docs/raw_pipeline/recovery.md), then registered, unclipped reference exposures when available. Score one, two and three lost channels separately with brightness error in stops, color angle, frame p95, halos, boundary gradients and changes on trusted sites. Compare no recovery, neutral fill, local and multiscale baselines. At +2 EV the previous two-channel median frame error was 0.255 stops. All-channel p95 color angle was worse with soft propagation than neutral fill. Require explicit review of wires, foliage, skin, lamps and bright windows before enabling an automatic mode.
+
+## O4 · Scene edits, preview and session behavior
+
+- Start from the [tested tone controls](../ssf_works/docs/raw_pipeline/develop.py). Follow scene exposure with blacks, shadows, highlights and whites at −8, −3, +2 and +5 stops about a movable pivot, initially Y = 0.18. Positive Blacks deepens the dark end and negative Blacks lifts it. Use a monotone log-luminance spline, bounded contrast about the pivot and one luminance gain across RGB. Handle near-zero and signed inputs explicitly. Re-run the 243 control combinations, gray ramps and hue checks. Sensor black correction stays in decode.
+- Follow the O0a workspace. Keep per-photo history in the editing session and preserve the original for comparison.
+- Store the source fingerprint, input state and profile ID/hash in a versioned sidecar. Save the light family and exact ID or Planckian CCT, source lock, gain mode, actual gains and RAW tint separately from post-conversion CAT enablement, CCT and tint. Preserve the CAT method/version, both exposures and their gain convention, reconstruction, scene edits, display preset and export settings. Older edits open with the new correction bypassed.
+- Cache decode, recovery, profile, scene and display separately. Invalidate only dependent stages. Render a quick linear-light proxy while dragging, then refine visible tiles with sufficient border context. Test seams against a full-frame render and preserve global recovery context. Cancel stale jobs and never display an old result over a new file.
+- Share a single rendering function for preview and file output. Reproduce [OpenDRT Standard at 100 nits](../ssf_works/docs/raw_pipeline/display.md), with the tested sRGB/Rec.709 dim and P3-D65 bright surrounds. Feed the reference port XYZ D65 from AP1 via the agreed adaptation. Request linear display output. Apply the sRGB transfer once for sRGB and [Display P3](https://www.w3.org/TR/css-color-4/#predefined-display-p3). Tag the target, then apply monitor conversion once for viewing only. Verify [Qt color handling](https://doc.qt.io/qt-6/qcolorspace.html) on actual displays and when moving between monitors.
+- Compare the pinned upstream transform, local NumPy reference, CPU and GPU on float patches, gray ramps, saturated primaries, signed AP1 and HDR values. Use the [82 Trichromate TIFFs](../trichromate_dev_v2/test_images/photos/) as AP1/ACEScct by explicit dataset override, including the 17 conflicting tags. Use these for display and edit testing only.
+
+### O4a · Live scopes and curves
+
+Use one square block at the top of the right sidebar with **Histogram / Waveform / Vectorscope**. Display one live trace at a time. Histogram and waveform expand to the available width. Center the circular vectorscope. Default to Histogram, RGB, Display. A dedicated **Scene / Display** switch selects the scope signal independently of the curve editor.
+
+| View | Interaction and signal |
+|---|---|
+| Histogram | RGB overlay, Luma, Red, Green or Blue. Use the full width for the plot. Mark scene stops relative to 18% and target code values for display. |
+| Waveform | Plot interpolated scanlines against level with additive RGB density on black. Default Low pass on, applied only to scope samples. Double-click for a larger live waveform. Metal and CPU share the kernel. Offer RGB overlay, Luma and Parade. Use −8 to +4 stops in Scene and 0–100% in Display. Track negative, zero and off-scale sample counts separately. |
+| Vectorscope | Density, graticule, labeled color targets, 1×/2×/4× gain and a toggleable skin-tone guide, initially on. Validate primaries, axes and the guide with known vectors for each declared signal. |
+| Curves under Scene tone | Keep two independent sets of RGB master, Red, Green and Blue curves. Default to Scene and RGB. Draw the matching histogram and neutral diagonal. Click to add, drag to move and delete interior points. Reset only the selected channel and domain. Use a smooth shape-preserving spline. Map scene values to stops around midgray with a defined signed toe. Display uses normalized target codes. |
+
+**Signal order.** Tap scene scopes from linear AP1 after scene edits and scene curves, before OpenDRT. Tap display scopes after OpenDRT, the target transfer and optional display curves, before monitor ICC conversion or file quantization. Apply an enabled display curve identically to preview and rendered exports. Exclude it from scene masters and linear DNG. Scene curves follow the existing clean versus edited AP1 export choice. Save curve points and active states in the edit sidecar, and panel preferences separately.
+
+**Live updates.** Reuse the current preview buffers and update scopes during RAW WB, light, recovery, post-conversion CAT, EV, tone and curve changes. Coalesce slider events, cancel stale work, and present traces and pixels from the same render revision. Use a sampled full-frame view during dragging, refine when idle and label any viewport-only mode. Update the trace when Compare is pressed and released. Moving the window to another monitor must leave the analysis unchanged.
+
+**Acceptance checks** — use neutral ramps including negative and above-white values, primary and secondary bars, and skin patches. Check horizontal alignment, center neutrality, chroma axes, the skin guide and sRGB/P3 switching. Compare CPU and GPU bins. Measure latency for each view with Curves open, verify identity curves leave exports unchanged and test that an active display curve never reaches AP1 or DNG output.
+
+## O5 · Deliverables and validation
+
+**Exposure and white balance in exports.** Clean AP1 and ACEScct masters include Profile EV. Edited masters and rendered outputs retain it and add Scene tone Exposure. Camera-linear DNG branches before both gains. RAW WB includes any active Planckian tint. The optional post-conversion CAT is a scene edit. Include it once in the preview, sRGB, Display P3 and edited AP1 or ACEScct masters. Bypass it in clean masters and camera-linear DNG. Toggle only the post-conversion CAT and verify that clean master and DNG samples stay identical.
+
+| Output | Branch and checks |
+|---|---|
+| Linear AP1 | Recovered, white-balanced, characterized ACEScg EXR, half or float, with chromaticities. Offer a clean master and an option to bake scene edits. Retain signed values and highlights. Bypass OpenDRT. |
+| AP1 / ACEScct | Apply the [ACEScct encoding](https://docs.acescentral.com/encodings/acescct/) to the same AP1 branch. Provide the existing 16-bit TIFF workflow with explicit metadata and out-of-range count, plus float where needed. Verify black ≈ 0.072906, 18% ≈ 0.413588 and unity ≈ 0.554795. No Rec.709 tag or display rendering. |
+| WB-baked linear DNG | Branch after reconstruction, demosaicing and RAW WB in camera-linear space, before Profile EV, NN-B, scene edits or display. Write three-channel LinearRaw. Account for the complete linear WB transform, including any non-diagonal tint CAT, in the calibration and round-trip tests. Record applied gains and recoverable scale. Use the AP1 master for the exact nonlinear profile rendering. |
+| sRGB and Display P3 | Bake scene edits and OpenDRT once. Start with 16-bit TIFF/PNG and add JPEG. Embed the corresponding ICC. Compare reopened pixels to the same full-resolution output buffer before monitor conversion, allowing only encoding and quantization differences. |
+
+**DNG is a separate interoperability milestone.** Derive ColorMatrix and ForwardMatrix in the new coordinates using the [Adobe DNG specification and SDK](https://helpx.adobe.com/camera-raw/digital-negative.html), including analog balance and calibration. Use unit AsShotNeutral only if the selected neutral really maps to equal primaries. Define signed storage, headroom, white/black tags and baseline exposure together. Test a calibrated integer representation and float compatibility. Require validator success and round trips in Origin, rawpy and an independent developer with a neutral ramp, a color chart and values above diffuse white. Check orientation, brightness, saturation and absence of double WB. A 3 × 3 DNG matrix cannot reproduce the entire JzAzBz LUT.
+
+## O6 · Release checks
+
+Run the same fixture suite on CPU, Metal and a real D3D12 device. Report float deviations, preview latency, full-resolution memory, cancellation and export times. Test missing GPUs and safe CPU fallback, truncated inputs, absent profiles, interrupted exports and non-destructive sidecar reopen. Record source versions and third-party notices. Keep custom ODT development, neural synthesis, local mixed-light edits and additional camera layouts outside the first delivery.

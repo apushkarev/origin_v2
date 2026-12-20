@@ -1,0 +1,72 @@
+cmake_minimum_required(VERSION 3.22)
+project(Origin VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Widgets Concurrent)
+include(CTest)
+include(cmake/LibRaw.cmake)
+
+add_library(origin_ui STATIC
+    src/display.cpp src/display.h src/raw.cpp src/raw.h src/develop.cpp
+    src/profile.cpp src/profile.h
+    src/processing.cpp src/processing.h
+    src/widgets.cpp src/widgets.h
+    src/scopes.cpp src/scopes.h
+    src/inspector.cpp src/inspector.h
+    src/window.cpp src/window.h
+)
+target_include_directories(origin_ui PUBLIC src)
+target_link_libraries(origin_ui PUBLIC Qt6::Widgets Qt6::Concurrent PRIVATE origin_libraw)
+if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(origin_ui PRIVATE src/waveform.mm)
+    set_source_files_properties(src/waveform.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_property(TARGET origin_ui PROPERTY OBJCXX_STANDARD 20)
+    target_link_libraries(origin_ui PRIVATE "-framework Metal" "-framework Foundation")
+    qt_add_resources(origin_ui shaders PREFIX "/" BASE . FILES src/wave_kernel.h)
+endif()
+file(GLOB samples CONFIGURE_DEPENDS assets/previews/*.jpg)
+file(GLOB_RECURSE camera_files CONFIGURE_DEPENDS config/data/* licenses/*)
+qt_add_resources(origin_ui cameras PREFIX "/" BASE . FILES ${camera_files})
+qt_add_resources(origin_ui studio PREFIX "/" BASE assets
+    FILES assets/Origin.png assets/lights.json assets/settings.json assets/photos.json
+          assets/icons.png assets/icons.json assets/style.qss ${samples})
+
+add_executable(origin WIN32 MACOSX_BUNDLE src/main.cpp)
+target_link_libraries(origin PRIVATE origin_ui)
+if(APPLE)
+    set_source_files_properties(assets/Origin.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(origin PRIVATE assets/Origin.icns)
+    set_target_properties(origin PROPERTIES MACOSX_BUNDLE_ICON_FILE "Origin.icns")
+endif()
+set_target_properties(origin PROPERTIES
+    OUTPUT_NAME "Origin 2"
+    MACOSX_BUNDLE_BUNDLE_NAME "Origin 2"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "local.origin.v2"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+)
+if(BUILD_TESTING)
+    add_executable(raw_tests tests/test_raw.cpp)
+    target_link_libraries(raw_tests PRIVATE origin_ui)
+    target_compile_definitions(raw_tests PRIVATE TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    add_test(NAME camera_color COMMAND raw_tests)
+    set(ORIGIN_D3500_DIR "" CACHE PATH "Optional DSC_9435 session src folder for RAW tests")
+    if(ORIGIN_D3500_DIR)
+        add_test(NAME d3500 COMMAND raw_tests "${ORIGIN_D3500_DIR}/dng/DSC_9435.dng" "${ORIGIN_D3500_DIR}/nef/DSC_9435.NEF")
+    endif()
+    find_package(Qt6 6.6 REQUIRED COMPONENTS Test)
+    add_executable(origin_tests tests/test_window.cpp)
+    target_link_libraries(origin_tests PRIVATE origin_ui Qt6::Test)
+    add_test(NAME native_ui COMMAND origin_tests)
+    set_tests_properties(native_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set(ORIGIN_TEST_FOLDER "" CACHE PATH "Optional D3500 NEF folder with _ldng exports")
+    if(ORIGIN_TEST_FOLDER)
+        set_property(TEST native_ui APPEND PROPERTY ENVIRONMENT "ORIGIN_TEST_FOLDER=${ORIGIN_TEST_FOLDER}")
+        add_test(NAME linear_dng COMMAND raw_tests --linear "${ORIGIN_TEST_FOLDER}/_ldng")
+    endif()
+    if(ORIGIN_D3500_DIR)
+        set_property(TEST native_ui APPEND PROPERTY ENVIRONMENT "ORIGIN_D3500_TEST=${ORIGIN_D3500_DIR}/dng/DSC_9435.dng")
+    endif()
+endif()

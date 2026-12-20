@@ -1,0 +1,46 @@
+#pragma once
+#include "scopes.h"
+
+namespace origin {
+class Inspector : public QWidget {
+    Q_OBJECT
+public:
+    explicit Inspector(const Catalog &catalog);
+    void setEdit(const Edit &edit);
+    void source(const Edit &defaults,bool raw);
+    void inspect(QString text);
+    void setPicking(bool active);
+    void display(const Frame &frame, int target);
+    void describe(QString html);
+signals:
+    void edited(Edit value);
+    void pickRequested(bool enabled);
+    void beginEdit();
+    void endEdit();
+protected:
+    void resizeEvent(QResizeEvent *) override;
+private:
+    const Catalog &catalog;
+    Edit current,defaults;
+    bool raw=false;
+    int target=0;
+    Frame frame;
+    QVBoxLayout *stack;
+    Scopes *scopes;
+    QComboBox *camera,*family,*mode,*recovery;
+    LightGrid *swatches;
+    QPushButton *lock,*spectrum,*bypass,*picker;
+    QMap<QString, SliderRow *> controls;
+    Segments *space,*channel;
+    CurveEditor *curve;
+    QLabel *info,*pixel;
+    QVBoxLayout *section(QString key,bool open=true);
+    void setting(QVBoxLayout *v,QString key,QString label,QWidget *widget);
+    void addSliders(QVBoxLayout *v,QString section);
+    void conversion();
+    void curves();
+    void refreshCurve();
+    void showHelp(QString key);
+    void reset(QString key);
+};
+}

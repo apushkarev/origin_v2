@@ -1,0 +1,230 @@
+{
+  "sliders": {
+    "planck": [
+      [
+        "cct",
+        "CCT",
+        2200,
+        10000,
+        10,
+        5500,
+        "heat"
+      ],
+      [
+        "rawTint",
+        "Tint",
+        -100,
+        100,
+        1,
+        0,
+        "tint"
+      ]
+    ],
+    "placement": [
+      [
+        "place",
+        "Profile EV",
+        -3,
+        3,
+        0.1,
+        0
+      ]
+    ],
+    "cat": [
+      [
+        "temp",
+        "CCT",
+        2500,
+        10000,
+        10,
+        6000,
+        "heat"
+      ],
+      [
+        "tint",
+        "Tint",
+        -100,
+        100,
+        1,
+        0,
+        "tint"
+      ]
+    ],
+    "tone": [
+      [
+        "ev",
+        "Exposure",
+        -4,
+        4,
+        0.05,
+        0
+      ],
+      [
+        "contrast",
+        "Contrast",
+        -100,
+        100,
+        1,
+        0
+      ],
+      [
+        "pivot",
+        "Pivot",
+        0.01,
+        0.5,
+        0.01,
+        0.18
+      ],
+      [
+        "highlights",
+        "Highlights",
+        -100,
+        100,
+        1,
+        0
+      ],
+      [
+        "shadows",
+        "Shadows",
+        -100,
+        100,
+        1,
+        0
+      ],
+      [
+        "whites",
+        "Whites",
+        -100,
+        100,
+        1,
+        0
+      ],
+      [
+        "blacks",
+        "Blacks",
+        -100,
+        100,
+        1,
+        0
+      ]
+    ]
+  },
+  "help": {
+    "profile": {
+      "text": "Choose the camera that captured the image. Its profile describes how the sensor responds to color under different lights.",
+      "note": "This preview saves your selection in the recipe. It uses an already rendered photograph, so switching profiles leaves the pixels unchanged."
+    },
+    "conversion": {
+      "title": "Conversion Settings",
+      "text": "Choose the light that illuminated the scene, then decide how to set white balance. The lock keeps the chosen light fixed. Use the pipette under Post-conversion CAT to sample a neutral.",
+      "select": "wbMode",
+      "options": {
+        "Follow source": "Balance the image using the selected light.",
+        "As shot": "Keep the white balance of the loaded preview."
+      },
+      "note": "Click Profile EV or Recovery for guidance on exposure calibration and highlights."
+    },
+    "family": {
+      "text": "Choose the light falling on the subject. Click a swatch to select a source, then click the Kelvin readout to inspect its spectrum.",
+      "select": "family",
+      "options": {
+        "Planckian": "Adjust color temperature and tint.",
+        "Fluorescent": "Choose from 27 lamp spectra.",
+        "Blue Bump LED": "Choose one of five blue-pump LEDs.",
+        "Special LED": "Choose one of four other LED spectra.",
+        "D50": "Use a fixed standard daylight source.",
+        "Measured daylight": "Choose zenith, sun, clear shade, overcast or the blue sky proxy."
+      }
+    },
+    "cct": {
+      "title": "CCT · Scene light",
+      "text": "Set the correlated color temperature of a Planckian source in kelvin. With Follow source, raise CCT to warm the image or lower it to cool the image.",
+      "note": "This selects the source spectrum. For a color adjustment that leaves the light fixed, use the post-conversion CCT."
+    },
+    "rawTint": {
+      "title": "Tint · Scene light",
+      "text": "Correct a green or magenta cast before profile conversion. Move right to add magenta, or left to add green. Zero leaves the color unchanged.",
+      "note": "This control is available for Planckian light. It keeps the selected spectrum and CCT fixed."
+    },
+    "place": {
+      "text": "Adjust exposure before the camera profile. The change stays visible and can also affect how the profile renders color.",
+      "detail": "If you shot one stop below the calibration exposure, try <strong>+1 EV</strong> here and leave <strong>Exposure</strong> at 0 EV. Both adjustments add to the final brightness.",
+      "note": "This preview applies the gain before highlight compression. It uses rendered pixels, so it cannot show the camera profile’s color response."
+    },
+    "recovery": {
+      "text": "Control how bright areas approach white. Use <strong>Highlights</strong> in Scene tone to fine-tune brightness in areas that still have detail.",
+      "select": "recovery",
+      "options": {
+        "Off": "Leave bright tones unchanged by Recovery.",
+        "Conservative": "Apply gentle compression to the brightest tones. Start here for most scenes.",
+        "Guided": "Apply stronger compression. Check bright edges and colors with Compare."
+      },
+      "note": "This preview works from rendered pixels. RAW recovery would use surviving channels and nearby colors to estimate clipped values. Fully clipped texture is lost."
+    },
+    "adaptation": {
+      "title": "Post-conversion CAT",
+      "text": "A chromatic adaptation transform (CAT) adjusts the white balance of the converted image while keeping the camera profile and scene light fixed.",
+      "options": {
+        "CCT": "Adjust warmth or coolness.",
+        "Tint": "Correct a green or magenta cast."
+      },
+      "note": "Press W and click an unclipped neutral patch to set CCT and tint. The switch bypasses both corrections. Reset restores 6000 K and zero tint."
+    },
+    "temp": {
+      "title": "CCT · Post-conversion CAT",
+      "text": "Adjust the white point after conversion. Raise the correlated color temperature to warm the image, or lower it to cool the image.",
+      "note": "Use this for a final white balance adjustment with any scene light. The camera profile and light spectrum stay fixed."
+    },
+    "tint": {
+      "title": "Tint · Post-conversion CAT",
+      "text": "Fine-tune the converted image along the green–magenta axis. Move right to counter a green cast or left to counter a magenta cast.",
+      "note": "This works with every scene light. Zero adds no tint correction."
+    },
+    "tone": {
+      "title": "Scene tone",
+      "text": "Start with Exposure for overall brightness. Adjust Contrast around the Pivot, then refine particular parts of the tonal range.",
+      "options": {
+        "Blacks and whites": "Set the deepest darks and brightest areas.",
+        "Shadows and highlights": "Shape a wider range of dark and light tones."
+      },
+      "note": "Hold Compare to check the original. Double-click a slider to restore its reset value."
+    },
+    "ev": {
+      "text": "Adjust brightness after camera conversion and post-conversion CAT. Each additional stop doubles the linear light level before the other tone controls.",
+      "note": "This adds to Profile EV. To fine-tune brightness while keeping the camera profile input fixed, use this slider alone."
+    },
+    "contrast": {
+      "text": "Increase contrast to darken tones below the pivot and brighten tones above it. Decrease contrast to bring the two sides closer together.",
+      "note": "Use Pivot to choose which tone stays fixed. Zero keeps the original contrast."
+    },
+    "pivot": {
+      "text": "Choose the brightness that stays fixed as you adjust Contrast. The starting value of 0.18 represents middle gray in linear light.",
+      "note": "Raise the pivot to put more tones on the dark side of the adjustment. At zero contrast, moving the pivot has no visible effect."
+    },
+    "highlights": {
+      "text": "Adjust a broad range of bright tones, such as a sunlit sky. Move left to darken them or right to make them brighter.",
+      "note": "This shapes existing detail. Use Recovery in Conversion Settings for the transition into clipped highlights."
+    },
+    "shadows": {
+      "text": "Adjust dark areas such as shaded faces or the underside of a roof. Move right to reveal more shadow detail or left to deepen it.",
+      "note": "Use Blacks for a narrower adjustment near black."
+    },
+    "whites": {
+      "text": "Adjust the brightest tones, such as reflections and white fabric. Move right to brighten them or left to soften them.",
+      "note": "Use the clipping overlay (J) to check for solid white. Highlights affects a broader range."
+    },
+    "blacks": {
+      "text": "Adjust the darkest tones. Move right to deepen blacks or left to lift them. Watch the left edge of the histogram for lost separation.",
+      "note": "This is a tone adjustment. The sensor black level stays fixed."
+    },
+    "curves": {
+      "title": "Curves",
+      "text": "Click the graph to add a point. Drag it up to brighten that input tone or down to darken it. Choose RGB for all channels or Red, Green or Blue for one channel.",
+      "options": {
+        "Scene": "Adjust tones before the display transform.",
+        "Display": "Adjust the rendered image for the selected display."
+      },
+      "note": "Right-click an interior point to remove it. Reset clears only the current curve and channel."
+    }
+  }
+}

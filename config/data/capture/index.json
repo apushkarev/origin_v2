@@ -1,0 +1,10 @@
+{
+  "cameras": {
+    "nikon-d3500": {
+      "manifest": "nikon-d3500/8c67a02a741cf8fe/manifest.json",
+      "revision": "8c67a02a741cf8fe",
+      "sha256": "d48765718ce0743395f177069c95621f38ee8df72d2f58f523f06d24a556abf0"
+    }
+  },
+  "schema": "ssf-works.library/1"
+}

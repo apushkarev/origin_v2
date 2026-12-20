@@ -1,0 +1,822 @@
+#include "window.h"
+
+#include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
+#include <atomic>
+
+namespace origin {
+namespace {
+// The modal operation owns its captures until the worker is finished. Widget
+// state changes only on the GUI thread, including error and cancellation paths.
+QString fileJob(QWidget *parent,const QString &label,std::function<void()> task,
+                std::atomic_int *completed=nullptr,int total=0) {
+    QProgressDialog progress(label,QString(),0,0,parent);
+    progress.setCancelButton(nullptr);
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setMinimumDuration(300);
+    if(completed && total>1)progress.setRange(0,total);
+    progress.setAutoClose(false);
+    progress.setValue(0);
+    QTimer poll;
+    if(completed && total>1) {
+        auto update=[&progress,completed,total]{
+            const int done=completed->load();
+            progress.setLabelText(QString("Opening photographs   %1 of %2").arg(std::min(done+1,total)).arg(total));
+            progress.setValue(std::min(done,total-1));
+        };
+        update();
+        QObject::connect(&poll,&QTimer::timeout,&progress,update);
+        poll.start(75);
+    }
+    QEventLoop loop;
+    QFutureWatcher<QString> done;
+    QObject::connect(&done,&QFutureWatcher<QString>::finished,&loop,&QEventLoop::quit);
+    done.setFuture(QtConcurrent::run([task=std::move(task)]{
+        try {task();return QString();}
+        catch(const std::exception &ex) {return QString::fromUtf8(ex.what());}
+    }));
+    loop.exec(QEventLoop::ExcludeUserInputEvents);
+    return done.result();
+}
+QWidget *divider() {
+    auto *line=panel("divider");line->setFixedSize(1,16);return line;
+}
+QLabel *logo() {
+    auto *w=new QLabel;
+    QPixmap disk(90,90);disk.fill(Qt::transparent);
+    QPainter p(&disk);
+    p.scale(3,3);p.setRenderHint(QPainter::Antialiasing);
+    p.setBrush(QColor("#f3be73"));p.setPen(Qt::NoPen);
+    p.drawEllipse(2,2,26,26);
+    p.setCompositionMode(QPainter::CompositionMode_Clear);
+    p.drawEllipse(8,8,14,14);
+    for(int y:{14,18,22,26})p.fillRect(QRectF(0,y,30,1.8),Qt::black);
+    p.end();disk.setDevicePixelRatio(3);
+    w->setPixmap(disk);return w;
+}
+
+class Thumbnail : public QPushButton {
+public:
+    explicit Thumbnail(const QImage &image) {
+        setFixedSize(112,84);setCheckable(true);setCursor(Qt::PointingHandCursor);
+        auto scaled=image.scaled(212,156,Qt::KeepAspectRatioByExpanding,Qt::SmoothTransformation);
+        thumb=QPixmap::fromImage(scaled.copy((scaled.width()-212)/2,(scaled.height()-156)/2,212,156));
+    }
+    Qt::KeyboardModifiers modifiers;
+protected:
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        modifiers=e->modifiers();
+        QPushButton::mouseReleaseEvent(e);
+        modifiers={};
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        if (isChecked()) {
+            p.setPen(QPen(QColor(property("active").toBool()?"#f3be73":"#b7c4d5"),2));p.drawRoundedRect(rect().adjusted(1,1,-1,-1),5,5);
+        } else if (!underMouse()) p.setOpacity(.68);
+        p.drawPixmap(rect().adjusted(3,3,-3,-3),thumb);
+        if (property("edited").toBool()) {
+            p.setOpacity(1);p.setPen(QColor("#18191c"));p.setBrush(QColor("#f3be73"));p.drawEllipse(98,70,6,6);
+        }
+    }
+private:
+    QPixmap thumb;
+};
+}
+
+QImage Window::Photo::load(int target) const {
+    QImageReader reader(paths[sample()?target:0]);
+    reader.setAutoTransform(true);
+    QSize s=reader.size();
+    if (std::max(s.width(),s.height())>1440) reader.setScaledSize(s.scaled(1440,1440,Qt::KeepAspectRatio));
+    auto image=reader.read();
+    if (image.isNull())return {};
+    if (sample()) image.setColorSpace(targetSpace(target));
+    else {
+        if(!image.colorSpace().isValid())image.setColorSpace(targetSpace(0));
+        image.convertToColorSpace(targetSpace(target));
+    }
+    return image.convertToFormat(QImage::Format_ARGB32);
+}
+
+Window::Window() {
+    setWindowTitle("Origin 2  ·  Preview");
+    setAcceptDrops(true);
+    auto *base=new QWidget;
+    auto *v=column(base);
+    v->addWidget(header());
+    auto *main=row(nullptr,0,1);
+    main->addWidget(viewer(),1);
+    inspector=new Inspector(data);
+    inspector->setFixedWidth(338);
+    main->addWidget(inspector);
+    v->addLayout(main,1);
+    setCentralWidget(base);
+    setMinimumSize(940,630);
+    resize(QSize(1440,950).boundedTo(screen()->availableGeometry().size()-QSize(20,50)));
+    connect(inspector,&Inspector::edited,this,&Window::edit);
+    connect(inspector,&Inspector::pickRequested,this,&Window::pick);
+    connect(inspector,&Inspector::beginEdit,this,[this]{grouping=true;grouped=false;});
+    connect(inspector,&Inspector::endEdit,this,[this]{grouping=grouped=false;});
+    connect(&watcher,&QFutureWatcher<RenderResult>::finished,this,[this]{
+        rendering=false;
+        if (dirty) {requestRender();return;}
+        auto next=watcher.result();
+        if(!next.edited.error.isEmpty()) {
+            status->setText("Development failed");
+            QMessageBox::warning(this,"Development failed",next.edited.error);return;
+        }
+        preview=std::move(next.edited);
+        if(!next.reference.pixels.isNull())fullOriginal=std::move(next.reference);
+        if(photos[index].raw) {
+            if(full && photos[index].edit==photos[index].raw->defaults(data))fullOriginal=preview;
+            describeRaw();
+        }
+        exportButton->setEnabled(true);
+        present();
+        emit rendered();
+    });
+    qApp->installEventFilter(this);
+    for (const auto &value:jsonResource("photos.json").array()) {
+        const auto p=value.toObject();
+        Photo photo;
+        photo.name=p["name"].toString();photo.title=p["title"].toString();
+        photo.size={p["w"].toInt(),p["h"].toInt()};
+        for (const auto &src:p["src"].toArray()) photo.paths<<":/"+src.toString();
+        photo.base=photo.edit=data.defaults;
+        if(photos.isEmpty()) {
+            photo.edit.recovery="Conservative";
+            photo.edit.values.insert({{"temp",6250},{"tint",3},{"ev",.3},{"contrast",8},{"highlights",-24},
+                                      {"shadows",22},{"whites",5},{"blacks",-6}});
+        }
+        addPhoto(photo,photo.load(0));
+    }
+    select(0);
+}
+
+QWidget *Window::header() {
+    auto *top=panel("header");
+    top->setFixedHeight(56);
+    auto *h=row(top,16,6);
+    h->addWidget(logo());
+    auto *brand=new QLabel("Origin <span style='font-size:14px;color:#a4a6ad'>2</span>");
+    brand->setObjectName("brand");
+    h->addWidget(brand);h->addSpacing(9);h->addWidget(divider());
+    auto *open=button("open","Open",{},"Open RAW, Linear DNG, JPEG or PNG files");
+    open->setShortcut(QKeySequence::Open);
+    connect(open,&QPushButton::clicked,this,&Window::chooseFiles);
+    auto *folder=button("openFolder","Open Folder","folder","Show only photographs in a folder");
+    folder->setShortcut(QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::Key_O));
+    connect(folder,&QPushButton::clicked,this,[this]{
+        openFolder(QFileDialog::getExistingDirectory(this,"Open photo folder"));
+    });
+    h->addWidget(open);h->addWidget(folder);h->addWidget(divider());
+    undo=button("undo",{},"undo","Undo");
+    redo=button("redo",{},"redo","Redo");
+    undo->setShortcut(QKeySequence::Undo);redo->setShortcut(QKeySequence::Redo);
+    connect(undo,&QPushButton::clicked,this,[this]{history(false);});
+    connect(redo,&QPushButton::clicked,this,[this]{history(true);});
+    h->addWidget(undo);h->addWidget(redo);
+    h->addStretch();
+    auto *monitor=new QLabel; monitor->setPixmap(glyph("monitor").pixmap(18,18));
+    auto *drt=new QLabel("OpenDRT");
+    drt->setObjectName("displayPath");
+    drt->setToolTip("OpenDRT 1.1.0 Standard for RAW and the bundled examples. Local JPEG and PNG inputs retain their rendering.");
+    h->addWidget(monitor);h->addWidget(drt);
+    output=combo("output",{"sRGB","Display P3"},true);
+    connect(output,&QComboBox::currentIndexChanged,this,[this](int id){
+        target=id;
+        select(index,true);
+    });
+    h->addWidget(output);h->addWidget(divider());h->addSpacing(6);
+    exportButton=button("export","Export","export","Export rendered preview or edit recipe");
+    exportButton->setIcon(glyph("export",QColor("#201708")));
+    exportButton->setFixedSize(99,32);
+    connect(exportButton,&QPushButton::clicked,this,&Window::exportDialog);
+    h->addWidget(exportButton);
+    return top;
+}
+
+QWidget *Window::viewer() {
+    auto *w=new QWidget;
+    auto *v=column(w);
+    auto *bar=panel("imageBar");bar->setFixedHeight(45);
+    auto *h=row(bar,10,1);
+    prev=button("prev",{},"back","Previous photo");
+    next=button("next",{},"next","Next photo");
+    connect(prev,&QPushButton::clicked,this,[this]{select((index-1+photos.size())%photos.size());});
+    connect(next,&QPushButton::clicked,this,[this]{select((index+1)%photos.size());});
+    name=new QLabel;
+    name->setObjectName("filename");name->setTextFormat(Qt::PlainText);
+    name->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Preferred);
+    count=new QLabel; count->setObjectName("count");
+    h->addWidget(prev);h->addWidget(next);h->addSpacing(7);h->addWidget(name);h->addSpacing(9);h->addWidget(count);h->addStretch();
+    compare=button("compare","Compare","compare","Hold to see the original (Y)");
+    compare->setFixedWidth(100);
+    connect(compare,&QPushButton::pressed,this,[this]{mouseHeld=true;present();});
+    connect(compare,&QPushButton::released,this,[this]{mouseHeld=false;present();});
+    clip=button("clip",{},"clip","Preview clipping (J)");
+    clip->setCheckable(true);
+    connect(clip,&QPushButton::clicked,this,[this]{displayClip=false;present();});
+    auto *grid=button("grid",{},"grid","Thirds grid (G)");
+    grid->setCheckable(true);
+    status=new QLabel;status->setObjectName("rawStatus");
+    status->setSizePolicy(QSizePolicy::Maximum,QSizePolicy::Preferred);
+    framing=combo("framing",{"Camera crop","Full DNG","3∶2","4∶3"},true);
+    framing->setToolTip("Linear DNG framing · center crop without resizing");
+    framing->hide();
+    connect(framing,&QComboBox::activated,this,[this](int value){
+        auto &p=photos[index];
+        if(p.framing==Framing(value))return;
+        auto old=p.framing;
+        p.framing=Framing(value);
+        select(index,true);
+        if(p.raw->framing!=p.framing) {
+            p.framing=old;framing->setCurrentIndex(int(old));
+        }
+    });
+    h->addWidget(framing);h->addWidget(status);h->addSpacing(8);
+    h->addWidget(compare);h->addSpacing(6);h->addWidget(divider());h->addSpacing(6);
+    h->addWidget(clip);h->addWidget(grid);
+    v->addWidget(bar);
+    view=new ImageView;
+    connect(view,&ImageView::hovered,this,&Window::inspect);
+    connect(grid,&QPushButton::toggled,view,&ImageView::setGrid);
+    v->addWidget(view,1);
+    auto *tools=panel("tools"); tools->setFixedHeight(43);
+    auto *line=row(tools,11,4);
+    auto *toggle=button("film",{},"film","Show filmstrip (F)");
+    toggle->setCheckable(true);toggle->setChecked(true);
+    hand=button("hand",{},"hand","Pan (H)");hand->setCheckable(true);hand->setChecked(true);
+    connect(hand,&QPushButton::clicked,this,[this]{pick(false);});
+    connect(view,&ImageView::sample,this,[this](QPoint pos){
+        const auto &p=photos[index];
+        Edit e=p.edit;
+        if(!(p.raw?p.raw->pickNeutral(pos,e,data):pickNeutral(input,pos,data,e,target))) {
+            QToolTip::showText(QCursor::pos(),"Choose an unclipped midtone");return;
+        }
+        pick(false);edit(e);
+    });
+    line->addWidget(toggle);line->addSpacing(4);line->addWidget(divider());line->addSpacing(4);
+    line->addWidget(hand);
+    line->addStretch();
+    auto *minus=button("minus",{},"minus","Zoom out");
+    auto *plus=button("plus",{},"plus","Zoom in");
+    fit=button("fit","Fit");fit->setCheckable(true);
+    actual=button("actual","100%");actual->setCheckable(true);
+    connect(minus,&QPushButton::clicked,this,[this]{view->zoom(view->ratio()/1.25);});
+    connect(plus,&QPushButton::clicked,this,[this]{view->zoom(view->ratio()*1.25);});
+    connect(fit,&QPushButton::clicked,this,[this]{view->zoom(0);});
+    connect(actual,&QPushButton::clicked,this,[this]{view->zoom(1);});
+    connect(view,&ImageView::zoomChanged,this,[this]{
+        fit->setChecked(view->fit());
+        actual->setChecked(!view->fit() && qFuzzyCompare(view->ratio(),1.));
+        if(index>=0 && photos[index].raw) {
+            bool requested=!view->fit() && view->ratio()>.25;
+            if(requested!=full) {
+                full=requested;
+                if(!full)fullOriginal={};
+                requestRender();
+            }
+        }
+    });
+    line->addWidget(minus);line->addWidget(fit);line->addWidget(actual);line->addWidget(plus);
+    line->addStretch();line->addSpacing(74);
+    v->addWidget(tools);
+    film=filmstrip();
+    v->addWidget(film);
+    connect(toggle,&QPushButton::toggled,film,&QWidget::setVisible);
+    return w;
+}
+
+QWidget *Window::filmstrip() {
+    auto *w=panel("stripPanel");w->setFixedHeight(106);
+    auto *h=row(w,5,1);
+    strip=new QScrollArea;
+    strip->setFrameShape(QFrame::NoFrame);
+    strip->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    strip->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    strip->setAlignment(Qt::AlignVCenter);
+    auto *items=new QWidget;
+    thumbs=row(items,1,7);
+    thumbs->setSizeConstraint(QLayout::SetFixedSize);
+    strip->setWidget(items);
+    auto *left=button("stripBack",{},"back","Scroll left"),*right=button("stripNext",{},"next","Scroll right");
+    auto *scroll=strip->horizontalScrollBar();
+    connect(left,&QPushButton::clicked,this,[scroll]{scroll->triggerAction(QAbstractSlider::SliderPageStepSub);});
+    connect(right,&QPushButton::clicked,this,[scroll]{scroll->triggerAction(QAbstractSlider::SliderPageStepAdd);});
+    h->addWidget(left);h->addWidget(strip,1);h->addWidget(right);
+    return w;
+}
+
+void Window::addPhoto(Photo photo,const QImage &image) {
+    int n=photos.size();
+    auto *thumb=new Thumbnail(image);
+    photo.thumb=thumb;
+    photo.thumb->setObjectName("thumb"+QString::number(n));
+    photo.thumb->setToolTip(photo.title+"\n"+photo.name);photo.thumb->setAccessibleName(photo.name);
+    photo.thumb->setProperty("edited",photo.edit!=photo.base);
+    photo.thumb->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(photo.thumb,&QWidget::customContextMenuRequested,this,[this,n](QPoint pos){editMenu(n,pos);});
+    connect(photo.thumb,&QPushButton::clicked,this,[this,n,thumb]{clickThumb(n,thumb->modifiers);});
+    thumbs->addWidget(photo.thumb);
+    photos.append(photo);
+}
+
+void Window::updateSelection() {
+    for(int n=0;n<photos.size();++n) {
+        auto *thumb=photos[n].thumb;
+        thumb->setProperty("active",index==n);
+        thumb->setChecked(selected.contains(n));thumb->update();
+    }
+    count->setText(QString("%1 / %2").arg(index+1,2,10,QChar('0')).arg(photos.size())
+                   +(selected.size()>1?QString("   ·   %1 selected").arg(selected.size()):QString()));
+}
+
+void Window::clickThumb(int n,Qt::KeyboardModifiers modifiers) {
+    if(modifiers.testFlag(Qt::ShiftModifier) && anchor>=0) {
+        if(!modifiers.testFlag(Qt::ControlModifier))selected.clear();
+        for(int i=std::min(n,anchor);i<=std::max(n,anchor);++i)selected.insert(i);
+        if(!selected.contains(index))select(n,true);
+    } else if(modifiers.testFlag(Qt::ControlModifier)) {
+        if(!selected.contains(n))selected.insert(n);
+        else if(selected.size()>1) {
+            selected.remove(n);
+            if(n==index)select(*std::min_element(selected.begin(),selected.end()),true);
+        }
+        anchor=n;
+    } else select(n);
+    updateSelection();
+}
+
+void Window::editMenu(int n,QPoint pos) {
+    if(!selected.contains(n))select(n);
+    if(!selected.contains(n))return;
+    auto *menu=new QMenu(photos[n].thumb);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->addAction("Copy Edits",this,[this,n]{clipboard=photos[n].edit;});
+    auto label=selected.size()==1?QString("Paste Edits"):QString("Paste Edits to %1 Photos").arg(selected.size());
+    menu->addAction(label,this,&Window::paste)->setEnabled(clipboard.has_value());
+    menu->popup(photos[n].thumb->mapToGlobal(pos));
+}
+
+void Window::paste() {
+    if(!clipboard)return;
+    for(int n:selected) {
+        auto &p=photos[n];
+        Edit next=*clipboard;
+        // Keep the destination camera, calibration and any incompatible source.
+        next.camera=p.edit.camera;
+        if(p.base.lamp=="Embedded DNG" || next.lamp=="Embedded DNG" ||
+           (next.lamp=="Honeycomb-4690" && !p.rawFile)) {
+            next.lamp=p.edit.lamp;next.wb=p.edit.wb;next.locked=p.edit.locked;
+            for(const auto &k:data.sections["planck"])next.values[k]=p.edit.values[k];
+        }
+        if(next==p.edit)continue;
+        p.undo.append(p.edit);
+        if(p.undo.size()>100)p.undo.removeFirst();
+        p.redo.clear();p.edit=next;
+        p.thumb->setProperty("edited",p.edit!=p.base);p.thumb->update();
+    }
+    sync();
+}
+
+void Window::select(int n,bool preserve) {
+    if(n<0 || n>=photos.size())return;
+    auto &p=photos[n];
+    const bool reframed=p.raw && p.raw->framing!=p.framing;
+    if(p.rawFile && (!p.raw || p.initialTarget!=target || reframed)) {
+        auto raw=p.raw;
+        Frame fresh;
+        auto error=fileJob(this,"Developing "+p.name+"…",[&,t=target,catalog=data]{
+            if(!raw || reframed)raw=RawPhoto::open(p.paths.front(),dataRoot(),p.framing);
+            if(raw->defaults(catalog)!=p.base)fail("The camera metadata has changed. Reopen the folder.");
+            fresh=raw->render(p.base,catalog,t,false);
+        });
+        if(!error.isEmpty()) {
+            QSignalBlocker block(output);
+            target=input.colorSpace()==targetSpace(1);output->setCurrentIndex(target);
+            selected={index};updateSelection();
+            QMessageBox::warning(this,"RAW preview",error);return;
+        }
+        p.size=raw->size();p.raw=std::move(raw);p.initial=std::move(fresh);p.initialTarget=target;
+    }
+    QImage source=p.raw?p.initial.pixels:p.load(target);
+    if(source.isNull()) {
+        p.thumb->setChecked(n==index);
+        output->blockSignals(true);target=input.colorSpace()==targetSpace(1);output->setCurrentIndex(target);output->blockSignals(false);
+        QMessageBox::warning(this,"Open photo","Could not read "+p.name+". Check that the file is still available.");
+        return;
+    }
+    bool jump=n!=index;
+    if(jump && index>=0) {
+        // Keep only the active full-resolution input. In-flight renders own
+        // their immutable copy until the watcher drops a superseded frame.
+        auto &old=photos[index];
+        old.raw.reset();old.initial={};old.initialTarget=-1;
+    }
+    if(jump || reframed)full=false;
+    fullOriginal={};displayClip=false;
+    if(!preserve) {selected={n};anchor=n;}
+    index=n;input=source;
+    if(p.raw && p.raw->profile->anchors.contains("Honeycomb-4690")) {
+        const auto &anchor=p.raw->profile->at("Honeycomb-4690");
+        Light lamp;
+        lamp.id=anchor.id;lamp.group="Honeycomb 4690 K";lamp.cct=anchor.cct;
+        for(auto n:anchor.spd)lamp.spectrum<<n;
+        data.lights[lamp.id]=lamp;data.groups[lamp.group]={lamp.id};
+    } else data.lights.remove("Honeycomb-4690");
+    inspector->source(p.raw?p.raw->defaults(data):data.defaults,bool(p.raw));
+    framing->setVisible(p.raw && p.raw->linear);
+    framing->setCurrentIndex(int(p.framing));
+    view->setNativeSize(p.raw?p.size:QSize());
+    clip->setToolTip(!p.raw?"Display clipping (J)":p.raw->linear?
+        "J · File clipping    Shift+J · Display clipping":"J · Sensor clipping    Shift+J · Display clipping");
+    findChild<QLabel *>("displayPath")->setText(p.sample()||p.raw?"OpenDRT":"Rendered input");
+    setWindowTitle(p.raw?"Origin 2  ·  "+p.name+"  ·  "+p.edit.camera:"Origin 2  ·  Preview");
+    name->setText(name->fontMetrics().elidedText(p.name,Qt::ElideMiddle,240));name->setToolTip(p.name);
+    updateSelection();
+    QTimer::singleShot(0,this,[this]{strip->ensureWidgetVisible(photos[index].thumb,5,0);});
+    pick(false);
+    mouseHeld=keyHeld=grouping=grouped=false;
+    original=p.raw?p.initial:origin::render(input,data,data.defaults,target,true);
+    preview={};
+    if(jump || reframed)view->zoom(0);
+    present();
+    sync();
+}
+
+void Window::edit(const Edit &e) {
+    auto &p=photos[index];
+    if(e==p.edit)return;
+    if(!grouping || !grouped) {
+        p.undo.append(p.edit);
+        if (p.undo.size()>100)p.undo.removeFirst();
+    }
+    grouped=grouping;
+    p.redo.clear();p.edit=e;sync();
+}
+
+void Window::history(bool forward) {
+    auto &p=photos[index];
+    auto &from=forward?p.redo:p.undo;
+    auto &to=forward?p.undo:p.redo;
+    if(from.isEmpty())return;
+    to.append(p.edit);p.edit=from.takeLast();sync();
+}
+
+void Window::sync() {
+    const auto &p=photos[index];
+    undo->setEnabled(!p.undo.isEmpty());redo->setEnabled(!p.redo.isEmpty());
+    p.thumb->setProperty("edited",p.edit!=p.base);p.thumb->update();
+    inspector->setEdit(p.edit);
+    if(p.raw) {describeRaw();requestRender();return;}
+    const auto &v=p.edit.values;
+    inspector->describe(QString("<b>%1</b><p>%2<br>%3 × %4 &nbsp;·&nbsp; %5<br>%6 × %7 preview</p>"
+        "<p><b>Conversion Settings</b><br>%8<br>%9 &nbsp;·&nbsp; %10<br>Profile EV &nbsp;%11<br>Exposure &nbsp;%12 EV</p>"
+        "<p><b>%13</b><br>%14</p><p style='color:#babdc5'>This build edits rendered pixels. The profile selection is saved in the recipe. "
+        "Scene scopes, recovery and clipping are preview estimates.</p>")
+        .arg(p.title.toHtmlEscaped(),p.name.toHtmlEscaped()).arg(p.size.width()).arg(p.size.height())
+        .arg(p.sample()?"Reference":"Local file").arg(input.width()).arg(input.height())
+        .arg(p.edit.camera,data.light(p.edit).id,p.edit.wb)
+        .arg(v["place"],0,'f',2).arg(v["ev"],0,'f',2).arg(output->currentText(),
+             p.sample()?"OpenDRT 1.1.0 reference image":"Local rendering with embedded or assumed sRGB input profile"));
+    requestRender();
+}
+
+void Window::describeRaw() {
+    const auto &p=photos[index];
+    const auto &r=*p.raw;
+    auto gains=r.gains(p.edit);
+    const auto &f=preview.pixels.isNull()?original:preview;
+    inspector->describe(QString("<b>%27 &nbsp; · &nbsp; %1</b><p>%2<br>ISO %3 &nbsp; · &nbsp; %4 s<br>"
+        "%5 × %6 %28 → %7 × %8<br>Black %9 &nbsp; · &nbsp; White %10<br>Input limit %11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
+        "<p><b>%29</b><br>Revision %14<br>%15 &nbsp; · &nbsp; %16"
+        "<br>Gains %17 &nbsp; 1 &nbsp; %18<br>Input scale %19<br>%20</p>"
+        "<p>Profile EV &nbsp;%21<br>Scene Exposure &nbsp;%22 EV<br>Profile range extension &nbsp;%23%<br>%24 × %25 preview</p>"
+        "<p><b>OpenDRT 1.1.0</b><br>Standard &nbsp; · &nbsp; 100 nits &nbsp; · &nbsp; %26</p>"
+        "<p style='color:#bfc1c8'>%30 Shift+J shows display clipping.</p>")
+        .arg(r.format,p.name.toHtmlEscaped()).arg(r.iso).arg(r.shutter,0,'g',4)
+        .arg(r.sensorSize.width()).arg(r.sensorSize.height()).arg(p.size.width()).arg(p.size.height())
+        .arg(r.black[0]).arg(r.white).arg(r.limit[0]).arg(r.clipped).arg(r.underBlack)
+        .arg(r.profile->revision,p.edit.lamp,p.edit.wb).arg(gains.x,0,'f',4).arg(gains.z,0,'f',4)
+        .arg(r.scale,0,'f',6).arg(r.calibrated?"M13 measured · DSC_9435":"Provisional scale · no chart measurement")
+        .arg(p.edit.values["place"],0,'f',2).arg(p.edit.values["ev"],0,'f',2)
+        .arg(f.extensionFraction*100,0,'f',2).arg(f.pixels.width()).arg(f.pixels.height()).arg(output->currentText())
+        .arg(p.edit.camera.toHtmlEscaped(),r.linear?"RGB · "+r.cropSource:"RGGB",r.embedded?"Embedded DNG":"SSF Works · NN-B + JzAzBz",
+             r.linear?"J shows clipping in the exported RGB data. The original sensor mask is unavailable.":
+                      "J shows sensor clipping. Full resolution uses bilinear demosaicing."));
+}
+void Window::inspect(QPoint pos) {
+    if(index<0 || !photos[index].raw || !findChild<QPushButton *>("info")->isChecked())return;
+    const auto &r=*photos[index].raw;
+    if(!QRect(QPoint(),r.size()).contains(pos))return;
+    bool clipped=false;
+    auto rgb=r.camera(pos.x(),pos.y(),&clipped);
+    inspector->inspect(QString("<b>Camera RGB · %1, %2</b><br>%3 &nbsp; %4 &nbsp; %5<br>%6")
+        .arg(pos.x()).arg(pos.y()).arg(rgb.x,0,'f',5).arg(rgb.y,0,'f',5).arg(rgb.z,0,'f',5)
+        .arg(clipped?(r.linear?"Clipped input channel":"Clipped sensor contributor"):"Before WB and exposure"));
+}
+
+void Window::requestRender() {
+    exportButton->setEnabled(false);
+    if (rendering) {dirty=true;return;}
+    rendering=true;dirty=false;
+    // Immutable, implicitly shared inputs. Drop superseded frames on completion.
+    const auto &p=photos[index];
+    if(p.raw) {
+        const bool reset=p.edit==p.raw->defaults(data);
+        const auto base=reset?(full?fullOriginal:original):Frame{};
+        const bool needReference=full && !reset && fullOriginal.pixels.isNull();
+        if(full && base.pixels.isNull())status->setText("Developing full resolution…");
+        watcher.setFuture(QtConcurrent::run([raw=p.raw,catalog=data,settings=p.edit,space=target,one=full,base,needReference]{
+            RenderResult result;
+            try {
+                if(needReference)result.reference=raw->render(raw->defaults(catalog),catalog,space,true);
+                result.edited=base.pixels.isNull()?raw->render(settings,catalog,space,one):base;
+            } catch(const std::exception &ex) {result.edited.error=QString::fromUtf8(ex.what());}
+            return result;
+        }));
+        return;
+    }
+    watcher.setFuture(QtConcurrent::run([source=input,catalog=data,settings=p.edit,space=target]{
+        return RenderResult{origin::render(source,catalog,settings,space),{}};
+    }));
+}
+
+void Window::present() {
+    bool held=mouseHeld||keyHeld;
+    compare->setText(held?"Original":"Compare");
+    const auto &base=full&&!fullOriginal.pixels.isNull()?fullOriginal:original;
+    const auto &frame=held || preview.pixels.isNull()?base:preview;
+    QImage shown=frame.screen;
+    status->clear();
+    if(clip->isChecked()) {
+        status->setText(displayClip || frame.sensorMask.isNull()?"Display clipping":
+                        QString(photos[index].raw->linear?"File · %1 clipped":"Sensor · %1 clipped").arg(photos[index].raw->clipped));
+        if(displayClip || frame.sensorMask.isNull())shown=clippingOverlay(frame);
+        else if(photos[index].raw->clipped) {
+            shown=shown.convertToFormat(QImage::Format_ARGB32);
+            for(int y=0;y<shown.height();++y) {
+                auto *line=reinterpret_cast<QRgb *>(shown.scanLine(y));
+                auto *mask=frame.sensorMask.constScanLine(y);
+                for(int x=0;x<shown.width();++x)if(mask[x])line[x]=qRgb(255,51,69);
+            }
+        }
+    }
+    view->showFrame(shown);
+    inspector->display(frame,target);
+}
+
+void Window::pick(bool active) {
+    view->setPicking(active);
+    hand->setChecked(!active);inspector->setPicking(active);
+}
+
+void Window::resizeEvent(QResizeEvent *event) {
+    QMainWindow::resizeEvent(event);
+    inspector->setFixedWidth(std::clamp(qRound(width()*.235),310,380));
+}
+
+bool Window::eventFilter(QObject *watched,QEvent *e) {
+    if(e->type()==QEvent::KeyPress && qobject_cast<QWidget *>(watched) &&
+       static_cast<QWidget *>(watched)->window()==this) {
+        auto *key=static_cast<QKeyEvent *>(e);
+        if(key->modifiers()==Qt::ControlModifier && key->key()>=Qt::Key_0 && key->key()<=Qt::Key_2) {
+            const double zoom[]={0,1,.5};
+            view->zoom(zoom[key->key()-Qt::Key_0]);return true;
+        }
+    }
+    // Keep Compare active until release, even outside the button.
+    if(watched==compare && mouseHeld) {
+        if (e->type()==QEvent::MouseMove) return true;
+        if (e->type()==QEvent::MouseButtonRelease) {
+            auto *mouse=static_cast<QMouseEvent *>(e);
+            if(mouse->button()==Qt::LeftButton && !compare->rect().contains(mouse->pos())) {
+                mouseHeld=false;compare->setDown(false);present();return true;
+            }
+        }
+    }
+    if (keyHeld && e->type()==QEvent::KeyRelease) {
+        auto *key=static_cast<QKeyEvent *>(e);
+        if(key->key()==Qt::Key_Y && !key->isAutoRepeat()) {
+            keyHeld=false;present();
+        }
+    }
+    if ((keyHeld || mouseHeld) && ((watched==this && e->type()==QEvent::WindowDeactivate)
+        || (watched==compare && e->type()==QEvent::UngrabMouse))) {
+        keyHeld=mouseHeld=false;compare->setDown(false);present();
+    }
+    return QMainWindow::eventFilter(watched,e);
+}
+
+void Window::keyPressEvent(QKeyEvent *e) {
+    if(!qobject_cast<QLineEdit *>(focusWidget()) && !qobject_cast<QAbstractSpinBox *>(focusWidget())) {
+        if(e->matches(QKeySequence::Copy)) {clipboard=photos[index].edit;return;}
+        if(e->matches(QKeySequence::Paste)) {paste();return;}
+        if(e->matches(QKeySequence::SelectAll)) {
+            for(int i=0;i<photos.size();++i)selected.insert(i);
+            updateSelection();return;
+        }
+    }
+    if(e->modifiers() & (Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier)
+        || qobject_cast<QAbstractSpinBox *>(focusWidget()) || qobject_cast<QLineEdit *>(focusWidget())) {
+        QMainWindow::keyPressEvent(e);return;
+    }
+    if(e->key()==Qt::Key_J && e->modifiers().testFlag(Qt::ShiftModifier) && photos[index].raw) {
+        displayClip=!displayClip;
+        clip->setChecked(displayClip);present();return;
+    }
+    if(e->key()==Qt::Key_Escape) {
+        keyHeld=mouseHeld=false;compare->setDown(false);pick(false);present();return;
+    }
+    if(e->key()==Qt::Key_Y) {
+        if (!e->isAutoRepeat()) {keyHeld=true;present();}
+        return;
+    }
+    static const QMap<int,QString> shortcuts={{Qt::Key_F,"film"},{Qt::Key_W,"sampler"},{Qt::Key_H,"hand"},
+        {Qt::Key_J,"clip"},{Qt::Key_G,"grid"},{Qt::Key_Left,"prev"},{Qt::Key_Right,"next"},
+        {Qt::Key_Minus,"minus"},{Qt::Key_Plus,"plus"},{Qt::Key_Equal,"plus"},{Qt::Key_0,"fit"}};
+    if (shortcuts.contains(e->key())) {
+        findChild<QPushButton *>(shortcuts.value(e->key()))->click();return;
+    }
+    if(e->key()==Qt::Key_Question) {
+        showDialog(this,"Origin 2  ·  Preview",paragraph(
+            "<b>Y</b> &nbsp; Hold to compare &nbsp; · &nbsp; <b>F</b> &nbsp; Filmstrip &nbsp; · &nbsp; <b>← →</b> &nbsp; Photos"
+            "<p><b>W</b> &nbsp; Post-conversion neutral picker &nbsp; · &nbsp; <b>H</b> &nbsp; Pan &nbsp; · &nbsp; <b>Esc</b> &nbsp; Cancel</p>"
+            "<p><b>"+QKeySequence(Qt::CTRL|Qt::Key_0).toString(QKeySequence::NativeText)+"</b> &nbsp; Fit &nbsp; · &nbsp; "
+            "<b>"+QKeySequence(Qt::CTRL|Qt::Key_1).toString(QKeySequence::NativeText)+"</b> &nbsp; 100% &nbsp; · &nbsp; "
+            "<b>"+QKeySequence(Qt::CTRL|Qt::Key_2).toString(QKeySequence::NativeText)+"</b> &nbsp; 50%</p>"
+            "<p>Right-click a thumbnail to copy or paste edits. Double-click the waveform to enlarge it.</p>"
+            "<p><b>G</b> &nbsp; Grid &nbsp; · &nbsp; <b>J</b> &nbsp; Clipping &nbsp; · &nbsp; <b>0</b> &nbsp; Fit &nbsp; · &nbsp; <b>− +</b> &nbsp; Zoom</p>"
+            "Click a setting name for help. Drag a slider label to adjust it. Double-click a slider to reset it."));
+        return;
+    }
+    QMainWindow::keyPressEvent(e);
+}
+
+void Window::chooseFiles() {
+    openFiles(QFileDialog::getOpenFileNames(this,"Open photographs",{},"Photos (*.dng *.DNG *.nef *.NEF *.jpg *.jpeg *.png)"));
+}
+
+void Window::dragEnterEvent(QDragEnterEvent *event) {
+    if(event->mimeData()->hasUrls())event->acceptProposedAction();
+}
+void Window::dropEvent(QDropEvent *event) {
+    QStringList paths;
+    for (const auto &url:event->mimeData()->urls()) if(url.isLocalFile())paths<<url.toLocalFile();
+    openFiles(paths);
+    event->acceptProposedAction();
+}
+void Window::openFolder(const QString &path) {
+    if(path.isEmpty())return;
+    QStringList files;
+    QDir dir(path);
+    for(const auto &entry:dir.entryInfoList(QDir::Files|QDir::Readable,QDir::Name|QDir::IgnoreCase)) {
+        static const QStringList extensions={"dng","nef","jpg","jpeg","png"};
+        if(extensions.contains(entry.suffix().toLower()))files<<entry.absoluteFilePath();
+    }
+    if(files.isEmpty()) {
+        QMessageBox::information(this,"Open Folder","This folder contains no supported photographs.");return;
+    }
+    importPhotos(files,true);
+}
+
+void Window::openFiles(const QStringList &paths) {
+    if(paths.isEmpty())return;
+    if(paths.size()==1 && QFileInfo(paths.first()).isDir()) {openFolder(paths.first());return;}
+    importPhotos(paths,false);
+}
+
+void Window::importPhotos(const QStringList &paths,bool replace) {
+    struct Imported {Photo photo;QImage image;};
+    QList<Imported> imported;
+    QStringList bad;
+    std::atomic_int completed=0;
+    // Snapshot any prior crop choice so the worker can develop the first image once.
+    QHash<QString,Framing> previous;
+    for(auto i=histories.cbegin();i!=histories.cend();++i)previous.insert(i.key(),i->framing);
+    for(const auto &p:std::as_const(photos))if(!p.sample())previous.insert(p.paths.front(),p.framing);
+    auto error=fileJob(this,replace?"Opening folder…":"Opening photographs…",[&,t=target,catalog=data]{
+        for(const auto &path:paths) {
+            QFileInfo file(path);
+            Photo p;
+            p.name=file.fileName();p.paths={file.absoluteFilePath()};p.title=file.completeBaseName();
+            p.base=catalog.defaults;
+            QImage image;
+            try {
+                auto ext=file.suffix().toLower();
+                if(ext=="nef" || ext=="dng") {
+                    p.rawFile=true;
+                    if(!imported.isEmpty())image=RawPhoto::thumbnail(path,p.base);
+                    if(image.isNull()) {
+                        auto prior=previous.value(p.paths.front(),Framing::Camera);
+                        auto raw=RawPhoto::open(path,dataRoot(),prior);
+                        p.size=raw->size();p.base=raw->defaults(catalog);
+                        Frame frame=raw->render(p.base,catalog,t,false);
+                        image=frame.screen;
+                        if(imported.isEmpty()) {
+                            p.raw=std::move(raw);p.initial=std::move(frame);p.initialTarget=t;
+                        }
+                    }
+                    p.title=p.base.camera;
+                } else {
+                    QImageReader reader(path);
+                    if(reader.format()!="jpeg" && reader.format()!="png")fail("Unsupported image format.");
+                    p.size=reader.size();image=p.load(0);
+                    if(image.isNull())fail("Cannot read image.");
+                }
+                p.framing=previous.value(p.paths.front(),Framing::Camera);
+                p.edit=p.base;
+                imported.append({std::move(p),image.scaled(320,320,Qt::KeepAspectRatio,Qt::SmoothTransformation)});
+            } catch(const std::exception &ex) {bad<<p.name+" — "+QString::fromUtf8(ex.what());}
+            ++completed;
+        }
+    },&completed,paths.size());
+    if(!error.isEmpty()) {QMessageBox::warning(this,"Open photographs",error);return;}
+    if(!imported.isEmpty()) {
+        if(replace) {
+            for(auto &photo:photos) {
+                if(!photo.sample())histories[photo.paths.first()]=static_cast<const History &>(photo);
+                thumbs->removeWidget(photo.thumb);
+                photo.thumb->hide();photo.thumb->setParent(nullptr);photo.thumb->deleteLater();
+            }
+            photos.clear();index=anchor=-1;selected.clear();
+            strip->horizontalScrollBar()->setValue(0);
+        }
+        int first=photos.size();
+        for(auto &entry:imported) {
+            auto &p=entry.photo;
+            auto saved=histories.constFind(p.paths.front());
+            if(saved!=histories.cend() && saved->edit.camera==p.base.camera) {
+                p.edit=saved->edit;p.undo=saved->undo;p.redo=saved->redo;
+            }
+            addPhoto(std::move(p),entry.image);
+        }
+        select(first);
+    }
+    if(!bad.isEmpty())QMessageBox::warning(this,"Unsupported or unreadable images",
+        "Supported inputs are D3500 Bayer NEF/DNG, RGB Linear DNG and rendered JPEG/PNG.\n\n"+bad.mid(0,8).join("\n"));
+}
+
+bool Window::save(const QString &path,bool recipe,QString *error) const {
+    auto fail=[&](const QString &msg){*error=msg;return false;};
+    if(!ready())return fail("Wait for the latest preview to finish.");
+    for (const auto &photo:photos)
+        if(!photo.sample() && QFileInfo(photo.paths.first())==QFileInfo(path))
+            return fail("Choose another filename to preserve your source.");
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))return fail(file.errorString());
+    if (recipe) {
+        const auto &p=photos[index];
+        QJsonObject record{{"format","origin-preview-1"},{"source",p.name},{"target",output->currentText()},
+            {"illuminant",p.raw?p.edit.lamp:data.light(p.edit).id},
+            {"settings",p.edit.json()},{"profileEvMode","visible-pre-profile"}};
+        if(p.raw) {
+            record["format"]="origin-raw-1";record["raw"]=p.raw->metadata(p.edit);
+            record["display"]="OpenDRT-1.1.0-Standard-100";
+        }
+        const auto bytes=QJsonDocument(record).toJson();
+        if (file.write(bytes)!=bytes.size())return fail(file.errorString());
+    } else if(!preview.pixels.save(&file,"PNG"))return fail("Could not write PNG data.");
+    if (!file.commit())return fail(file.errorString());
+    return true;
+}
+
+void Window::exportDialog() {
+    auto *w=new QWidget;
+    auto *v=column(w,12);
+    const auto raw=photos[index].raw;
+    auto *type=new Segments("exportType",raw?QStringList{"16-bit TIFF","Preview PNG","Recipe JSON"}:
+                                           QStringList{"Preview PNG","Recipe JSON"});
+    v->addWidget(type);
+    if(raw) v->addWidget(paragraph(QString("Develop %1 × %2 pixels with OpenDRT 1.1.0 and an embedded %3 profile. "
+        "TIFF uses the selected crop at full resolution. PNG saves the current preview. Overlays are excluded.")
+        .arg(raw->size().width()).arg(raw->size().height()).arg(output->currentText())));
+    else v->addWidget(paragraph(QString("Save the edited %1 × %2 %3 preview with its color profile or save this photo’s settings. "
+        "Grid and clipping overlays are excluded.").arg(input.width()).arg(input.height()).arg(output->currentText())));
+    auto *saveAs=button("save","Save as…");
+    v->addWidget(saveAs);
+    showDialog(this,"Export",w);
+    connect(saveAs,&QPushButton::clicked,w,[this,w,type,raw]{
+        const bool recipe=type->index()==(raw?2:1),tiff=raw && type->index()==0;
+        const QString ext=tiff?".tif":recipe?".json":".png";
+        auto stem=QFileInfo(photos[index].name).completeBaseName()+"-origin";
+        QString file=QFileDialog::getSaveFileName(w,"Save as",stem+ext,tiff?"16-bit TIFF (*.tif *.tiff)":recipe?"Recipe (*.json)":"Preview (*.png)");
+        if(file.isEmpty())return;
+        if(!file.endsWith(ext,Qt::CaseInsensitive) && !(tiff && file.endsWith(".tiff",Qt::CaseInsensitive))) {
+            file+=ext;
+            if(QFileInfo::exists(file)) {QMessageBox::warning(w,"Save as","This filename already exists. Choose a new one.");return;}
+        }
+        QString error;
+        if(tiff) {
+            error=fileJob(w,"Developing the full-resolution TIFF…",[raw,file,e=photos[index].edit,catalog=data,t=target]{
+                raw->exportTiff(file,e,catalog,t);
+            });
+        } else save(file,recipe,&error);
+        if(!error.isEmpty())QMessageBox::warning(w,"Export failed",error);
+        else w->window()->close();
+    });
+}
+} // namespace origin
