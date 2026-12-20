@@ -1,0 +1,133 @@
+#include "edits.h"
+#include <QDateTime>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
+#include <cmath>
+
+namespace origin {
+namespace {
+const QString suffix=".origin.json";
+const QString version="origin-edits-1";
+QJsonObject readObject(const QString &path) {
+    QFile file(path);
+    if(QFileInfo(path).isSymLink() || !file.open(QIODevice::ReadOnly) || file.size()>1024*1024)return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+void store(const QString &path,const QJsonObject &record) {
+    QSaveFile file(path);
+    const auto data=QJsonDocument(record).toJson();
+    if(!file.open(QIODevice::WriteOnly) || file.write(data)!=data.size() || !file.commit())
+        fail("Could not save "+path+" · "+file.errorString());
+}
+bool matches(const QJsonObject &record,const QFileInfo &file) {
+    return record["format"]==version && record["source"]==file.fileName() &&
+        record["bytes"].toInteger()==file.size() &&
+        record["modified"].toInteger()==file.lastModified().toMSecsSinceEpoch();
+}
+void check(bool condition) {if(!condition)fail("Invalid or incompatible Origin edits.");}
+}
+QJsonObject readSidecar(const QString &source) {
+    const QString path=source+suffix;
+    if(!QFileInfo::exists(path) && !QFileInfo(path).isSymLink())return {};
+    auto record=readObject(path);
+    check(matches(record,QFileInfo(source)));
+    int crop=record["framing"].toInt(-1);
+    check(crop>=0 && crop<=int(Framing::FourThree) && record["settings"].isObject());
+    return record;
+}
+
+bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit,
+                     const QStringList &lights,const QString &matrixCamera) {
+    if(record.isEmpty())return false;
+    Edit next=edit;
+    auto obj=record["settings"].toObject();
+    next.camera=obj["profile"].toString();
+    const bool raw=!lights.isEmpty();
+    next.lamp=obj["lamp"].toString();
+    // readSidecar already checked the filename, size and mtime. Require the
+    // exact camera string a fallback would write for this RAW as well.
+    const bool upgraded=raw && next.matrixOnly() && !edit.matrixOnly() &&
+                        !matrixCamera.isEmpty() && next.camera==matrixCamera;
+    if(upgraded) {
+        next.camera=edit.camera;
+        next.lamp=edit.lamp;
+    }
+    check(raw?next.camera==edit.camera:catalog.cameras.contains(next.camera));
+    auto wb=obj["wbMode"].toString();
+    check(wb=="shot" || wb=="source" || wb=="sampled");
+    next.wb=wb=="shot"?"As shot":wb=="sampled"?"Sampled":"Follow source";
+    if(obj.contains("sampledGains") || wb=="sampled") {
+        const auto gains=obj.value("sampledGains").toArray();
+        check(gains.size()==3 && gains[1].toDouble()==1.);
+        for(const auto &v:gains)check(v.isDouble() && v.toDouble()>0 && v.toDouble()<=1024.);
+        next.sampled=std::array{gains[0].toDouble(),1.,gains[2].toDouble()};
+    }
+    if(raw)check(lights.contains(next.lamp) && (!(next.matrixOnly() || upgraded) || wb!="source"));
+    else check(catalog.lights.contains(next.lamp) && next.lamp!="Honeycomb-4690");
+    next.recovery=obj["recovery"].toString();
+    check(next.recovery=="Off" || next.recovery=="Conservative" || next.recovery=="Guided");
+    check(obj["catOn"].isBool() && obj["locked"].isBool());
+    next.cat=obj["catOn"].toBool();next.locked=obj["locked"].toBool();
+    // The six finer bands have a new definition. Don't reinterpret any
+    // earlier coefficients, including keys shared across scale changes.
+    const bool currentEq=obj["eqVersion"].toInt()==3;
+    for(auto i=catalog.sliders.cbegin();i!=catalog.sliders.cend();++i) {
+        if(!currentEq && catalog.sections.value("equalizer").contains(i.key())) {
+            next.values[i.key()]=i->reset;
+            continue;
+        }
+        auto value=obj.value(i.key());
+        if(value.isUndefined())continue;
+        double n=value.toDouble();
+        check(value.isDouble() && std::isfinite(n) && n>=i->low && n<=i->high);
+        next.values[i.key()]=n;
+    }
+    for(int d=0;d<2;++d) {
+        auto channels=obj[d?"display":"scene"].toArray();
+        check(channels.size()==4);
+        for(int c=0;c<4;++c) {
+            auto points=channels[c].toArray();
+            check(points.size()>=2 && points.size()<=256);
+            Curve curve;
+            for(auto pair:points) {
+                auto p=pair.toArray();
+                check(p.size()==2 && p[0].isDouble() && p[1].isDouble());
+                double x=p[0].toDouble(),y=p[1].toDouble();
+                check(x>=0 && x<=1 && y>=0 && y<=1 && (curve.isEmpty() || x-curve.last().x()>=.00499));
+                curve.append({x,y});
+            }
+            check((curve.front().x()==0 || curve.front().y()==0) &&
+                  (curve.back().x()==1 || curve.back().y()==1));
+            next.curves[d][c]=curve;
+        }
+    }
+    edit=std::move(next);
+    return upgraded;
+}
+
+QJsonObject writeSidecar(const QString &source,const Edit &edit,Framing crop,const QJsonObject &expected) {
+    QFileInfo file(source);
+    if(!file.isFile())fail("The source image is missing.");
+    auto previous=readSidecar(source);
+    if(previous!=expected)fail("The edits for "+file.fileName()+" changed on disk. Reopen the folder to load them.");
+    QJsonObject record{{"format",version},{"source",file.fileName()},
+        {"bytes",file.size()},{"modified",file.lastModified().toMSecsSinceEpoch()},
+        {"framing",int(crop)},{"settings",edit.json()}};
+    if(previous!=record)store(source+suffix,record);
+    return record;
+}
+
+void writeExportRecord(const QString &output,QJsonObject record) {
+    auto path=output+".edits.json";
+    auto filename=QFileInfo(output).fileName();
+    if(QFileInfo::exists(path) || QFileInfo(path).isSymLink()) {
+        auto previous=readObject(path);
+        if(previous["exportedImage"]!=filename || previous["exportRecord"]!="origin-export-1")
+            fail("Image saved. An unrelated JSON file already exists at "+path);
+    }
+    record["exportedImage"]=filename;record["exportRecord"]="origin-export-1";
+    store(path,record);
+}
+} // namespace origin

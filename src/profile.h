@@ -38,8 +38,10 @@ struct Profile {
     QString camera,id,revision,digest,ssfHash;
     QString captureRevision,captureDigest;
     QMap<QString,std::shared_ptr<const Anchor>> anchors;
-    static Profile read(const QString &cameraRoot);
-    static Profile installed(const QString &root);
+    static QString cameraName(const QString &key);
+    static Profile read(const QString &cameraRoot,const QString &key="nikon-d3500");
+    static Profile installed(const QString &root,const QString &key="nikon-d3500");
+    QString defaultLight() const;
     const Anchor &at(const QString &light) const;
 };
 QString dataRoot();

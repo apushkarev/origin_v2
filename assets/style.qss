@@ -10,7 +10,7 @@ QFrame#divider { background: #404146; }
 QLabel { background: transparent; }
 QLabel#brand { font-size: 20px; font-weight: 600; letter-spacing: -0.65px; }
 QLabel#filename { font-weight: 600; }
-QLabel#displayPath { color: #aeb0b8; }
+QLabel#displayPath, QLabel#inputTypes { color: #aeb0b8; }
 QLabel#rawStatus { color: #f3be73; font-size: 11px; }
 QLabel#count { font-family: "Menlo", monospace; font-size: 10px; color: #a0a2ab; }
 QPushButton { background: transparent; border: 1px solid transparent; border-radius: 5px; color: #bfc1c8; padding: 0 7px; }
@@ -21,6 +21,8 @@ QPushButton:checked { background: #372f26; color: #f3be73; }
 QPushButton:disabled, QComboBox:disabled, QDoubleSpinBox:disabled {color: #73757a;}
 QPushButton#open, QPushButton#openFolder { color: #e3e4e8; padding: 0 8px; font-size: 13px; }
 QPushButton#export,QPushButton#save { color: #211708; font-weight: 600; font-size: 13px; background: #f4bf73; border-radius: 6px; }
+QPushButton#browseFolder { background: #333439; font-size: 13px; padding: 0 16px; }
+QPushButton#browseFolder:hover { background: #47494f; }
 QPushButton#export:hover,QPushButton#save:hover { background: #ffce88; }
 QPushButton#export:disabled { background: #997950; }
 QPushButton#fit, QPushButton#actual { padding: 0 4px; }

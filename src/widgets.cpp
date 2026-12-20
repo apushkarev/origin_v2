@@ -334,7 +334,8 @@ LightGrid::LightGrid(const Catalog &c):catalog(c) {
 }
 void LightGrid::refresh(QString f,QString id,int t,bool locked) {
     family=f;active=id;target=t;
-    ids=(f=="D50" || f=="Planckian" || f=="Honeycomb 4690 K")?QStringList{}:catalog.groups.value(f);
+    ids=f=="Planckian"?QStringList{}:catalog.groups.value(f);
+    if(ids.size()==1)ids.clear();
     setVisible(!ids.empty());setEnabled(!locked);
     setAccessibleName("Light presets, "+active);
     layoutGrid();update();
@@ -367,7 +368,8 @@ void LightGrid::keyPressEvent(QKeyEvent *e) {
     if (next>=0 && next<ids.size()) emit selected(ids[next]);
 }
 void LightGrid::paintEvent(QPaintEvent *) {
-    static const QStringList shortNames={"Zenith","Sun","Clear shade","Overcast","Blue sky"};
+    static const QMap<QString,QString> shortNames={{"Zenith-04","Zenith"},{"Sun-50","Sun"},
+        {"Shade-clear-111","Clear shade"},{"Shade-cloud-285","Overcast"},{"Blue-sky-D12000","Blue sky"}};
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
     QFont f=font();f.setPixelSize(10);p.setFont(f);
     const double step=double(width())/cols, side=cellHeight-27;
@@ -389,7 +391,7 @@ void LightGrid::paintEvent(QPaintEvent *) {
             p.setPen(QPen(Qt::white,1.4));
             p.drawPolyline(QPolygonF{center+QPointF(-3,0),center+QPointF(-1,2),center+QPointF(3,-2)});
         }
-        auto text=family=="Measured daylight"?shortNames[i]:QString(ids[i]).remove("LED-");
+        auto text=family=="Measured daylight"?shortNames.value(ids[i],ids[i]):QString(ids[i]).remove("LED-");
         p.setPen(QColor(on?"#f3be73":"#c8c9cf"));
         p.drawText(QRectF(cx-step/2,y+side+4,step,18),Qt::AlignCenter,text);
     }

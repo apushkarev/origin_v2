@@ -1,4 +1,6 @@
 #include "raw.h"
+#include "scene.h"
+#include "edits.h"
 #include "display.h"
 #include <QColorSpace>
 #include <QDataStream>
@@ -70,10 +72,10 @@ struct CameraTransform {
         if(e.recovery=="Conservative")recovery=Recovery::Conservative;
         else if(e.recovery=="Guided")recovery=Recovery::Guided;
         else if(e.recovery!="Off")fail("Unknown highlight recovery mode.");
-        if(r.embedded) {
-            if(e.wb!="As shot" || e.lamp!="Embedded DNG")fail("Embedded DNG requires as-shot balance.");
+        if(r.matrixOnly()) {
+            if(e.wb=="Follow source" || e.lamp!=r.profile->id)fail("Matrix conversion requires As shot or Sampled WB.");
             Vec source=r.cameraToXYZ*Vec{1/wb.x,1,1/wb.z};
-            if(!(std::min({source.x,source.y,source.z})>0))fail("Invalid DNG white point.");
+            if(!(std::min({source.x,source.y,source.z})>0))fail("Invalid camera white point.");
             Matrix cat=adapt(identity,source*(1/source.y),ap1xyz*Vec{1,1,1});
             Matrix toAP1=ap1xyz.inverse();
             auto column=[&](Vec v){return toAP1*(cat*(r.cameraToXYZ*v));};
@@ -100,49 +102,18 @@ struct CameraTransform {
     }
 };
 
-// Monotonic Hermite interpolation of zone offsets, following develop.py.
-struct Tone {
-    static constexpr double x[]={-8,-3,0,2,5};
-    double y[5],slope[5],exposure,pivot,contrast;
-    bool neutral;
-    explicit Tone(const QMap<QString,double> &v) {
-        exposure=std::exp2(v["ev"]);pivot=v["pivot"];contrast=std::exp2(v["contrast"]/100);
-        double offset[]={-v["blacks"]*.04,v["shadows"]*.04,0,v["highlights"]*.04,v["whites"]*.04};
-        neutral=contrast==1 && offset[0]==0 && offset[1]==0 && offset[3]==0 && offset[4]==0;
-        double scale=1,h[4],d[4];
-        for(int i=0;i<4;++i) {
-            h[i]=x[i+1]-x[i];scale=std::max(scale,(offset[i]-offset[i+1])/(.9*h[i]));
-        }
-        for(int i=0;i<5;++i)y[i]=x[i]+offset[i]/scale;
-        for(int i=0;i<4;++i)d[i]=(y[i+1]-y[i])/h[i];
-        auto end=[&](int i,int j){return std::max(0.,((2*h[i]+h[j])*d[i]-h[i]*d[j])/(h[i]+h[j]));};
-        slope[0]=end(0,1);slope[4]=end(3,2);
-        for(int i=1;i<4;++i)slope[i]=3*(h[i]+h[i-1])/((2*h[i]+h[i-1])/d[i-1]+(h[i]+2*h[i-1])/d[i]);
-    }
-    Vec operator()(Vec ap1) const {
-        Vec v=ap1*exposure;
-        if(neutral)return v;
-        const double s=std::log2(std::max(ap1xyz.b.dot(v)/pivot,0x1p-24));
-        double u=std::clamp(s,-8.,5.);
-        int i=u< -3?0:u<0?1:u<2?2:3;
-        double h=x[i+1]-x[i],t=(u-x[i])/h;
-        double m=s-u+y[i]+(y[i+1]-y[i])*t*t*(3-2*t)
-            +h*t*(1-t)*((1-t)*slope[i]-t*slope[i+1]);
-        m+=4*(contrast-1)*std::tanh(m/4);
-        return v*std::exp2(m-s);
-    }
-};
 float stops(double value) {
     return std::clamp(float((std::log2(std::max(value,.000703125)/.18)+8)/12),0.f,1.f);
 }
 
 struct Output {
     const Edit &edit;
-    Tone tone;
+    SceneTone tone;
+    Equalizer equalizer;
     int target;
     Matrix correction=identity;
     bool active[2][3]{};
-    Output(const Edit &e,const Catalog &data,int t):edit(e),tone(e.values),target(t) {
+    Output(const Edit &e,const Catalog &data,int t):edit(e),tone(e.values),equalizer(e.values),target(t) {
         if(e.cat && (e.values["temp"]!=6000 || e.values["tint"]!=0)) {
             double duv=data.color["whiteDuv"].toDouble();
             correction=adapt(ap1xyz,white(data,e.values["temp"],duv+e.values["tint"]*.00025),white(data,6000,duv));
@@ -151,8 +122,10 @@ struct Output {
         for(int k=0;k<2;++k)for(int c=0;c<3;++c)
             active[k][c]=edit.curves[k][0]!=line || edit.curves[k][c+1]!=line;
     }
-    Vec scene(Pixel clean) const {
-        Vec v=tone(correction*clean.rgb());
+    std::vector<float> detail(const SceneBuffer &scene) const;
+    Vec scene(Pixel clean,float local=1) const {
+        Vec v=correction*clean.rgb();
+        v=tone.apply(v,ap1xyz.b,local);
         const auto &curves=edit.curves[0];
         for(int i=0;i<3;++i)if(active[0][i]) {
             double x=stops(v[i]);
@@ -181,21 +154,22 @@ struct InputKey {
 };
 } // namespace
 
-bool RawPhoto::pickNeutral(QPoint pos,Edit &e,const Catalog &data) const {
-    CameraTransform convert(*this,e,data);
-    Vec mean;
+bool RawPhoto::pickNeutral(QPoint pos,Edit &e) const {
+    // Work on the original linear camera channels. Neither the illuminant,
+    // the current WB, recovery, profile or CAT may feed back into the pick.
+    if(!QRect(QPoint(),size()).contains(pos))return false;
+    Vec sum;
     int count=0;
     for(int y=pos.y()-2;y<=pos.y()+2;++y)for(int x=pos.x()-2;x<=pos.x()+2;++x) {
         if(x<0 || y<0 || x>=size().width() || y>=size().height())continue;
-        bool clipped,extended;
-        Vec observed=camera(x,y,&clipped);
+        bool clipped;
+        const auto sample=camera(x,y,&clipped);
         if(clipped)return false;
-        mean=mean+convert(observed,extended).rgb();++count;
+        sum=sum+sample;++count;
     }
-    if(!count || std::min({mean.x,mean.y,mean.z})<.003*count)return false;
-    Vec xyz=ap1xyz*mean,reference=ap1xyz*Vec{1,1,1};
-    return presetCat(data,e,{float(xyz.x),float(xyz.y),float(xyz.z)},
-                    {float(reference.x),float(reference.y),float(reference.z)});
+    if(!count)return false;
+    const auto mean=sum*(1./count);
+    return e.setNeutral(mean.x,mean.y,mean.z);
 }
 
 struct SceneBuffer {
@@ -254,11 +228,21 @@ struct SceneBuffer {
         extended=double(count)/(width*height);
     }
 };
+std::vector<float> Output::detail(const SceneBuffer &scene) const {
+    if(!equalizer.enabled)return {};
+    std::vector<float> y(scene.clean.size());
+    rows(scene.height,[&](int row){
+        for(int x=0;x<scene.width;++x) {
+            int i=row*scene.width+x;
+            y[i]=float(ap1xyz.b.dot(correction*scene.clean[i].rgb()));
+        }
+    });
+    return equalizer.gains(std::move(y),scene.width,scene.height);
+}
 void RawPhoto::clearCache() const {QMutexLocker guard(&cacheLock);cache.reset();}
 
-Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool full) const {
+std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const Catalog &catalog,bool full) const {
     const CameraTransform convert(*this,edit,catalog);
-    const Output output(edit,catalog,target);
     const int step=(full || (!linear && (size().width()%4 || size().height()%4)))?1:4;
     const InputKey key{edit.lamp,gains(edit),edit.values["place"],edit.values["rawTint"],step,convert.recovery};
     std::shared_ptr<const SceneBuffer> clean;
@@ -270,6 +254,13 @@ Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool f
         }
         clean=cache;
     }
+    return clean;
+}
+
+Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool full) const {
+    const Output output(edit,catalog,target);
+    const auto clean=sceneBuffer(edit,catalog,full);
+    const auto gains=output.detail(*clean);
     const int w=clean->width,h=clean->height;
     Frame frame;
     frame.extensionFraction=clean->extended;frame.sensorMask=clean->mask;
@@ -285,7 +276,7 @@ Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool f
     rows(h,[&](int y){
         auto *line=reinterpret_cast<QRgb *>(start+y*pitch);
         for(int x=0;x<w;++x) {
-            const auto ap1=output.scene(clean->clean[y*w+x]);
+            const auto ap1=output.scene(clean->clean[y*w+x],gains.empty()?1:gains[y*w+x]);
             const auto rgb=output.display(ap1);
             line[x]=qRgb(qRound(255*rgb.x),qRound(255*rgb.y),qRound(255*rgb.z));
             if(y%sy==0 && x%sx==0) {
@@ -333,6 +324,10 @@ QJsonObject RawPhoto::exportTiff(const QString &dest,const Edit &edit,const Cata
     if(!file.open(QIODevice::WriteOnly))fail(file.errorString());
     const auto header=tiffHeader(w,h,target);
     if(file.write(header)!=header.size())fail(file.errorString());
+    // Spatial corrections need a full image. Use the same buffer and scale
+    // as 100% preview, keeping the streaming path for non-spatial edits.
+    auto spatial=output.equalizer.enabled?sceneBuffer(edit,catalog,true):nullptr;
+    auto gains=spatial?output.detail(*spatial):std::vector<float>{};
     constexpr int batch=256;
     QByteArray block(qsizetype(w)*6*batch,Qt::Uninitialized);
     std::atomic_int extended=0;
@@ -343,10 +338,11 @@ QJsonObject RawPhoto::exportTiff(const QString &dest,const Edit &edit,const Cata
             auto *dst=start+w*6*dy;
             int tally=0;
             for(int x=0;x<w;++x) {
-                bool used,hit=false;
-                Pixel clean=convert(convert.read(x,top+dy,hit),used);
+                bool used=false,hit=false;
+                int i=(top+dy)*w+x;
+                Pixel clean=spatial?spatial->clean[i]:convert(convert.read(x,top+dy,hit),used);
                 tally+=used;
-                auto rgb=output.display(output.scene(clean));
+                auto rgb=output.display(output.scene(clean,spatial?gains[i]:1));
                 for(int c=0;c<3;++c)qToLittleEndian<quint16>(qRound(rgb[c]*65535),dst+6*x+2*c);
             }
             extended+=tally;
@@ -356,8 +352,11 @@ QJsonObject RawPhoto::exportTiff(const QString &dest,const Edit &edit,const Cata
     if(!file.commit())fail(file.errorString());
     auto report=metadata(edit);
     report["width"]=w;report["height"]=h;report["bits"]=16;
-    report["rangeExtensionFraction"]=double(extended)/(w*h);
+    report["rangeExtensionFraction"]=spatial?spatial->extended:double(extended)/(w*h);
     report["target"]=target?"Display P3":"sRGB";report["settings"]=edit.json();
+    report["source"]=QFileInfo(path).fileName();
+    report["framing"]=int(framing);
+    writeExportRecord(dest,report);
     return report;
 }
 } // namespace origin

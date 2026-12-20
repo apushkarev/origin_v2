@@ -5,6 +5,7 @@
 #include <QMap>
 #include <QVector3D>
 #include <array>
+#include <optional>
 
 namespace origin {
 
@@ -25,7 +26,10 @@ struct SliderSpec {
 using Curve = QList<QPointF>;
 struct Edit {
     QMap<QString, double> values;
-    QString camera = "Nikon Z f", lamp = "Sun-50", wb = "Follow source", recovery = "Off";
+    QString camera = "Nikon Z f", lamp = "Sun-50", wb = "As shot", recovery = "Off";
+    std::optional<std::array<double,3>> sampled;
+    bool matrixOnly() const {return lamp=="Embedded DNG" || lamp=="LibRaw matrix";}
+    bool setNeutral(double r,double g,double b);
     bool locked = false, cat = true;
     std::array<std::array<Curve, 4>, 2> curves;
     bool operator==(const Edit &) const = default;
@@ -63,7 +67,6 @@ struct Frame {
 };
 Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int target, bool original = false);
 QImage clippingOverlay(const Frame &frame);
-bool presetCat(const Catalog &data,Edit &edit,QVector3D xyz,QVector3D reference);
-bool pickNeutral(const QImage &image,QPoint position,const Catalog &data,Edit &edit,int target);
+bool pickNeutral(const QImage &image,QPoint position,Edit &edit);
 
 } // namespace origin

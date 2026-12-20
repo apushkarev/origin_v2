@@ -1,4 +1,5 @@
 #include "processing.h"
+#include "scene.h"
 
 #include <QColorSpace>
 #include <QFile>
@@ -68,7 +69,7 @@ Light Catalog::light(const Edit &edit) const {
     Light lamp = lights.value(edit.lamp);
     if (lamp.group != "Planckian") return lamp;
     const double k = edit.values["cct"];
-    Light lower = lights.value("P2200");
+    Light lower = lights.value(groups.value("Planckian").value(0));
     for (const auto &id : groups.value("Planckian")) {
         Light upper = lights.value(id);
         if (upper.cct == k) return upper;
@@ -87,9 +88,18 @@ Light Catalog::light(const Edit &edit) const {
     return lower;
 }
 
+bool Edit::setNeutral(double r,double g,double b) {
+    if(!std::isfinite(r) || !std::isfinite(g) || !std::isfinite(b) || std::min({r,g,b})<.003)return false;
+    sampled=std::array{g/r,1.,g/b};
+    wb="Sampled";
+    return true;
+}
+
 QJsonObject Edit::json() const {
     QJsonObject result{{"profile", camera}, {"lamp", lamp}, {"recovery", recovery}, {"locked", locked},
-                       {"wbMode", wb=="Follow source" ? "source" : "shot"}, {"catOn", cat}};
+                       {"wbMode", wb=="Follow source" ? "source" : wb=="Sampled" ? "sampled" : "shot"}, {"catOn", cat}};
+    if(sampled)result["sampledGains"]=QJsonArray{(*sampled)[0],1.,(*sampled)[2]};
+    result["eqVersion"]=3;
     for (auto i = values.begin(); i != values.end(); ++i) result[i.key()] = i.value();
     for (int i = 0; i < 2; ++i) {
         QJsonArray set;
@@ -106,7 +116,10 @@ QJsonObject Edit::json() const {
 double evaluate(const Curve &p, double x) {
     if (x <= p.front().x()) return p.front().y();
     if (x >= p.back().x()) return p.back().y();
-    if (p.size() == 2 && p.front().y()==0 && p.back().y()==1) return x;
+    if (p.size()==2) {
+        const double t=(x-p.front().x())/(p.back().x()-p.front().x());
+        return std::lerp(p.front().y(),p.back().y(),t);
+    }
     int j=1;
     while (p[j].x() < x) ++j;
     const int i=j-1;
@@ -149,6 +162,8 @@ static QMatrix4x4 balance(const Catalog &data, const Edit &edit, int target) {
         return QVector3D(1.5*u/v, 1, (4-u-10*v)/(2*v));
     };
     QMatrix4x4 matrix;
+    if(edit.wb=="Sampled" && edit.sampled)
+        matrix=diagonal({float((*edit.sampled)[0]),1,float((*edit.sampled)[2])});
     if (edit.wb=="Follow source") matrix=adapt(lamp.xyz,data.lights["Sun-50"].xyz);
     const auto &v=edit.values;
     if (lamp.group=="Planckian" && v["rawTint"]!=0)
@@ -173,39 +188,8 @@ static const auto linear=[] {
     return table;
 }();
 
-// Fit the closest available CCT and tint on the same u,v locus as the
-// forward CAT. Divide out the working-space white in Bradford cone space
-// so a neutral RGB pick stays at the 6000 K reset in AP1 and display RGB.
-bool presetCat(const Catalog &data,Edit &edit,QVector3D xyz,QVector3D reference) {
-    const QMatrix4x4 bradford(.8951,.2664,-.1614,0, -.7502,1.7135,.0367,0,
-                               .0389,-.0685,1.0296,0, 0,0,0,1);
-    const auto uv=data.color["uv"].toArray();
-    const double duv=data.color["whiteDuv"].toDouble();
-    const auto base=uv[40].toArray();
-    double u=base[0].toDouble()+duv*base[2].toDouble(),v=base[1].toDouble()+duv*base[3].toDouble();
-    QVector3D dest(1.5*u/v,1,(4-u-10*v)/(2*v));
-    auto white=bradford.inverted().mapVector(bradford.mapVector(xyz)*bradford.mapVector(dest)/bradford.mapVector(reference));
-    if(!(std::min({white.x(),white.y(),white.z()})>0))return false;
-    double den=white.x()+15*white.y()+3*white.z();
-    u=4*white.x()/den;v=6*white.y()/den;
-    const auto temp=data.sliders["temp"],tint=data.sliders["tint"];
-    double best=1e6;
-    for(double k=temp.low;k<=temp.high;k+=temp.step) {
-        double t=(k-2000)/100;
-        int i=int(t);
-        auto a=uv.at(i).toArray(),b=uv.at(i+1).toArray();
-        auto at=[&](int n){return std::lerp(a[n].toDouble(),b[n].toDouble(),t-i);};
-        double nu=at(2),nv=at(3),x=u-at(0)-duv*nu,y=v-at(1)-duv*nv;
-        double d=(x*nu+y*nv)/(nu*nu+nv*nv);
-        double value=std::clamp(std::round(d/.00025),tint.low,tint.high);
-        double error=std::hypot(x-value*.00025*nu,y-value*.00025*nv);
-        if(error<best) {best=error;edit.values["temp"]=k;edit.values["tint"]=value;}
-    }
-    edit.cat=true;
-    return true;
-}
-
-bool pickNeutral(const QImage &image,QPoint pos,const Catalog &data,Edit &edit,int target) {
+// A rendered preview has no camera samples. Balance its linearized RGB.
+bool pickNeutral(const QImage &image,QPoint pos,Edit &edit) {
     QVector3D mean;
     for (int dy=-2; dy<=2; ++dy)
         for (int dx=-2; dx<=2; ++dx) {
@@ -214,12 +198,7 @@ bool pickNeutral(const QImage &image,QPoint pos,const Catalog &data,Edit &edit,i
             mean+=QVector3D(linear[qRed(p)],linear[qGreen(p)],linear[qBlue(p)])/25;
         }
     for (int i=0;i<3;++i) if (mean[i]<.007 || mean[i]>.985) return {};
-    Edit pre=edit;pre.cat=false;
-    auto coords=data.color["matrices"].toArray()[target].toArray();
-    QMatrix4x4 primaries;
-    for(int i=0;i<3;++i)primaries.setRow(i,QVector4D(triple(coords[i].toArray()),0));
-    return presetCat(data,edit,primaries.mapVector(balance(data,pre,target).mapVector(mean)),
-                     primaries.mapVector({1,1,1}));
+    return edit.setNeutral(mean.x(),mean.y(),mean.z());
 }
 
 static float stops(float x) {
@@ -234,19 +213,13 @@ static float luminance(QVector3D x) {
 // precedes the simulated shoulder. Scene Exposure applies afterward.
 static QVector<float> toneTable(const Edit &edit) {
     const auto &v=edit.values;
-    const double profile=std::exp2(v["place"]), exposure=std::exp2(v["ev"]);
+    const double profile=std::exp2(v["place"]);
     const double shoulder=edit.recovery=="Off" ? 0 : edit.recovery=="Guided" ? .22 : .11;
-    const double power=std::exp2(v["contrast"]/165.), pivot=v["pivot"];
-    const double blacks=v["blacks"], shadows=v["shadows"], highlights=v["highlights"], whites=v["whites"];
     QVector<float> gain(16385);
     for (int i=1;i<gain.size();++i) {
         const double input=i/4096., placed=input*profile;
-        const double y=placed/(1+shoulder*std::max(placed-.65,0.))*exposure;
-        const double t=std::pow((y+.0003)/pivot,power)*pivot;
-        const double ev=-blacks*.011*std::exp(-y*24)+shadows*.010*std::exp(-y*6)
-                       +highlights*.007*std::clamp((y-.13)/.75,0.,1.)
-                       +whites*.006*std::clamp((y-.5)/.6,0.,1.);
-        gain[i]=(t-.0003)*std::exp2(ev)/input;
+        const double y=placed/(1+shoulder*std::max(placed-.65,0.));
+        gain[i]=y/input;
     }
     return gain;
 }
@@ -259,6 +232,22 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int
     result.pixels.setColorSpace(targetSpace(target));
     const auto gain=toneTable(edit);
     const auto matrix=balance(catalog,edit,target);
+    const SceneTone tone(edit.values);
+    const Equalizer eq(edit.values);
+    const auto weights=target?Vec{.22897,.69174,.07929}:Vec{.2126,.7152,.0722};
+    std::vector<float> detail;
+    if(!original && eq.enabled) {
+        std::vector<float> y(input.width()*input.height());
+        for(int row=0;row<input.height();++row) {
+            const auto *line=reinterpret_cast<const QRgb *>(input.constScanLine(row));
+            for(int x=0;x<input.width();++x) {
+                QRgb p=line[x];
+                auto v=matrix.mapVector({linear[qRed(p)],linear[qGreen(p)],linear[qBlue(p)]});
+                y[row*input.width()+x]=float(weights.dot({v.x(),v.y(),v.z()}));
+            }
+        }
+        detail=eq.gains(std::move(y),input.width(),input.height());
+    }
     using Lut=std::array<float,3>;
     QVector<Lut> scene(8193), display(8193);
     for (int c=0; c<3; ++c) {
@@ -282,7 +271,10 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int
             QVector3D v(linear[qRed(p)],linear[qGreen(p)],linear[qBlue(p)]);
             if (!original) {
                 v=matrix.mapVector(v);
-                v*=gain[std::clamp(qRound(luminance(v)*4096),1,16384)];
+                v*=gain[std::clamp(qRound(weights.dot({v.x(),v.y(),v.z()})*4096),1,16384)];
+                const auto sat=tone.apply({v.x(),v.y(),v.z()},weights,
+                                          detail.empty()?1.:detail[y*input.width()+x]);
+                v={float(sat.x),float(sat.y),float(sat.z)};
                 int rgb[3];
                 for (int c=0;c<3;++c) {
                     v[c]=scene[std::clamp(qRound(v[c]*8192/3),0,8192)][c];

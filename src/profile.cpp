@@ -123,7 +123,7 @@ Vec Anchor::xyz(Vec x,bool *extended) const {
 
 namespace {
 void check(bool ok,QString detail="Invalid profile data") {
-    if(!ok)fail("D3500 profile · "+detail);
+    if(!ok)fail("Camera profile · "+detail);
 }
 QByteArray readBytes(QString fileName,qint64 max) {
     QFile file(fileName);
@@ -153,21 +153,35 @@ bool close(Vec a,Vec b,double epsilon=1e-8) {
 }
 }
 const Anchor &Profile::at(const QString &light) const {
-    if(!anchors.contains(light))fail("No D3500 profile for "+light);
+    if(!anchors.contains(light))fail(camera+" has no transform for "+light);
     return *anchors.value(light);
 }
 
-Profile Profile::read(const QString &root) {
+QString Profile::cameraName(const QString &key) {
+    static const QMap<QString,QString> names{
+        {"nikon-d3500","Nikon D3500"},{"nikon-z-f","Nikon Z f"},{"leica-m9","Leica M9"},
+        {"olympus-stylus-1","Olympus Stylus 1"},{"olympus-xz-2","Olympus XZ-2"}};
+    return names.value(key);
+}
+QString Profile::defaultLight() const {
+    for(auto light:{"Sun-50","D50","P5500"})if(anchors.contains(light))return light;
+    return anchors.isEmpty()?id:anchors.firstKey();
+}
+
+Profile Profile::read(const QString &root,const QString &cameraKey) {
+    const auto name=cameraName(cameraKey);
+    check(!name.isEmpty(),"Unsupported camera identifier");
     const auto index=QJsonDocument::fromJson(readBytes(root+"/index.json",1024*1024)).object();
     check(index["schema"]=="ssf-works.library/1","Unknown camera index");
-    const auto entry=index["cameras"].toObject()["nikon-d3500"].toObject();
+    const auto entry=index["cameras"].toObject()[cameraKey].toObject();
+    check(!entry.isEmpty(),"No installed profile for "+name);
     Profile p;
     p.revision=entry["revision"].toString();
     check(QRegularExpression("^[0-9a-f]{16}$").match(p.revision).hasMatch(),"Invalid revision");
-    const QString package="nikon-d3500/"+p.revision+"/";
+    const QString package=cameraKey+"/"+p.revision+"/";
     check(entry["manifest"]==package+"manifest.json","Bad manifest path");
     const QString folder=root+"/"+package;
-    check(!QFileInfo(root+"/nikon-d3500").isSymLink() &&
+    check(!QFileInfo(root+"/"+cameraKey).isSymLink() &&
           !QFileInfo(root+"/"+package.chopped(1)).isSymLink() && !QFileInfo(folder+"cubes").isSymLink(),
           "Linked camera folders are unsupported");
     auto raw=readBytes(folder+"manifest.json",4*1024*1024);
@@ -183,8 +197,8 @@ Profile Profile::read(const QString &root) {
     const auto camera=m["camera"].toObject(),cal=m["calibration"].toObject(),t=m["transform"].toObject();
     p.camera=camera["name"].toString();p.id=m["profile_id"].toString();
     p.ssfHash=m["ssf"].toObject()["normalized_sha256"].toString();
-    check(camera["id"]=="nikon-d3500" && p.camera=="Nikon D3500" && camera["channels"]=="RGB" &&
-          p.id=="nikon-d3500.nnb-jz33" && p.ssfHash.size()==64,"Camera mismatch");
+    check(camera["id"]==cameraKey && p.camera==name && camera["channels"]=="RGB" &&
+          p.id==cameraKey+".nnb-jz33" && p.ssfHash.size()==64,"Camera mismatch");
     check(cal["reference_patch"]=="M13" && cal["wb_reference"]=="green" && cal["sensor_scale"].isNull()
           && cal["clipping"]=="sensor-before-WB","Unsupported sensor calibration");
     check(t["id"]=="nn-b-19-v1" && t["input"]=="balanced-M13-RGB" && t["coordinates"]=="JzAzBz" &&
@@ -244,9 +258,9 @@ Profile Profile::read(const QString &root) {
     return p;
 }
 
-Profile Profile::installed(const QString &root) {
-    auto p=read(root+"/cameras");
-    if(!p.anchors.contains("Honeycomb-4690") && QFileInfo::exists(root+"/capture/index.json")) {
+Profile Profile::installed(const QString &root,const QString &cameraKey) {
+    auto p=read(root+"/cameras",cameraKey);
+    if(cameraKey=="nikon-d3500" && !p.anchors.contains("Honeycomb-4690") && QFileInfo::exists(root+"/capture/index.json")) {
         auto extra=read(root+"/capture");
         if(p.ssfHash==extra.ssfHash && extra.anchors.contains("Honeycomb-4690")) {
             p.captureDigest=extra.digest;p.captureRevision=extra.revision;

@@ -1,4 +1,10 @@
 #include "raw.h"
+#include "scene.h"
+#include "edits.h"
+#include <QTemporaryDir>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QtEndian>
 #include "display.h"
 #include <QCoreApplication>
 #include <QFile>
@@ -9,6 +15,178 @@
 using namespace origin;
 namespace {
 void require(bool ok,const char *reason){if(!ok)fail(reason);}
+void checkTone(const Catalog &data) {
+    auto v=data.defaults.values;
+    const double pivot=v["pivot"];
+    for(int state=0;state<81;++state) {
+        int trits=state;
+        for(auto key:{"blacks","shadows","highlights","whites"}) {
+            v[key]=((trits%3)-1)*100;
+            trits/=3;
+        }
+        for(int contrast:{-100,0,100}) {
+            v["contrast"]=contrast;
+            SceneTone tone(v);
+            require(tone.gain(pivot)==1,"Pivot changed");
+            double last=0;
+            for(int i=-1200;i<=1200;++i) {
+                double input=pivot*std::exp2(i*.01);
+                double result=input*tone.gain(input);
+                require(result>last,"Tonal reversal");last=result;
+            }
+        }
+    }
+    for(auto [key,stop]:std::array<std::pair<QString,double>,4>{{
+        {"blacks",-6},{"shadows",-2.5},{"highlights",2},{"whites",5.5}}}) {
+        v=data.defaults.values;v[key]=100;
+        SceneTone tone(v);
+        double peak=std::log2(tone.gain(pivot*std::exp2(stop)));
+        require(std::abs(peak-(key=="blacks"?-.8:.8))<1.e-10,"Zone peak incorrect");
+        require(tone.gain(pivot*std::exp2(-stop))==1,"Zone crossed pivot");
+    }
+    const Vec y{.2722287168,.6740817658,.0536895174},vivid{.6,.35,.22},grey{.25,.25,.25};
+    v=data.defaults.values;
+    v["pivot"]=.26;
+    const Vec anchor{.26,.26,.26};
+    for(auto key:{"rgbContrast","contrast"}) {
+        v[key]=65;
+        SceneTone tone(v);
+        auto fixed=tone.apply(anchor,y),greyResult=tone.apply(grey,y);
+        require(std::abs(fixed.x-.26)<1.e-10 && fixed.y==fixed.x && fixed.z==fixed.x,"Contrast pivot moved");
+        require(greyResult.x==greyResult.y && greyResult.y==greyResult.z && greyResult.x<.25,"Gray contrast");
+        auto rgb=tone.apply(vivid,y);
+        if(QString(key)=="contrast")require(std::abs(rgb.x/rgb.z-vivid.x/vivid.z)<1.e-10,"Y changed chromaticity");
+        else require(rgb.x>vivid.x && rgb.z<vivid.z,"RGB not per channel");
+        v[key]=0;
+    }
+    v["rgbContrast"]=60;v["contrast"]=40;v["ev"]=1;
+    auto together=SceneTone(v).apply({.13,.13,.13},y);
+    require(std::abs(together.x-.26)<1.e-10,"Exposure or pivot applied twice");
+    auto signedRGB=SceneTone(v).apply({-.02,0,.3},y);
+    require(std::isfinite(signedRGB.x) && signedRGB.x<0 && signedRGB.y==0,"Signed channel lost");
+    Curve ends{{.2,0},{.7,1}};
+    require(evaluate(ends,.1)==0 && evaluate(ends,.8)==1 && std::abs(evaluate(ends,.325)-.25)<1.e-12,
+            "Horizontal endpoints did not remap the interval");
+    v=data.defaults.values;v["addSat"]=65;
+    auto added=SceneTone(v).saturate(vivid,y);
+    require(added.x>vivid.x && std::abs(y.dot(added)-y.dot(vivid))<1.e-9,"Additive Y changed");
+    v["addSat"]=0;v["subSat"]=65;
+    auto sub=SceneTone(v).saturate(vivid,y);
+    require(sub.x==vivid.x && sub.y<vivid.y && sub.z<vivid.z,"Subtractive density");
+    v["addSat"]=-40;
+    auto g=SceneTone(v).saturate(grey,y);
+    require(g.x==grey.x && g.y==grey.y && g.z==grey.z,"Neutral changed");
+    v=data.defaults.values;
+    require(Equalizer(v).gains({},1,1).empty(),"Zero EQ must bypass");
+    constexpr int w=3001,h=13;
+    for(auto key:{"eq005","eq01","eq016","eq03","eq055","eq1"}) {
+        v=data.defaults.values;v[key]=100;
+        Equalizer eq(v);
+        auto gains=eq.gains(std::vector<float>(w*h,.25f),w,h);
+        for(float f:gains)require(f==1,"Flat field changed");
+        std::vector<float> input;
+        for(int j=0;j<w*h;++j)input.push_back(j%w<w/2?.18f:.36f);
+        gains=eq.gains(std::move(input),w,h);
+        auto [lo,hi]=std::minmax_element(gains.begin(),gains.end());
+        require(*lo<.999 && *hi>1.001 && *lo>.35 && *hi<2.83,"Silent or excessive EQ band");
+    }
+    auto response=[&](QString key,int period){
+        v=data.defaults.values;v[key]=100;
+        std::vector<float> signal;
+        for(int x=0;x<w;++x)signal.push_back(float(.18+.04*std::cos(6.283185307*x/period)));
+        auto gains=Equalizer(v).gains(std::move(signal),w,1);
+        double sum=0;
+        for(float gain:gains)sum+=std::abs(gain-1);
+        return sum;
+    };
+    require(response("eq005",5)>response("eq1",5)*5 && response("eq1",240)>response("eq005",240)*5,
+            "Frequency controls fail to separate fine and coarse signals");
+}
+
+void checkBalance(RawPhoto &patch,const Profile &profile,const Catalog &data) {
+    patch.profile=std::make_shared<Profile>(profile);
+    patch.asShot={1.82,1,1.45};
+    auto edit=patch.defaults(data);
+    require(edit.wb=="As shot" && patch.gains(edit).x==1.82,"Camera WB default");
+    edit.lamp="Shade-clear-111";
+    edit.values["temp"]=4700;edit.values["tint"]=15;edit.values["place"]=2;
+    require(patch.gains(edit).z==1.45 && patch.pickNeutral({5,5},edit),"Neutral sample rejected");
+    const auto gains=patch.gains(edit);
+    require(edit.wb=="Sampled" && edit.lamp=="Shade-clear-111" && edit.values["temp"]==4700 &&
+        edit.values["tint"]==15 && std::abs(gains.x-1.5)<1.e-10 && gains.y==1 &&
+        std::abs(gains.z-.5)<1.e-10,"Picker must use unbalanced linear camera RGB");
+    for(auto &lamp:profile.anchors) {
+        edit.lamp=lamp->id;
+        auto balanced=patch.camera(5,5)*patch.gains(edit);
+        require(std::abs(balanced.x-balanced.y)+std::abs(balanced.y-balanced.z)<1.e-10,"Lamp changed sample");
+        // Check the profile's declared D50 neutral, before the shared AP1 adaptation.
+        auto white=lamp->xyz(balanced);
+        require(std::abs(white.x-.9642*.3)+std::abs(white.y-.3)+std::abs(white.z-.8249*.3)<1.e-10,
+                "Profile shifted the sampled neutral");
+    }
+    auto saved=edit;
+    patch.flags[60]=4;
+    require(!patch.pickNeutral({4,5},edit) && edit==saved,"Clipped sample changed gains");
+    patch.flags[60]=0;
+    require(!edit.setNeutral(.001,.002,.005) && edit==saved,"Dark sample changed gains");
+    auto restored=patch.defaults(data);
+    edit.curves[0][0]={{.14,0},{.84,1}};
+    edit.curves[1][2]={{.2,0},{.4,.6},{.91,1}};
+    edit.values["rgbContrast"]=18;edit.values["contrast"]=-20;edit.values["eq055"]=44;
+    auto record=edit.json();
+    restoreSettings({{"settings",record}},data,restored,profile.anchors.keys());
+    require(restored==edit,"Sampled WB did not round-trip");
+    record["sampledGains"]=QJsonArray{1,0,1};
+    bool rejected=false;
+    try {restoreSettings({{"settings",record}},data,restored,profile.anchors.keys());}
+    catch(const std::exception &) {rejected=true;}
+    require(rejected && restored==edit,"Bad sampled WB accepted");
+    auto old=data.defaults.json();
+    old.remove("eqVersion");old.remove("rgbContrast");
+    old["wbMode"]="source";old["contrast"]=30;old["eq005"]=12;old["eq01"]=22;
+    old["eq1"]=8;old["eq2"]=43;old["eq4"]=-24;
+    auto grade=data.defaults;
+    restoreSettings({{"settings",old}},data,grade,{});
+    require(grade.wb=="Follow source" && grade.values["contrast"]==30 &&
+            grade.values["rgbContrast"]==0 && !Equalizer(grade.values).enabled,"Legacy grade import");
+    old["previousEq"]=QJsonArray{1,2,3,4,5,6};
+    restoreSettings({{"settings",old}},data,grade,{});
+    require(!Equalizer(grade.values).enabled,"Reinterpreted previous EQ");
+    auto back=data.defaults;
+    restoreSettings({{"settings",grade.json()}},data,back,{});
+    require(grade==back,"Earlier settings changed on save");
+}
+
+void checkSpatialExport(RawPhoto &patch,const Profile &p,const Catalog &data) {
+    QTemporaryDir tmp;
+    require(tmp.isValid(),"Temporary test directory");
+    patch.profile=std::make_shared<Profile>(p);
+    patch.scale=1;
+    patch.path=tmp.filePath("source.dng");
+    QFile source(patch.path);require(source.open(QIODevice::WriteOnly),"Test source");source.close();
+    for(int j=0;j<121;++j)patch.pixels[j*3]+=j%11*40;
+    auto edit=patch.defaults(data);
+    edit.values["rgbContrast"]=15;edit.values["contrast"]=-14;
+    edit.curves[0][0]={{.1,0},{.91,1}};
+    edit.curves[1][1]={{.15,0},{.8,1}};
+    edit.values["eq055"]=50;edit.values["subSat"]=25;edit.values["addSat"]=-10;
+    auto result=patch.render(edit,data,0,true);
+    auto dest=tmp.filePath("result.tif");
+    patch.exportTiff(dest,edit,data,0);
+    QFile record(dest+".edits.json");
+    require(record.open(QIODevice::ReadOnly) &&
+        QJsonDocument::fromJson(record.readAll()).object()["settings"].toObject()==edit.json(),"TIFF edit record");
+    QFile tiff(dest);require(tiff.open(QIODevice::ReadOnly),"Spatial export");
+    auto bytes=tiff.readAll().right(121*6);
+    for(int j=0;j<121;++j) {
+        auto rgb=result.pixels.pixelColor(j%11,j/11);
+        int channels[]={rgb.red(),rgb.green(),rgb.blue()};
+        for(int c=0;c<3;++c) {
+            double sample=qFromLittleEndian<quint16>(bytes.constData()+6*j+2*c)/257.;
+            require(std::abs(channels[c]-sample)<.51,"EQ preview and TIFF differ");
+        }
+    }
+}
 struct Error {
     double peak=0;
     void add(Vec actual,Vec expected) {
@@ -50,6 +228,7 @@ int main(int argc,char **argv) {
         printf("%d OpenDRT vectors, max sRGB %.3g P3 %.3g\n",n,srgb.peak,p3.peak);
         require(n==864 && srgb.peak<2.e-5 && p3.peak<2.e-5,"Display transform mismatch");
         Catalog data;
+        checkTone(data);
         // A clipped blue patch surrounded by intact samples of the same hue.
         RawPhoto patch;
         patch.linear=true;patch.crop=QRect(0,0,11,11);patch.sensorSize=patch.crop.size();
@@ -60,8 +239,85 @@ int main(int argc,char **argv) {
         auto guided=patch.recover(5,5,input,4,wb,Recovery::Guided);
         require(guided.x==input.x && guided.y==input.y && std::abs(guided.z-1.5)<1.e-9,"Channel ratio recovery");
         require(patch.recover(5,5,input,4,wb,Recovery::Off).z==1 &&
-                patch.recover(5,5,input,7,wb,Recovery::Guided).z==1 &&
+                patch.recover(5,5,input,7,wb,Recovery::Off).z==1 &&
                 patch.recover(5,5,input,4,wb,Recovery::Conservative).z==1.5,"Recovery limits");
+        for(auto mode:{Recovery::Conservative,Recovery::Guided}) {
+            auto neutral=patch.recover(5,5,input,7,wb,mode)*wb;
+            require(neutral.x==.75 && neutral.x==neutral.y && neutral.x==neutral.z,"White cast in clipped core");
+        }
+        checkBalance(patch,p,data);
+        checkSpatialExport(patch,p,data);
+        if(argc==3 && QString::fromUtf8(argv[1])=="--olympus-pairs") {
+            QDir folder(QString::fromUtf8(argv[2]));
+            const auto files=folder.entryList({"*.ORF"},QDir::Files);
+            require(!files.isEmpty(),"Missing Stylus ORF files");
+            int count=0,migrated=0;
+            double delta=0;
+            for(const auto &name:files) {
+                auto orf=RawPhoto::open(folder.filePath(name));
+                auto path=folder.filePath("_ldng/"+QFileInfo(name).completeBaseName()+".dng");
+                auto dng=RawPhoto::open(path);
+                require(orf->format=="ORF" && dng->linear && !orf->matrixOnly() && !dng->matrixOnly() &&
+                    orf->profile->camera=="Olympus Stylus 1" && orf->profile->digest==dng->profile->digest,
+                    "ORF and Linear DNG should use the same installed Stylus profile");
+                require(orf->size()==dng->size() && orf->crop.size()==QSize(3968,2976) &&
+                    dng->crop.x()==(dng->sensorSize.width()-3968)/2,"Paired geometry");
+                for(int i=0;i<3;++i)delta=std::max(delta,std::abs(orf->asShot[i]-dng->asShot[i]));
+                auto e=dng->defaults(data);
+                auto old=readSidecar(path);
+                migrated+=restoreSettings(old,data,e,dng->profile->anchors.keys(),dng->matrixCamera);
+                require(!e.matrixOnly() && e.camera==orf->profile->camera,"Matrix fallback persisted");
+                if(!old.isEmpty()) {
+                    auto prior=old["settings"].toObject();
+                    for(auto key:{"contrast","ev","place","temp","tint","recovery","addSat","subSat"})
+                        if(prior.contains(key))require(prior[key]==e.json()[key],"Lost a saved adjustment");
+                }
+                auto rawView=orf->render(orf->defaults(data),data,0,false);
+                auto linearView=dng->render(e,data,0,false);
+                require(!rawView.pixels.isNull() && rawView.pixels.size()==linearView.pixels.size(),"Paired previews");
+                printf("%d %s %dx%d -> %dx%d %s\n",++count,qPrintable(name),dng->sensorSize.width(),dng->sensorSize.height(),
+                    dng->size().width(),dng->size().height(),qPrintable(e.lamp));fflush(stdout);
+            }
+            printf("%d pairs, %d older matrix edits restored, maximum gain difference %.8g\n",count,migrated,delta);
+            return 0;
+        }
+        if(argc==3 && QString::fromUtf8(argv[1])=="--xz2") {
+            QDir folder(QString::fromUtf8(argv[2]));
+            QTemporaryDir empty;
+            require(empty.isValid() && QDir().mkpath(empty.filePath("cameras")),"Temporary library");
+            QFile index(empty.filePath("cameras/index.json"));
+            require(index.open(QIODevice::WriteOnly),"Temporary index");
+            index.write(R"({"schema":"ssf-works.library/1","cameras":{}})");index.close();
+            const auto orf=folder.filePath("orf/PC170023.ORF");
+            auto fallback=RawPhoto::open(orf,empty.path());
+            require(fallback->matrixOnly() && fallback->defaults(data).lamp=="LibRaw matrix","ORF fallback lost");
+            for(auto file:{"orf/PC170023.ORF","dng/PC170023.dng"}) {
+                auto raw=RawPhoto::open(folder.filePath(file));
+                auto e=raw->defaults(data);
+                printf("%s %s %s %dx%d %lld lights\n",file,qPrintable(e.camera),qPrintable(raw->profile->revision),
+                    raw->size().width(),raw->size().height(),(long long)raw->profile->anchors.size());
+                require(e.camera=="Olympus XZ-2" && !raw->matrixOnly() && raw->profile->anchors.size()==56 &&
+                    e.lamp=="Sun-50" && e.wb=="As shot","XZ-2 profile or WB");
+                require(raw->crop==QRect(8,10,3968,2976),"Unexpected XZ-2 framing");
+                require(!raw->render(e,data,0,false).pixels.isNull(),"Missing XZ-2 preview");
+            }
+            return 0;
+        }
+        if(argc==3 && QString::fromUtf8(argv[1])=="--stylus") {
+            QDir folder(QString::fromUtf8(argv[2]));
+            for(auto file:{"can-1.ORF","_A290093.dng","can-1_ldng.dng"}) {
+                auto raw=RawPhoto::open(folder.filePath(file));
+                auto e=raw->defaults(data);
+                printf("%s %s %s %dx%d %lld lights, gains %.5g 1 %.5g\n",file,qPrintable(e.camera),
+                    qPrintable(raw->profile->revision),raw->size().width(),raw->size().height(),
+                    (long long)raw->profile->anchors.size(),raw->asShot.x,raw->asShot.z);
+                require(e.camera=="Olympus Stylus 1" && !raw->matrixOnly() && raw->profile->anchors.size()==56 &&
+                    e.lamp=="Sun-50" && e.wb=="As shot","Stylus profile or WB");
+                require(raw->size()==QSize(3968,2976),"Unexpected Stylus crop");
+                require(!raw->render(e,data,0,false).pixels.isNull(),"Missing Stylus preview");
+            }
+            return 0;
+        }
         if(argc==3 && QString::fromUtf8(argv[1])=="--linear") {
             QDir folder(QString::fromUtf8(argv[2]));
             auto files=folder.entryList({"*.dng"},QDir::Files);
@@ -76,6 +332,16 @@ int main(int argc,char **argv) {
                     r->sensorSize.width(),r->sensorSize.height(),r->size().width(),r->size().height(),
                     r->crop.x(),r->crop.y(),qPrintable(r->sensorDigest),r->clipped);
                 if(name=="DSC_5630.dng") {
+                    int core=0;
+                    for(int y=3220;y<3350;++y)for(int x=735;x<1050;++x) {
+                        quint8 mask=0;
+                        Vec v=r->camera(x,y,nullptr,&mask);
+                        if(mask!=7)continue;
+                        ++core;
+                        auto white=r->recover(x,y,v,mask,r->gains(e),Recovery::Conservative)*r->gains(e);
+                        require(std::abs(white.x-white.y)+std::abs(white.z-white.y)<1.e-9,"Handrail color cast");
+                    }
+                    require(core>0,"No clipped handrail pixels");
                     e.recovery="Guided";
                     auto recovered=r->render(e,data,0,false);
                     require(recovered.sensorMask==frame.sensorMask && recovered.pixels!=frame.pixels,"Recovery and file mask");

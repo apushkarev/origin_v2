@@ -4,6 +4,21 @@
       "manifest": "nikon-d3500/1fed4842324c8452/manifest.json",
       "revision": "1fed4842324c8452",
       "sha256": "f79d058b4e284fb053c9ac0b0c12a5e76db0423183522a62764f796b6735faaf"
+    },
+    "nikon-z-f": {
+      "manifest": "nikon-z-f/5159306385348085/manifest.json",
+      "revision": "5159306385348085",
+      "sha256": "69d8aac21e13e14c7e21c8fce16fa5fb2e3ff522806d1da7e954a84e2257357b"
+    },
+    "olympus-stylus-1": {
+      "manifest": "olympus-stylus-1/dd8ee0cb33b2dc5f/manifest.json",
+      "revision": "dd8ee0cb33b2dc5f",
+      "sha256": "b84f53920b2f80ea837b6aba59b5df42a8d972d032acebc3fa839e5c645556e6"
+    },
+    "olympus-xz-2": {
+      "manifest": "olympus-xz-2/def0517e8c649888/manifest.json",
+      "revision": "def0517e8c649888",
+      "sha256": "83bd707aee6558ad0c65cd0978d2b1cb395bfec721ef5148a5f8b1f858c5fbe2"
     }
   },
   "schema": "ssf-works.library/1"

@@ -16,9 +16,12 @@ int develop(const QCommandLineParser &parser) {
         origin::Catalog catalog;
         auto e=raw->defaults(catalog);
         if(parser.isSet("lamp")) {
-            e.lamp=parser.value("lamp");e.wb="Follow source";
+            e.lamp=parser.value("lamp");
             if(catalog.groups["Planckian"].contains(e.lamp))e.values["cct"]=raw->profile->at(e.lamp).cct;
         }
+        const auto wb=parser.value("wb");
+        if(wb!="shot" && wb!="source")origin::fail("Choose shot or source for --wb.");
+        e.wb=wb=="source"?"Follow source":"As shot";
         e.recovery=parser.value("recovery");
         for(auto opt:{"profile-ev","exposure"}) {
             const QString key=QString(opt)=="exposure"?"ev":"place";
@@ -38,29 +41,32 @@ int develop(const QCommandLineParser &parser) {
 int main(int argc,char **argv) {
     QApplication app(argc,argv);
     app.setApplicationName("Origin 2");
+    app.setApplicationVersion(ORIGIN_VERSION);
     app.setOrganizationName("Origin");
     origin::styleApp(app);
     QCommandLineParser parser;
     parser.addHelpOption();
+    parser.addVersionOption();
     parser.addOption({"snapshot","Save a window capture and exit.","png"});
     parser.addOption({"crop","Linear DNG framing for TIFF output (camera, full, 3:2, 4:3).","mode","camera"});
     parser.addOption({"recovery","Off, Conservative or Guided for TIFF output.","mode","Off"});
     parser.addOption({"tiff","Develop one supported RAW into a new 16-bit TIFF and print JSON diagnostics.","file"});
+    parser.addOption({"wb","Camera white balance for TIFF output (shot or source).","mode","shot"});
     parser.addOption({"lamp","Use a discrete SSF Works illuminant for TIFF output.","id"});
     parser.addOption({"profile-ev","Pre-profile exposure for TIFF output.","stops","0"});
     parser.addOption({"exposure","Scene exposure for TIFF output.","stops","0"});
     parser.addOption({"p3","Use Display P3 for TIFF output."});
     parser.addOption({"gallery","Start in the rendered examples."});
-    parser.addPositionalArgument("images","Folder, D3500 DNG/NEF, Linear DNG or rendered JPEG/PNG files.","[images…]");
+    parser.addPositionalArgument("images","RAW folder, ORF, NEF, Bayer DNG or Linear DNG files.","[images…]");
     parser.process(app);
     if(parser.isSet("tiff"))return develop(parser);
-    origin::Window window;
+    origin::Window window(parser.isSet("gallery"));
     QStringList paths=parser.positionalArguments();
     if(paths.isEmpty() && !parser.isSet("gallery")) {
-        // The chart is external to the application. A missing reference is normal.
-        const auto path=qEnvironmentVariable("ORIGIN_REFERENCE_RAW",
-            QDir::homePath()+"/Documents/_profile_works/2026.12.17 ND3500 REV 1/src/dng/DSC_9435.dng");
+        const auto path=qEnvironmentVariable("ORIGIN_REFERENCE_RAW");
         if(QFileInfo(path).isFile())paths<<path;
+        else if(parser.isSet("snapshot"))window.restoreFolder();
+        else QTimer::singleShot(150,&window,[&window]{if(window.empty())window.restoreFolder();});
     }
     window.openFiles(paths);
     if(parser.isSet("snapshot")) {
@@ -70,7 +76,7 @@ int main(int argc,char **argv) {
                 app.exit(window.grab().save(parser.value("snapshot"),"PNG")?0:1);
             });
         };
-        if(window.ready())capture();
+        if(window.ready() || window.empty())capture();
         else QObject::connect(&window,&origin::Window::rendered,&window,capture);
     }
     window.show();

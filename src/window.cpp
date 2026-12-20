@@ -1,4 +1,7 @@
 #include "window.h"
+#include "edits.h"
+#include <QFileOpenEvent>
+#include <utility>
 
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
@@ -50,7 +53,7 @@ QLabel *logo() {
     p.drawEllipse(2,2,26,26);
     p.setCompositionMode(QPainter::CompositionMode_Clear);
     p.drawEllipse(8,8,14,14);
-    for(int y:{14,18,22,26})p.fillRect(QRectF(0,y,30,1.8),Qt::black);
+    for(double y:{13.4,17.1,20.8,24.5})p.fillRect(QRectF(0,y,30,1.55),Qt::black);
     p.end();disk.setDevicePixelRatio(3);
     w->setPixmap(disk);return w;
 }
@@ -86,32 +89,51 @@ private:
 }
 
 QImage Window::Photo::load(int target) const {
-    QImageReader reader(paths[sample()?target:0]);
+    if(!sample())return {};
+    QImageReader reader(paths[target]);
     reader.setAutoTransform(true);
     QSize s=reader.size();
     if (std::max(s.width(),s.height())>1440) reader.setScaledSize(s.scaled(1440,1440,Qt::KeepAspectRatio));
     auto image=reader.read();
     if (image.isNull())return {};
-    if (sample()) image.setColorSpace(targetSpace(target));
-    else {
-        if(!image.colorSpace().isValid())image.setColorSpace(targetSpace(0));
-        image.convertToColorSpace(targetSpace(target));
-    }
+    image.setColorSpace(targetSpace(target));
     return image.convertToFormat(QImage::Format_ARGB32);
 }
 
-Window::Window() {
-    setWindowTitle("Origin 2  ·  Preview");
+Window::Window(bool gallery) {
+    setWindowTitle("Origin 2");
     setAcceptDrops(true);
     auto *base=new QWidget;
     auto *v=column(base);
     v->addWidget(header());
-    auto *main=row(nullptr,0,1);
+    workspace=new QWidget;
+    auto *main=row(workspace,0,1);
     main->addWidget(viewer(),1);
     inspector=new Inspector(data);
     inspector->setFixedWidth(338);
     main->addWidget(inspector);
-    v->addLayout(main,1);
+    v->addWidget(workspace,1);
+    workspace->hide();
+    welcome=new QWidget;
+    auto *start=column(welcome,10);
+    start->addStretch();
+    auto *icon=new QLabel;
+    icon->setPixmap(QPixmap(":/Origin.png").scaled(100,100,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+    start->addWidget(icon,0,Qt::AlignCenter);
+    auto *title=new QLabel("Drop RAW photos or a folder here");
+    title->setObjectName("brand");
+    start->addWidget(title,0,Qt::AlignCenter);
+    auto *types=new QLabel("ORF   ·   NEF   ·   DNG   ·   Linear DNG");
+    types->setObjectName("inputTypes");
+    start->addWidget(types,0,Qt::AlignCenter);
+    start->addSpacing(4);
+    auto *browse=button("browseFolder","Open Folder","folder");
+    connect(browse,&QPushButton::clicked,base->findChild<QPushButton *>("openFolder"),&QPushButton::click);
+    start->addWidget(browse,0,Qt::AlignCenter);
+    start->addStretch();
+    v->addWidget(welcome,1);
+    undo->setEnabled(false);redo->setEnabled(false);
+    output->setEnabled(false);exportButton->setEnabled(false);
     setCentralWidget(base);
     setMinimumSize(940,630);
     resize(QSize(1440,950).boundedTo(screen()->availableGeometry().size()-QSize(20,50)));
@@ -137,7 +159,19 @@ Window::Window() {
         present();
         emit rendered();
     });
+    // Finder sends one QFileOpenEvent per file, including to a running app.
+    openBatch.setSingleShot(true);
+    openBatch.setInterval(80);
+    connect(&openBatch,&QTimer::timeout,this,[this]{
+        if(importing || QApplication::activeModalWidget()) {openBatch.start();return;}
+        const auto files=std::exchange(finderFiles,{});
+        openFiles(files);
+    });
     qApp->installEventFilter(this);
+    autosave.setSingleShot(true);
+    autosave.setInterval(350);
+    connect(&autosave,&QTimer::timeout,this,&Window::flushEdits);
+    if(!gallery)return;
     for (const auto &value:jsonResource("photos.json").array()) {
         const auto p=value.toObject();
         Photo photo;
@@ -155,6 +189,45 @@ Window::Window() {
     select(0);
 }
 
+Window::~Window() {
+    qApp->removeEventFilter(this);
+    flushEdits();
+}
+
+void Window::closeEvent(QCloseEvent *event) {
+    if(!flushEdits() && QMessageBox::warning(this,"Unsaved edits",
+        "Some edits could not be saved alongside their sources. Close anyway?",
+        QMessageBox::Close|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Close) {
+        event->ignore();return;
+    }
+    QMainWindow::closeEvent(event);
+}
+
+void Window::queueEdits(int n) {
+    if(photos[n].sample())return;
+    pending.insert(n);
+    autosave.start();
+}
+
+bool Window::flushEdits() {
+    autosave.stop();
+    QString message;
+    QSet<int> unsaved;
+    for(int n:std::as_const(pending)) {
+        auto &p=photos[n];
+        try {
+            if(p.protectedSidecar)fail("Existing edits are incompatible with "+p.name+". The JSON was preserved.");
+            p.lastSaved=writeSidecar(p.paths.first(),p.edit,p.framing,p.lastSaved);
+        } catch(const std::exception &ex) {
+            unsaved.insert(n);
+            if(message.isEmpty())message=QString::fromUtf8(ex.what());
+        }
+    }
+    pending=std::move(unsaved);
+    if(!pending.isEmpty())statusBar()->showMessage("Edits unsaved · "+message,12000);
+    return pending.isEmpty();
+}
+
 QWidget *Window::header() {
     auto *top=panel("header");
     top->setFixedHeight(56);
@@ -163,7 +236,7 @@ QWidget *Window::header() {
     auto *brand=new QLabel("Origin <span style='font-size:14px;color:#a4a6ad'>2</span>");
     brand->setObjectName("brand");
     h->addWidget(brand);h->addSpacing(9);h->addWidget(divider());
-    auto *open=button("open","Open",{},"Open RAW, Linear DNG, JPEG or PNG files");
+    auto *open=button("open","Open",{},"Open Olympus ORF, Nikon NEF, Bayer DNG or Linear DNG files");
     open->setShortcut(QKeySequence::Open);
     connect(open,&QPushButton::clicked,this,&Window::chooseFiles);
     auto *folder=button("openFolder","Open Folder","folder","Show only photographs in a folder");
@@ -182,7 +255,7 @@ QWidget *Window::header() {
     auto *monitor=new QLabel; monitor->setPixmap(glyph("monitor").pixmap(18,18));
     auto *drt=new QLabel("OpenDRT");
     drt->setObjectName("displayPath");
-    drt->setToolTip("OpenDRT 1.1.0 Standard for RAW and the bundled examples. Local JPEG and PNG inputs retain their rendering.");
+    drt->setToolTip("OpenDRT 1.1.0 Standard for RAW and the bundled examples.");
     h->addWidget(monitor);h->addWidget(drt);
     output=combo("output",{"sRGB","Display P3"},true);
     connect(output,&QComboBox::currentIndexChanged,this,[this](int id){
@@ -232,9 +305,9 @@ QWidget *Window::viewer() {
         auto old=p.framing;
         p.framing=Framing(value);
         select(index,true);
-        if(p.raw->framing!=p.framing) {
+        if(!p.raw || p.raw->framing!=p.framing) {
             p.framing=old;framing->setCurrentIndex(int(old));
-        }
+        } else queueEdits(index);
     });
     h->addWidget(framing);h->addWidget(status);h->addSpacing(8);
     h->addWidget(compare);h->addSpacing(6);h->addWidget(divider());h->addSpacing(6);
@@ -253,7 +326,7 @@ QWidget *Window::viewer() {
     connect(view,&ImageView::sample,this,[this](QPoint pos){
         const auto &p=photos[index];
         Edit e=p.edit;
-        if(!(p.raw?p.raw->pickNeutral(pos,e,data):pickNeutral(input,pos,data,e,target))) {
+        if(!(p.raw?p.raw->pickNeutral(pos,e):pickNeutral(input,pos,e))) {
             QToolTip::showText(QCursor::pos(),"Choose an unclipped midtone");return;
         }
         pick(false);edit(e);
@@ -355,7 +428,7 @@ void Window::editMenu(int n,QPoint pos) {
     if(!selected.contains(n))return;
     auto *menu=new QMenu(photos[n].thumb);
     menu->setAttribute(Qt::WA_DeleteOnClose);
-    menu->addAction("Copy Edits",this,[this,n]{clipboard=photos[n].edit;});
+    menu->addAction("Copy Edits",this,[this,n]{clipboard=photos[n].edit;clipboardRaw=photos[n].rawFile;});
     auto label=selected.size()==1?QString("Paste Edits"):QString("Paste Edits to %1 Photos").arg(selected.size());
     menu->addAction(label,this,&Window::paste)->setEnabled(clipboard.has_value());
     menu->popup(photos[n].thumb->mapToGlobal(pos));
@@ -367,16 +440,21 @@ void Window::paste() {
         auto &p=photos[n];
         Edit next=*clipboard;
         // Keep the destination camera, calibration and any incompatible source.
+        if(clipboardRaw!=p.rawFile || next.camera!=p.edit.camera ||
+           next.matrixOnly()!=p.base.matrixOnly()) {
+            next.sampled=p.edit.sampled;
+            if(next.wb=="Sampled")next.wb=p.edit.wb;
+        }
         next.camera=p.edit.camera;
-        if(p.base.lamp=="Embedded DNG" || next.lamp=="Embedded DNG" ||
-           (next.lamp=="Honeycomb-4690" && !p.rawFile)) {
-            next.lamp=p.edit.lamp;next.wb=p.edit.wb;next.locked=p.edit.locked;
+        if(p.rawFile?!p.lights.contains(next.lamp):!allLights.lights.contains(next.lamp)) {
+            next.lamp=p.edit.lamp;next.locked=p.edit.locked;
+            if(next.wb=="Follow source") {next.wb=p.edit.wb;next.sampled=p.edit.sampled;}
             for(const auto &k:data.sections["planck"])next.values[k]=p.edit.values[k];
         }
         if(next==p.edit)continue;
         p.undo.append(p.edit);
         if(p.undo.size()>100)p.undo.removeFirst();
-        p.redo.clear();p.edit=next;
+        p.redo.clear();p.edit=next;queueEdits(n);
         p.thumb->setProperty("edited",p.edit!=p.base);p.thumb->update();
     }
     sync();
@@ -389,9 +467,10 @@ void Window::select(int n,bool preserve) {
     if(p.rawFile && (!p.raw || p.initialTarget!=target || reframed)) {
         auto raw=p.raw;
         Frame fresh;
-        auto error=fileJob(this,"Developing "+p.name+"…",[&,t=target,catalog=data]{
+        auto error=fileJob(this,"Developing "+p.name+"…",[&,t=target,catalog=allLights]{
             if(!raw || reframed)raw=RawPhoto::open(p.paths.front(),dataRoot(),p.framing);
-            if(raw->defaults(catalog)!=p.base)fail("The camera metadata has changed. Reopen the folder.");
+            if(raw->defaults(catalog)!=p.base || (!raw->matrixOnly() && raw->profile->anchors.keys()!=p.lights))
+                fail("The camera or profile changed. Reopen the folder.");
             fresh=raw->render(p.base,catalog,t,false);
         });
         if(!error.isEmpty()) {
@@ -420,20 +499,30 @@ void Window::select(int n,bool preserve) {
     fullOriginal={};displayClip=false;
     if(!preserve) {selected={n};anchor=n;}
     index=n;input=source;
-    if(p.raw && p.raw->profile->anchors.contains("Honeycomb-4690")) {
-        const auto &anchor=p.raw->profile->at("Honeycomb-4690");
-        Light lamp;
-        lamp.id=anchor.id;lamp.group="Honeycomb 4690 K";lamp.cct=anchor.cct;
-        for(auto n:anchor.spd)lamp.spectrum<<n;
-        data.lights[lamp.id]=lamp;data.groups[lamp.group]={lamp.id};
-    } else data.lights.remove("Honeycomb-4690");
+    welcome->hide();workspace->show();output->setEnabled(true);
+    data=allLights;
+    if(p.raw && !p.raw->matrixOnly()) {
+        const auto &profile=*p.raw->profile;
+        for(auto &ids:data.groups)
+            ids.removeIf([&](const QString &id){return !profile.anchors.contains(id);});
+        data.families.removeIf([&](const QString &group){return data.groups.value(group).isEmpty();});
+        for(const auto &a:profile.anchors) {
+            if(data.lights.contains(a->id))continue;
+            Light lamp;
+            lamp.id=a->id;lamp.group=a->id=="Honeycomb-4690"?"Honeycomb 4690 K":a->id;
+            lamp.cct=a->cct;lamp.duv=a->duv;
+            for(auto n:a->spd)lamp.spectrum<<n;
+            data.lights[lamp.id]=lamp;data.groups[lamp.group]={lamp.id};
+            data.families<<lamp.group;
+        }
+    }
     inspector->source(p.raw?p.raw->defaults(data):data.defaults,bool(p.raw));
     framing->setVisible(p.raw && p.raw->linear);
     framing->setCurrentIndex(int(p.framing));
     view->setNativeSize(p.raw?p.size:QSize());
     clip->setToolTip(!p.raw?"Display clipping (J)":p.raw->linear?
         "J · File clipping    Shift+J · Display clipping":"J · Sensor clipping    Shift+J · Display clipping");
-    findChild<QLabel *>("displayPath")->setText(p.sample()||p.raw?"OpenDRT":"Rendered input");
+    findChild<QLabel *>("displayPath")->setText("OpenDRT");
     setWindowTitle(p.raw?"Origin 2  ·  "+p.name+"  ·  "+p.edit.camera:"Origin 2  ·  Preview");
     name->setText(name->fontMetrics().elidedText(p.name,Qt::ElideMiddle,240));name->setToolTip(p.name);
     updateSelection();
@@ -455,7 +544,7 @@ void Window::edit(const Edit &e) {
         if (p.undo.size()>100)p.undo.removeFirst();
     }
     grouped=grouping;
-    p.redo.clear();p.edit=e;sync();
+    p.redo.clear();p.edit=e;queueEdits(index);sync();
 }
 
 void Window::history(bool forward) {
@@ -463,7 +552,7 @@ void Window::history(bool forward) {
     auto &from=forward?p.redo:p.undo;
     auto &to=forward?p.undo:p.redo;
     if(from.isEmpty())return;
-    to.append(p.edit);p.edit=from.takeLast();sync();
+    to.append(p.edit);p.edit=from.takeLast();queueEdits(index);sync();
 }
 
 void Window::sync() {
@@ -475,13 +564,13 @@ void Window::sync() {
     const auto &v=p.edit.values;
     inspector->describe(QString("<b>%1</b><p>%2<br>%3 × %4 &nbsp;·&nbsp; %5<br>%6 × %7 preview</p>"
         "<p><b>Conversion Settings</b><br>%8<br>%9 &nbsp;·&nbsp; %10<br>Profile EV &nbsp;%11<br>Exposure &nbsp;%12 EV</p>"
-        "<p><b>%13</b><br>%14</p><p style='color:#babdc5'>This build edits rendered pixels. The profile selection is saved in the recipe. "
+        "<p><b>%13</b><br>%14</p><p style='color:#babdc5'>Bundled examples use rendered pixels. The profile selection is saved in the recipe. "
         "Scene scopes, recovery and clipping are preview estimates.</p>")
         .arg(p.title.toHtmlEscaped(),p.name.toHtmlEscaped()).arg(p.size.width()).arg(p.size.height())
-        .arg(p.sample()?"Reference":"Local file").arg(input.width()).arg(input.height())
+        .arg("Reference").arg(input.width()).arg(input.height())
         .arg(p.edit.camera,data.light(p.edit).id,p.edit.wb)
         .arg(v["place"],0,'f',2).arg(v["ev"],0,'f',2).arg(output->currentText(),
-             p.sample()?"OpenDRT 1.1.0 reference image":"Local rendering with embedded or assumed sRGB input profile"));
+             "OpenDRT 1.1.0 reference image"));
     requestRender();
 }
 
@@ -504,8 +593,9 @@ void Window::describeRaw() {
         .arg(r.scale,0,'f',6).arg(r.calibrated?"M13 measured · DSC_9435":"Provisional scale · no chart measurement")
         .arg(p.edit.values["place"],0,'f',2).arg(p.edit.values["ev"],0,'f',2)
         .arg(f.extensionFraction*100,0,'f',2).arg(f.pixels.width()).arg(f.pixels.height()).arg(output->currentText())
-        .arg(p.edit.camera.toHtmlEscaped(),r.linear?"RGB · "+r.cropSource:"RGGB",r.embedded?"Embedded DNG":"SSF Works · NN-B + JzAzBz",
+        .arg(p.edit.camera.toHtmlEscaped(),r.linear?"RGB · "+r.cropSource:r.cfa(),r.matrixOnly()?r.profile->id:"SSF Works · NN-B + JzAzBz",
              r.linear?"J shows clipping in the exported RGB data. The original sensor mask is unavailable.":
+                      r.warpPending?"J shows sensor clipping. Sensor geometry retained. DNG lens warp unapplied.":
                       "J shows sensor clipping. Full resolution uses bilinear demosaicing."));
 }
 void Window::inspect(QPoint pos) {
@@ -580,6 +670,14 @@ void Window::resizeEvent(QResizeEvent *event) {
 }
 
 bool Window::eventFilter(QObject *watched,QEvent *e) {
+    if(watched==qApp && e->type()==QEvent::FileOpen) {
+        const auto path=static_cast<QFileOpenEvent *>(e)->file();
+        if(RawPhoto::accepts(path) || QFileInfo(path).isDir()) {
+            finderFiles<<path;openBatch.start();
+            return true;
+        }
+    }
+    if(index<0)return QMainWindow::eventFilter(watched,e);
     if(e->type()==QEvent::KeyPress && qobject_cast<QWidget *>(watched) &&
        static_cast<QWidget *>(watched)->window()==this) {
         auto *key=static_cast<QKeyEvent *>(e);
@@ -612,8 +710,9 @@ bool Window::eventFilter(QObject *watched,QEvent *e) {
 }
 
 void Window::keyPressEvent(QKeyEvent *e) {
+    if(index<0)return QMainWindow::keyPressEvent(e);
     if(!qobject_cast<QLineEdit *>(focusWidget()) && !qobject_cast<QAbstractSpinBox *>(focusWidget())) {
-        if(e->matches(QKeySequence::Copy)) {clipboard=photos[index].edit;return;}
+        if(e->matches(QKeySequence::Copy)) {clipboard=photos[index].edit;clipboardRaw=photos[index].rawFile;return;}
         if(e->matches(QKeySequence::Paste)) {paste();return;}
         if(e->matches(QKeySequence::SelectAll)) {
             for(int i=0;i<photos.size();++i)selected.insert(i);
@@ -642,9 +741,9 @@ void Window::keyPressEvent(QKeyEvent *e) {
         findChild<QPushButton *>(shortcuts.value(e->key()))->click();return;
     }
     if(e->key()==Qt::Key_Question) {
-        showDialog(this,"Origin 2  ·  Preview",paragraph(
+        showDialog(this,"Origin 2  ·  "+qApp->applicationVersion(),paragraph(
             "<b>Y</b> &nbsp; Hold to compare &nbsp; · &nbsp; <b>F</b> &nbsp; Filmstrip &nbsp; · &nbsp; <b>← →</b> &nbsp; Photos"
-            "<p><b>W</b> &nbsp; Post-conversion neutral picker &nbsp; · &nbsp; <b>H</b> &nbsp; Pan &nbsp; · &nbsp; <b>Esc</b> &nbsp; Cancel</p>"
+            "<p><b>W</b> &nbsp; White balance picker &nbsp; · &nbsp; <b>H</b> &nbsp; Pan &nbsp; · &nbsp; <b>Esc</b> &nbsp; Cancel</p>"
             "<p><b>"+QKeySequence(Qt::CTRL|Qt::Key_0).toString(QKeySequence::NativeText)+"</b> &nbsp; Fit &nbsp; · &nbsp; "
             "<b>"+QKeySequence(Qt::CTRL|Qt::Key_1).toString(QKeySequence::NativeText)+"</b> &nbsp; 100% &nbsp; · &nbsp; "
             "<b>"+QKeySequence(Qt::CTRL|Qt::Key_2).toString(QKeySequence::NativeText)+"</b> &nbsp; 50%</p>"
@@ -657,84 +756,117 @@ void Window::keyPressEvent(QKeyEvent *e) {
 }
 
 void Window::chooseFiles() {
-    openFiles(QFileDialog::getOpenFileNames(this,"Open photographs",{},"Photos (*.dng *.DNG *.nef *.NEF *.jpg *.jpeg *.png)"));
+    openFiles(QFileDialog::getOpenFileNames(this,"Open RAW photographs",{},RawPhoto::fileFilter()));
 }
 
 void Window::dragEnterEvent(QDragEnterEvent *event) {
-    if(event->mimeData()->hasUrls())event->acceptProposedAction();
+    for(const auto &url:event->mimeData()->urls()) {
+        if(url.isLocalFile() && (RawPhoto::accepts(url.toLocalFile()) || QFileInfo(url.toLocalFile()).isDir())) {
+            event->acceptProposedAction();return;
+        }
+    }
 }
 void Window::dropEvent(QDropEvent *event) {
     QStringList paths;
     for (const auto &url:event->mimeData()->urls()) if(url.isLocalFile())paths<<url.toLocalFile();
-    openFiles(paths);
-    event->acceptProposedAction();
+    if(!paths.isEmpty()) {
+        openFiles(paths);
+        event->acceptProposedAction();
+    }
 }
-void Window::openFolder(const QString &path) {
+void Window::restoreFolder() {
+    if(importing || !finderFiles.isEmpty())return;
+    auto last=QSettings().value("lastFolder").toString();
+    if(!last.isEmpty() && QFileInfo(last).isDir())loadDirectory(last,true);
+}
+void Window::openFolder(const QString &path) {loadDirectory(path,false);}
+
+void Window::loadDirectory(const QString &path,bool silent) {
     if(path.isEmpty())return;
     QStringList files;
     QDir dir(path);
     for(const auto &entry:dir.entryInfoList(QDir::Files|QDir::Readable,QDir::Name|QDir::IgnoreCase)) {
-        static const QStringList extensions={"dng","nef","jpg","jpeg","png"};
-        if(extensions.contains(entry.suffix().toLower()))files<<entry.absoluteFilePath();
+        if(RawPhoto::accepts(entry.fileName()))files<<entry.absoluteFilePath();
     }
     if(files.isEmpty()) {
-        QMessageBox::information(this,"Open Folder","This folder contains no supported photographs.");return;
+        if(!silent)QMessageBox::information(this,"Open Folder","This folder contains no ORF, NEF or DNG files.");
+        return;
     }
-    importPhotos(files,true);
+    importPhotos(files,true,silent);
 }
 
 void Window::openFiles(const QStringList &paths) {
     if(paths.isEmpty())return;
     if(paths.size()==1 && QFileInfo(paths.first()).isDir()) {openFolder(paths.first());return;}
-    importPhotos(paths,false);
+    QStringList fresh;
+    QString first;
+    QSet<QString> known;
+    for(const auto &p:std::as_const(photos))known.insert(p.paths.first());
+    for(const auto &path:paths) {
+        if(!RawPhoto::accepts(path))continue;
+        const auto absolute=QFileInfo(path).absoluteFilePath();
+        if(first.isEmpty())first=absolute;
+        if(!known.contains(absolute)) {fresh<<absolute;known.insert(absolute);}
+    }
+    if(first.isEmpty()) {
+        statusBar()->showMessage("Open RAW photographs in ORF, NEF or DNG format.",5500);
+        return;
+    }
+    if(!fresh.isEmpty())importPhotos(fresh,false);
+    else for(int i=0;i<photos.size();++i)
+        if(photos[i].paths.first()==first) {select(i);break;}
 }
 
-void Window::importPhotos(const QStringList &paths,bool replace) {
+void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
+    QScopedValueRollback guard(importing,true);
+    if(replace && !flushEdits()) {
+        if(QMessageBox::warning(this,"Unsaved edits","Some edits could not be saved. Switch folders and discard them?",
+             QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Discard)return;
+        pending.clear();
+    }
     struct Imported {Photo photo;QImage image;};
     QList<Imported> imported;
-    QStringList bad;
+    QStringList bad,badEdits;
+    int upgraded=0;
     std::atomic_int completed=0;
-    // Snapshot any prior crop choice so the worker can develop the first image once.
-    QHash<QString,Framing> previous;
-    for(auto i=histories.cbegin();i!=histories.cend();++i)previous.insert(i.key(),i->framing);
-    for(const auto &p:std::as_const(photos))if(!p.sample())previous.insert(p.paths.front(),p.framing);
-    auto error=fileJob(this,replace?"Opening folder…":"Opening photographs…",[&,t=target,catalog=data]{
+    auto error=fileJob(this,replace?"Opening folder…":"Opening photographs…",[&,t=target,catalog=allLights]{
         for(const auto &path:paths) {
             QFileInfo file(path);
             Photo p;
             p.name=file.fileName();p.paths={file.absoluteFilePath()};p.title=file.completeBaseName();
             p.base=catalog.defaults;
+            auto &record=p.lastSaved;
+            try {
+                record=readSidecar(p.paths.first());
+                p.framing=Framing(record.value("framing").toInt());
+            } catch(const std::exception &) {p.protectedSidecar=true;}
             QImage image;
             try {
-                auto ext=file.suffix().toLower();
-                if(ext=="nef" || ext=="dng") {
-                    p.rawFile=true;
-                    if(!imported.isEmpty())image=RawPhoto::thumbnail(path,p.base);
-                    if(image.isNull()) {
-                        auto prior=previous.value(p.paths.front(),Framing::Camera);
-                        auto raw=RawPhoto::open(path,dataRoot(),prior);
-                        p.size=raw->size();p.base=raw->defaults(catalog);
-                        Frame frame=raw->render(p.base,catalog,t,false);
-                        image=frame.screen;
-                        if(imported.isEmpty()) {
-                            p.raw=std::move(raw);p.initial=std::move(frame);p.initialTarget=t;
-                        }
+                QString matrixCamera;
+                p.rawFile=true;
+                if(!imported.isEmpty())image=RawPhoto::thumbnail(path,p.base,p.lights,matrixCamera);
+                if(image.isNull()) {
+                    auto raw=RawPhoto::open(path,dataRoot(),p.framing);
+                    p.size=raw->size();p.base=raw->defaults(catalog);
+                    matrixCamera=raw->matrixCamera;
+                    p.lights=raw->matrixOnly()?QStringList{p.base.lamp}:raw->profile->anchors.keys();
+                    Frame frame=raw->render(p.base,catalog,t,false);
+                    image=frame.screen;
+                    if(imported.isEmpty()) {
+                        p.raw=std::move(raw);p.initial=std::move(frame);p.initialTarget=t;
                     }
-                    p.title=p.base.camera;
-                } else {
-                    QImageReader reader(path);
-                    if(reader.format()!="jpeg" && reader.format()!="png")fail("Unsupported image format.");
-                    p.size=reader.size();image=p.load(0);
-                    if(image.isNull())fail("Cannot read image.");
                 }
-                p.framing=previous.value(p.paths.front(),Framing::Camera);
+                p.title=p.base.camera;
                 p.edit=p.base;
+                try {upgraded+=restoreSettings(record,catalog,p.edit,p.lights,matrixCamera);}
+                catch(const std::exception &) {p.protectedSidecar=true;}
+                if(p.protectedSidecar)badEdits<<p.name;
                 imported.append({std::move(p),image.scaled(320,320,Qt::KeepAspectRatio,Qt::SmoothTransformation)});
             } catch(const std::exception &ex) {bad<<p.name+" — "+QString::fromUtf8(ex.what());}
             ++completed;
         }
     },&completed,paths.size());
-    if(!error.isEmpty()) {QMessageBox::warning(this,"Open photographs",error);return;}
+    if(!error.isEmpty()) {if(!silent)QMessageBox::warning(this,"Open photographs",error);return;}
     if(!imported.isEmpty()) {
         if(replace) {
             for(auto &photo:photos) {
@@ -749,15 +881,32 @@ void Window::importPhotos(const QStringList &paths,bool replace) {
         for(auto &entry:imported) {
             auto &p=entry.photo;
             auto saved=histories.constFind(p.paths.front());
-            if(saved!=histories.cend() && saved->edit.camera==p.base.camera) {
-                p.edit=saved->edit;p.undo=saved->undo;p.redo=saved->redo;
+            if(saved!=histories.cend() && saved->edit==p.edit) {
+                p.undo=saved->undo;p.redo=saved->redo;
             }
             addPhoto(std::move(p),entry.image);
         }
         select(first);
+        if(replace && index>=0)QSettings().setValue("lastFolder",QFileInfo(photos[index].paths.first()).absolutePath());
     }
-    if(!bad.isEmpty())QMessageBox::warning(this,"Unsupported or unreadable images",
-        "Supported inputs are D3500 Bayer NEF/DNG, RGB Linear DNG and rendered JPEG/PNG.\n\n"+bad.mid(0,8).join("\n"));
+    if(upgraded)statusBar()->showMessage(
+        QString("Restored earlier edits with the installed SSF profile. Color may differ on %1 %2.").arg(upgraded).arg(upgraded==1?"photo":"photos"),12000);
+    if(!badEdits.isEmpty())statusBar()->showMessage("Skipped incompatible edit files for "+badEdits.mid(0,3).join(", "),12000);
+    if(!bad.isEmpty() && !silent)QMessageBox::warning(this,"Unsupported or unreadable images",
+        "Supported inputs are Olympus ORF, profiled NEF or Bayer DNG, and integer RGB Linear DNG.\n\n"+bad.mid(0,8).join("\n"));
+}
+
+QJsonObject Window::recipe() const {
+    const auto &p=photos[index];
+    QJsonObject record{{"format","origin-preview-1"},{"source",p.name},{"target",output->currentText()},
+        {"illuminant",p.raw?p.edit.lamp:data.light(p.edit).id},
+        {"settings",p.edit.json()},{"profileEvMode","visible-pre-profile"}};
+    if(p.raw) {
+        record["format"]="origin-raw-1";record["raw"]=p.raw->metadata(p.edit);
+        record["display"]="OpenDRT-1.1.0-Standard-100";
+    }
+    record["framing"]=int(p.framing);
+    return record;
 }
 
 bool Window::save(const QString &path,bool recipe,QString *error) const {
@@ -769,18 +918,14 @@ bool Window::save(const QString &path,bool recipe,QString *error) const {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly))return fail(file.errorString());
     if (recipe) {
-        const auto &p=photos[index];
-        QJsonObject record{{"format","origin-preview-1"},{"source",p.name},{"target",output->currentText()},
-            {"illuminant",p.raw?p.edit.lamp:data.light(p.edit).id},
-            {"settings",p.edit.json()},{"profileEvMode","visible-pre-profile"}};
-        if(p.raw) {
-            record["format"]="origin-raw-1";record["raw"]=p.raw->metadata(p.edit);
-            record["display"]="OpenDRT-1.1.0-Standard-100";
-        }
-        const auto bytes=QJsonDocument(record).toJson();
+        const auto bytes=QJsonDocument(this->recipe()).toJson();
         if (file.write(bytes)!=bytes.size())return fail(file.errorString());
     } else if(!preview.pixels.save(&file,"PNG"))return fail("Could not write PNG data.");
     if (!file.commit())return fail(file.errorString());
+    if(!recipe) {
+        try {writeExportRecord(path,this->recipe());}
+        catch(const std::exception &ex) {return fail(QString::fromUtf8(ex.what()));}
+    }
     return true;
 }
 
@@ -796,6 +941,7 @@ void Window::exportDialog() {
         .arg(raw->size().width()).arg(raw->size().height()).arg(output->currentText())));
     else v->addWidget(paragraph(QString("Save the edited %1 × %2 %3 preview with its color profile or save this photo’s settings. "
         "Grid and clipping overlays are excluded.").arg(input.width()).arg(input.height()).arg(output->currentText())));
+    v->addWidget(paragraph("Image exports include a matching .edits.json file."));
     auto *saveAs=button("save","Save as…");
     v->addWidget(saveAs);
     showDialog(this,"Export",w);

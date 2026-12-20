@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.1.0 LANGUAGES CXX)
+project(Origin VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,8 @@ include(CTest)
 include(cmake/LibRaw.cmake)
 
 add_library(origin_ui STATIC
+    src/edits.cpp src/edits.h
+    src/scene.cpp src/scene.h
     src/display.cpp src/display.h src/raw.cpp src/raw.h src/develop.cpp
     src/profile.cpp src/profile.h
     src/processing.cpp src/processing.h
@@ -36,10 +38,14 @@ qt_add_resources(origin_ui studio PREFIX "/" BASE assets
 
 add_executable(origin WIN32 MACOSX_BUNDLE src/main.cpp)
 target_link_libraries(origin PRIVATE origin_ui)
+target_compile_definitions(origin PRIVATE ORIGIN_VERSION="${PROJECT_VERSION}")
 if(APPLE)
     set_source_files_properties(assets/Origin.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(origin PRIVATE assets/Origin.icns)
-    set_target_properties(origin PROPERTIES MACOSX_BUNDLE_ICON_FILE "Origin.icns")
+    set_target_properties(origin PROPERTIES
+        MACOSX_BUNDLE_ICON_FILE "Origin.icns"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Origin-Info.plist.in"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
 endif()
 set_target_properties(origin PROPERTIES
     OUTPUT_NAME "Origin 2"
@@ -48,10 +54,17 @@ set_target_properties(origin PROPERTIES
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
 )
 if(BUILD_TESTING)
+    # Explicit offline experiments only. Keep source photos and renders out of application resources.
+    add_executable(tone_study EXCLUDE_FROM_ALL research/shadows/study.cpp)
+    target_link_libraries(tone_study PRIVATE origin_ui)
     add_executable(raw_tests tests/test_raw.cpp)
     target_link_libraries(raw_tests PRIVATE origin_ui)
     target_compile_definitions(raw_tests PRIVATE TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
     add_test(NAME camera_color COMMAND raw_tests)
+    set(ORIGIN_OS1_DIR "" CACHE PATH "Optional Stylus 1 chart folder with ORF and Adobe and DxO DNGs")
+    if(ORIGIN_OS1_DIR)
+        add_test(NAME stylus COMMAND raw_tests --stylus "${ORIGIN_OS1_DIR}")
+    endif()
     set(ORIGIN_D3500_DIR "" CACHE PATH "Optional DSC_9435 session src folder for RAW tests")
     if(ORIGIN_D3500_DIR)
         add_test(NAME d3500 COMMAND raw_tests "${ORIGIN_D3500_DIR}/dng/DSC_9435.dng" "${ORIGIN_D3500_DIR}/nef/DSC_9435.NEF")
@@ -61,6 +74,23 @@ if(BUILD_TESTING)
     target_link_libraries(origin_tests PRIVATE origin_ui Qt6::Test)
     add_test(NAME native_ui COMMAND origin_tests)
     set_tests_properties(native_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(ORIGIN_OS1_DIR)
+        set_property(TEST native_ui APPEND PROPERTY ENVIRONMENT "ORIGIN_OS1_TEST=${ORIGIN_OS1_DIR}")
+    endif()
+    set(ORIGIN_OLYMPUS_FOLDER "" CACHE PATH "Optional folder of Stylus 1 ORFs with matching _ldng files")
+    if(ORIGIN_OLYMPUS_FOLDER)
+        set_property(TEST native_ui APPEND PROPERTY ENVIRONMENT "ORIGIN_OLYMPUS_FOLDER=${ORIGIN_OLYMPUS_FOLDER}")
+        add_test(NAME olympus_pairs COMMAND raw_tests --olympus-pairs "${ORIGIN_OLYMPUS_FOLDER}")
+        set_tests_properties(olympus_pairs PROPERTIES TIMEOUT 600)
+    endif()
+    set(ORIGIN_XZ2_DIR "" CACHE PATH "Optional XZ-2 studio source with paired orf and dng directories")
+    if(ORIGIN_XZ2_DIR)
+        add_test(NAME xz2_studio COMMAND raw_tests --xz2 "${ORIGIN_XZ2_DIR}")
+    endif()
+    set(ORIGIN_XZ2_TEST "" CACHE FILEPATH "Optional Olympus XZ-2 ORF")
+    if(ORIGIN_XZ2_TEST)
+        set_property(TEST native_ui APPEND PROPERTY ENVIRONMENT "ORIGIN_XZ2_TEST=${ORIGIN_XZ2_TEST}")
+    endif()
     set(ORIGIN_TEST_FOLDER "" CACHE PATH "Optional D3500 NEF folder with _ldng exports")
     if(ORIGIN_TEST_FOLDER)
         set_property(TEST native_ui APPEND PROPERTY ENVIRONMENT "ORIGIN_TEST_FOLDER=${ORIGIN_TEST_FOLDER}")

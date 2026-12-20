@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Shadows &amp; highlights · Origin 2</title>
+<style>
+:root{color-scheme:dark;--bg:#131518;--panel:#1d2024;--border:#34383e;--muted:#afb5bd;--accent:#ffc473;--blue:#82c9ed;--green:#8bd8bc;font:15px/1.56 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#edf0f3;background:var(--bg)}
+*{box-sizing:border-box}body{margin:0}button,select,input{font:inherit;color:inherit;accent-color:var(--accent)}
+button,select{border:1px solid #424750;border-radius:7px;background:#282b30;padding:7px 11px;cursor:pointer;min-height:36px}button:hover,select:hover{border-color:#959ba3}
+button.active,button[aria-pressed=true]{color:var(--accent);background:#382f24;border-color:#ae844b}
+input{cursor:pointer}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a{color:var(--blue);text-underline-offset:3px}nav{border-bottom:1px solid var(--border);background:#181a1e}
+.wrap,nav>div{width:min(1390px,94vw);margin:auto}nav>div,header,.bar,.tag,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav>div{min-height:60px;gap:22px;font-size:13px}nav a{color:#bec6cf;text-decoration:none}nav b{font-size:19px;letter-spacing:-.5px}nav b span{color:var(--accent)}.spacer{flex:1}
+header{padding:30px 0 22px;justify-content:space-between}h1,h2,h3,p{margin:0}h1{font-size:clamp(28px,3vw,42px);letter-spacing:-1.5px;line-height:1.19}h2{font-size:25px;letter-spacing:-.6px;line-height:1.27;margin-bottom:10px}h3{font-size:17px;margin-bottom:8px}
+.kicker,.letter{color:var(--accent);font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:1.7px}.kicker{margin-bottom:8px}p{color:#c4c9d0;margin:0 0 12px}p:last-child{margin-bottom:0}
+strong,b{color:#f7f8fb}.muted,small,.hint{color:var(--muted);font-size:13px}.mono,td,output,#file{font-variant-numeric:tabular-nums}header p{max-width:60ch}
+.comparison{display:grid;grid-template-columns:minmax(0,1fr) 327px;border:1px solid var(--border);background:var(--panel);border-radius:12px;overflow:hidden}
+.viewer{min-width:0;background:#0e1012;display:flex;flex-direction:column}
+.bar{padding:10px 15px;min-height:49px;font-size:13px;background:#191b1e;border-bottom:1px solid var(--border)}.bar button{padding:4px 10px;min-height:28px}
+.stage{margin:auto;width:100%;display:flex;align-items:center;justify-content:center;min-height:0}
+#split{position:relative;isolation:isolate;overflow:hidden;max-width:100%;cursor:ew-resize;touch-action:none;--pct:50%;--zoom:1;--origin:50% 50%;user-select:none}
+#split img{width:100%;height:100%;object-fit:contain;display:block;transform-origin:var(--origin);transform:scale(var(--zoom));pointer-events:none}
+#left{position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--pct)) 0 0)}
+#rail{position:absolute;top:0;bottom:0;left:var(--pct);width:1.5px;background:white;box-shadow:0 1px 5px #0008}
+#rail:after{content:"‹  ›";white-space:pre;font-size:16px;color:white;font-weight:600;position:absolute;top:50%;left:0;transform:translate(-50%,-50%);border-radius:50%;border:1px solid #fffe;background:#0c1017be;width:32px;line-height:32px;text-align:center}
+.badge{position:absolute;border:1px solid #ffffff38;background:#101216c9;border-radius:5px;line-height:1.35;top:12px;left:12px;font-size:12px;font-weight:600;padding:5px 8px;pointer-events:none}.right{left:auto;right:12px}
+#strip{padding:12px 16px;display:flex;justify-content:center;gap:10px;background:#17191d;border-top:1px solid var(--border)}
+#strip button{padding:3px;border:1.5px solid transparent;background:none;width:min(118px,24%);border-radius:6px;overflow:hidden;min-height:0}
+#strip button.active{border-color:var(--accent)}#strip img{width:100%;display:block;aspect-ratio:1.6;object-fit:cover;border-radius:3px}
+aside{padding:21px;border-left:1px solid var(--border);font-size:14px;display:flex;flex-direction:column;gap:15px}
+aside .letter{margin-right:6px}label{display:block}aside select{width:100%;display:block;margin-top:5px}
+aside .row{gap:8px}aside .row>*{flex:1;font-size:13px}hr{height:1px;border:none;background:var(--border);margin:2px 0}
+#method{line-height:1.48;color:var(--muted);min-height:58px;font-size:13px}
+#scene{font-size:17px;line-height:1.3}#hint{font-size:13px}.numbers{display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:12px;color:var(--muted)}.numbers strong{display:block;font-size:24px;font-weight:550;color:var(--accent)}
+section{margin:44px 0}section>.intro{max-width:86ch}
+.table{overflow:auto;border:1px solid var(--border);border-radius:10px;margin:18px 0 10px}
+table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}td,th{padding:11px 16px;text-align:right;border-bottom:1px solid #ffffff13}th{font-weight:500;font-size:12px;background:#1d2024;color:var(--muted)}td:first-child,th:first-child{text-align:left}td:first-child{font-weight:550}tr:last-child td{border:0}tr.mark{background:#ffc4730d;color:var(--accent)}td button{font-size:inherit;border:0;background:none;padding:0;min-height:auto;text-align:left}td button:hover{text-decoration:underline}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+.block{border-top:1px solid #42464b;padding:19px 0}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:21px}
+#model{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:24px;align-items:center;margin:20px 0 10px}
+canvas{width:100%;height:270px;display:block}.sliders label{margin:4px 0 10px;font-size:14px}.sliders output{float:right;color:var(--accent)}input[type=range]{width:100%;margin:7px 0;display:block}
+#bounds{font-size:14px;font-weight:500;color:var(--green);margin:14px 0 0}
+#bounds.warn{color:#ff9790}.math{font:13px/1.63 ui-monospace,monospace;overflow-wrap:anywhere;color:#cdd9df}
+details{border-block-start:1px solid var(--border);padding:16px 0}
+details p{font-size:14px;max-width:104ch}summary{cursor:pointer;font-size:16px;font-weight:600}details[open] summary{margin-bottom:13px}
+footer{padding:20px 0 38px;border-top:1px solid var(--border)}.dot{color:var(--accent)}
+@media(max-width:1000px){.comparison{grid-template-columns:minmax(0,1fr) 286px}aside{padding:15px;gap:11px}.stage{flex:1}.bar{gap:7px}.bar #dims{display:none}nav>div{gap:12px}}
+@media(max-width:800px){.comparison,.two,#model{grid-template-columns:1fr}.two{gap:0}aside{border-left:0;border-top:1px solid var(--border)}header{padding:22px 0 16px}nav .muted{display:none}.bar{padding:8px}nav>div{gap:14px}section{margin:32px 0}.card{padding:13px}canvas{height:210px}.numbers strong{font-size:22px}#strip{padding:9px;gap:5px}#method{min-height:0}.badge{font-size:10px;max-width:43%}.wrap{width:94vw}}
+</style></head>
+<body><nav><div><b><span>◒</span>&nbsp; Origin 2</b><span class="muted">Scene tone study</span><span class="spacer"></span><a href="#compare">Compare</a><a href="#data">Tests</a><a href="#shape">Masks</a><a href="#notes">Sources</a></div></nav>
+<div class="wrap">
+<header><div><div class="kicker">Four RAW photographs · Three cameras</div><h1>Shadows &amp; highlights</h1></div>
+<p>Can we open shadows and restrain bright areas while keeping texture? Drag the divider across a tree line, a cloud or a reflection to compare.</p></header>
+<main class="comparison" id="compare">
+<div class="viewer">
+<div class="bar"><strong id="file"></strong><span class="muted" id="dims"></span><span class="spacer"></span><button id="zoom">2×</button><button id="fit" class="active">Fit</button><button id="swap">Swap A/B</button></div>
+<div class="stage"><div id="split" tabindex="0" aria-label="Comparison position, use arrow keys" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+<img id="imB" alt="Right rendering" draggable="false"><div id="left"><img id="imA" alt="Left rendering" draggable="false"></div>
+<div id="rail"></div><div class="badge" id="labelA"></div><div class="badge right" id="labelB"></div></div></div>
+<div id="strip" aria-label="Photographs"></div>
+</div>
+<aside>
+<div><div class="kicker" id="camera"></div><h3 id="scene"></h3><p id="hint"></p></div>
+<hr>
+<label><span class="letter">A</span> Left side<select id="a"></select></label>
+<label><span class="letter">B</span> Right side<select id="b"></select></label>
+<p id="method"></p>
+<div class="row"><button id="aa">Show A</button><button id="ab" class="active">Split</button><button id="bb">Show B</button></div>
+<label><input type="checkbox" checked id="match"> Match average EV change</label>
+<p class="hint" id="amount"></p>
+<hr>
+<div class="numbers"><div>Fine contrast A<strong id="fineA"></strong></div><div>Fine contrast B<strong id="fineB"></strong></div></div>
+<p class="hint">Measured in scene light. Includes noise. At 2×, double-click a detail to center the zoom there.</p>
+</aside>
+</main>
+<section>
+<div class="kicker">Recommendation</div><h2>Keep exposure in stops. Let the neighborhood set the mask.</h2>
+<div class="two">
+<div class="block"><h3>First visual reference</h3><p>Try <strong>Surface 1.10</strong> for the Photoshop-like behavior. It retained 92.0% of small brightness differences at matched strength and produced 0.049 EV of worst-case edge deviation. The wider range also produced a few local reversals. Compare hair, foliage and very bright edges before settling on it.</p><p>Use <strong>Guided 0.55</strong> as the direct comparison. It retained 91.5% with a larger 0.095 EV edge deviation. The guarded variant reduced that deviation to 0.079 EV, including 0.004 EV at a four-stop edge. It showed no measured reversals here. The guided versions can use efficient box means.</p></div>
+<div class="block"><h3>Proposed controls</h3><p>Start with two signed controls, <strong>Shadows</strong> and <strong>Highlights</strong>, both at zero. Positive values lift, negative values darken. Give each its own <strong>Tonal width</strong> in EV and <strong>Radius</strong> as a percentage of the long edge. Link radii initially. Try ±0.8 EV, 4 stops, and 1% radius. Keep the range threshold internal at first.</p><p>Keep Blacks and Whites as separate trim controls while testing. Extra Darks and Lights sliders would refine placement. They cannot by themselves restore detail lost in a steep transition. Treat sensor clipping recovery separately.</p></div>
+</div>
+</section>
+<section id="data"><div class="kicker">Measurements · before OpenDRT</div><h2>What the filters preserved</h2>
+<p class="intro">Choose a row to put it on side B. The first two columns average the four photos equally. The other tests use synthetic signals. A high contrast percentage can also mean more visible noise.</p>
+<div class="table"><table><thead><tr><th>Method</th><th>Fine contrast<br>matched</th><th>Fine contrast<br>same peak</th><th>Sine detail<br>same peak</th><th>Largest edge<br>error · EV</th><th>4 EV edge<br>error · EV</th><th>Reversals<br>per million*</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="hint">* Mean observed sign changes per million tested pixel pairs on the photos at equal peak. A zero is specific to this sample. The local filters can still reverse gradients on other content.</p>
+<details><summary>How to read the tests</summary>
+<p>All photos use their own verified SSF, As shot WB, Measured daylight → Sun, no recovery, and no user edits. A 4 × 4 Bayer average feeds Origin’s NN-B and JzAzBz profile. The comparison runs at that resolution in AP1, before OpenDRT 1.1.0 sRGB. Preview images are JPEG quality 96. The measurements precede display conversion and JPEG encoding.</p>
+<p>At equal peak the current app uses Shadows +100 and Highlights −100. All proposed masks use +0.8 and −0.8 EV. The current masks produced a mean absolute change of 0.461 EV versus 0.261 EV for Guided 0.55. Matching rescales each image’s EV correction to the latter method’s mean absolute change for that photo. It leaves the untouched reference alone. The two masks can still favor different tones.</p>
+<p>Fine contrast is 100 × Σ(Δin × Δout) / Σ(Δin²) on horizontal and vertical neighboring pairs 0.02 to 0.20 EV apart. Both pixels must lie between −6 and +4 EV. Reversals use the same brightness interval and all differences ≥0.02 EV. This is a local contrast measurement, with no distinction between texture and sensor noise. Each image has equal weight in the aggregate.</p>
+<p>Sine detail is output amplitude projected onto a 6 px sine wave of amplitude 0.12 EV, averaged across 14 centers at ±0.5 to ±3.5 stops in 0.5-stop steps. For the current masks it ranged from 34.5% to 139.2%. Average retention can hide large swings. Synthetic edge tests use 216 steps, varying height from 0.25 to 6 EV and midpoint from −4 to +4 EV. Error is the largest difference in applied EV from the same flat region far from the edge. This isolates an edge artifact, independent of desired contrast compression.</p>
+<p>The tests use a radius of 10 samples on 1024-sample synthetic lines and 1% of the photo’s longer edge, rounded to 10 or 15 pixels. The guided filter averages coefficients twice and reaches further than a single surface pass at the same nominal radius. Full-resolution speed and visual preference are open questions.</p>
+</details>
+</section>
+<section id="shape"><div class="kicker">Mask experiment · synthetic ramp</div><h2>Why width matters</h2>
+<p class="intro">Change each amount and width. The gold line shows the requested adjustment in EV. The blue line shows the actual output slope. A negative slope reverses tones. This plot assumes a smooth ramp, with its base equal to the input. The photos above keep their measured settings.</p>
+<div class="card" id="model"><div><canvas id="graph" aria-label="EV gain and output slope relative to 18 percent gray"></canvas></div>
+<div class="sliders"><label>Shadows <output id="sv"></output><input id="s" type="range" min="-1.5" max="1.5" step=".05" value=".8"></label>
+<label>Highlights <output id="hv"></output><input id="h" type="range" min="-1.5" max="1.5" step=".05" value="-.8"></label>
+<label>Tonal width <output id="wv"></output><input id="w" type="range" min=".75" max="6" step=".25" value="4"></label>
+<button id="narrow">Try a narrow mask</button> <button id="reset">Reset</button><p id="bounds"></p></div></div>
+<p>With cubic smoothstep, the largest mask derivative is 1.5 divided by width. For a +0.8 EV shadow lift over four stops, the minimum output slope is <strong>1 − 1.5 × 0.8 / 4 = 0.70</strong>. A one-stop transition at that strength reaches −0.20. I would constrain amplitude against width to keep the minimum slope above 0.25, including adjacent controls. A spatial filter also requires its own edge tests.</p>
+</section>
+<div id="additional"></div>
+</div>

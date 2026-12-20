@@ -75,6 +75,8 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     conversion();
     addSliders(section("adaptation"),"cat");
     addSliders(section("tone"),"tone");
+    addSliders(section("saturation"),"saturation");
+    addSliders(section("equalizer",false),"equalizer");
     curves();
     stack->addStretch();
     setEdit(catalog.defaults);
@@ -87,14 +89,13 @@ void Inspector::setPicking(bool active) {picker->setChecked(active);}
 void Inspector::source(const Edit &base,bool sensor) {
     defaults=base;raw=sensor;
     camera->setEnabled(!raw);
-    const bool embedded=base.lamp=="Embedded DNG";
+    const bool embedded=base.matrixOnly();
     camera->clear();camera->addItems(embedded?QStringList{base.camera}:catalog.cameras);
-    lock->setVisible(!embedded);mode->setEnabled(!embedded);spectrum->setVisible(!embedded);
+    lock->setVisible(!embedded);spectrum->setVisible(!embedded);
     recovery->setToolTip(raw?"Estimate clipped channels before conversion. J shows the original clipping.":"");
     pixel->setVisible(raw);
     inspect(raw?"Move over the image to inspect a sensor pixel.":"");
-    family->clear();family->addItems(embedded?QStringList{"Embedded DNG"}:catalog.families);
-    if(raw && catalog.lights.contains("Honeycomb-4690"))family->addItem("Honeycomb 4690 K");
+    family->clear();family->addItems(embedded?QStringList{base.lamp}:catalog.families);
     controls["cct"]->setToolTip(raw?"Snaps to the nearest installed Planckian anchor.":"");
 }
 void Inspector::display(const Frame &f,int t) {
@@ -120,7 +121,7 @@ QVBoxLayout *Inspector::section(QString key,bool open) {
         expand->setText((on?"⌄  ":"›  ")+title.toUpper());
     };
     connect(expand,&QPushButton::toggled,this,toggle);
-    if (key=="curves") connect(expand,&QPushButton::toggled,this,[this,head](bool expanded){
+    if (key=="curves" || key=="equalizer") connect(expand,&QPushButton::toggled,this,[this,head](bool expanded){
         if (!expanded) return;
         QTimer::singleShot(0,this,[this,head]{
             auto *area=findChild<QScrollArea *>("controls");
@@ -135,11 +136,12 @@ QVBoxLayout *Inspector::section(QString key,bool open) {
     clear->setIconSize({14,14});
     connect(clear,&QPushButton::clicked,this,[this,key]{reset(key);});
     h->addWidget(expand);h->addWidget(help);h->addStretch();h->addWidget(clear);
-    if (key=="adaptation") {
-        picker=button("sampler",{},"pipette","Set post-conversion CCT and tint from a neutral patch (W)");
+    if (key=="conversion") {
+        picker=button("sampler",{},"pipette","Sample white balance from a neutral patch (W)");
         picker->setFixedWidth(23);picker->setCheckable(true);
         connect(picker,&QPushButton::clicked,this,&Inspector::pickRequested);
         h->insertWidget(h->count()-1,picker);
+    } else if (key=="adaptation") {
         bypass=new Switch;
         connect(bypass,&QPushButton::clicked,this,[this](bool on){auto e=current;e.cat=on;emit edited(e);});
         h->addWidget(bypass);
@@ -192,8 +194,10 @@ void Inspector::conversion() {
         if (f==catalog.lights.value(current.lamp).group) return;
         static const QMap<QString,QString> defaults={{"Planckian","P5500"},{"Fluorescent","FL11"},
             {"Measured daylight","Sun-50"},{"Blue Bump LED","LED-B4"}};
-        auto e=current;e.lamp=defaults.value(f,catalog.groups.value(f).first());
-        if(f=="Planckian")e.values["cct"]=catalog.defaults.values["cct"];
+        const auto ids=catalog.groups.value(f);
+        if(ids.isEmpty())return;
+        auto e=current;e.lamp=ids.contains(defaults.value(f))?defaults.value(f):ids.first();
+        if(f=="Planckian")e.values["cct"]=catalog.lights.value(e.lamp).cct;
         emit edited(e);
     });
     v->addSpacing(3);
@@ -207,7 +211,7 @@ void Inspector::conversion() {
     lock=button("lock",{},"unlock","Lock the scene light");
     lock->setCheckable(true);lock->setFixedWidth(18);lock->setIconSize({15,15});
     connect(lock,&QPushButton::clicked,this,[this](bool on){auto e=current;e.locked=on;emit edited(e);});
-    mode=combo("wbMode",{"Follow source","As shot"},true);
+    mode=combo("wbMode",{"As shot","Follow source"},true);
     connect(mode,&QComboBox::textActivated,this,[this](QString id){
         auto e=current;e.wb=id;emit edited(e);
     });
@@ -252,9 +256,19 @@ void Inspector::setEdit(const Edit &e) {
     current=e;
     camera->setCurrentText(e.camera);
     const auto lamp=catalog.light(e);
-    family->setCurrentText(lamp.group);family->setEnabled(!e.locked && e.lamp!="Embedded DNG");
+    family->setCurrentText(lamp.group);family->setEnabled(!e.locked && !e.matrixOnly());
     swatches->refresh(lamp.group,lamp.id,target,e.locked);
+    const bool embedded=e.matrixOnly();
+    if((mode->findText("Sampled")>=0)!=e.sampled.has_value() ||
+       (mode->findText("Follow source")>=0)==embedded) {
+        mode->clear();mode->addItem("As shot");
+        if(e.sampled)mode->addItem("Sampled");
+        if(!embedded)mode->addItem("Follow source");
+    }
     mode->setCurrentText(e.wb);
+    mode->setToolTip(e.wb=="Sampled" && e.sampled ?
+        QString("Sampled RGB gains  %1 · 1 · %2").arg((*e.sampled)[0],0,'f',4).arg((*e.sampled)[2],0,'f',4):
+        "White balance · Press W to sample a neutral patch");
     lock->setChecked(e.locked);lock->setIcon(glyph(e.locked?"lock":"unlock"));
     spectrum->setText(lamp.id=="Honeycomb-4690"?"4690 K  ·  SPD":
         QString("%1 K  ·  %2%3").arg(qRound(lamp.cct)).arg(lamp.duv>=0?"+":"").arg(lamp.duv,0,'f',4));
@@ -275,10 +289,10 @@ void Inspector::reset(QString key) {
     else {
         QStringList sections;
         if (key=="conversion") {
-            e.locked=false;e.lamp=base.lamp;e.recovery=base.recovery;e.wb=base.wb;
+            e.locked=false;e.lamp=base.lamp;e.recovery=base.recovery;e.wb=base.wb;e.sampled.reset();
             sections={"planck","placement"};
         } else if (key=="adaptation") {e.cat=true;sections={"cat"};}
-        else sections={"tone"};
+        else sections={key};
         for(const auto &section:sections)
             for(const auto &id:catalog.sections.value(section)) e.values[id]=base.values[id];
     }
@@ -288,12 +302,14 @@ void Inspector::reset(QString key) {
 void Inspector::showHelp(QString key) {
     auto content=catalog.help[key].toObject();
     if(raw) {
-        if(key=="profile")content["note"]="Matched to the D3500 RAW metadata. The Info panel lists the installed SSF Works revision.";
+        if(key=="profile")content["note"]="Matched to this camera’s RAW metadata. The Info panel lists the installed SSF Works revision.";
         if(key=="place")content["note"]="The gain is applied directly to balanced camera RGB before NN-B and the JzAzBz LUT. The original sensor clip mask stays fixed.";
         if(key=="family") {
             auto options=content["options"].toObject();
             options["Honeycomb 4690 K"]="Capture spectrum assumed for the DSC_9435 chart session.";
-            options["Planckian"]="CCT snaps to one of the 14 discrete camera transforms. Tint acts before the profile.";
+            options["Planckian"]="CCT snaps to the closest installed camera transform. Tint acts before the profile.";
+            for(const auto &group:catalog.families)if(!options.contains(group))
+                options[group]="Use the "+group+" profile transform.";
             content["options"]=options;
         }
         if(key=="cct")content["note"]="This profile is discrete. The CCT slider snaps to the nearest installed anchor.";
@@ -308,10 +324,15 @@ void Inspector::showHelp(QString key) {
                 {"Off","Use the recorded values."},
                 {"Conservative","Use surviving channels and the conversion white balance to lift missing channels toward neutral."},
                 {"Guided","Use color ratios from nearby unclipped pixels. Fall back to a neutral estimate when no usable neighbors remain."}};
-            content["note"]="Fully clipped pixels retain their recorded values. A Linear DNG can only reveal clipping still present in the file.";
+            content["note"]="Both modes treat fully clipped pixels as neutral reflections. The original brightness, color and texture there are unknown. J still shows the recorded clipping.";
         }
-        if(defaults.lamp=="Embedded DNG" && (key=="profile" || key=="family" || key=="conversion"))
-            content={{"text","This camera uses the Linear DNG’s embedded color matrix and as-shot neutral. Use post-conversion CAT to refine white balance."}};
+        if(defaults.matrixOnly() && (key=="profile" || key=="family" || key=="conversion")) {
+            const auto reason=defaults.lamp=="Embedded DNG"?
+                "Origin uses the DNG color matrix when no matching profile is installed or the file indicates that WB may already be applied.":
+                "No SSF Works profile is installed for this Olympus camera. Origin is using LibRaw’s camera matrix.";
+            content={{"title",content["title"]},{"text",reason},
+                     {"note","Scene light choices require a matching camera profile and unbalanced RGB. As shot uses the recorded neutral. Press W to sample a new one. Creative CAT stays independent."}};
+        }
     }
     const QMap<QString,QString> names={{"family","Scene light"},{"profile","Camera profile"},{"recovery","Recovery"}};
     const auto s=catalog.sliders.value(key);

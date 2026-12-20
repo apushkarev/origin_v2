@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Origin 2 · Scene tone</title>
+<style>
+:root {color-scheme:dark;--bg:#16171a;--edge:#36383c;--fg:#eaeaec;--muted:#b5b7c0;--amber:#f6be70}
+* {box-sizing:border-box}
+body {margin:0 auto;padding:36px 5vw 64px;max-width:1180px;font:15px/1.52 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+header, .bar, .control {display:flex;align-items:center;gap:10px}
+header {padding-bottom:18px;border-bottom:1px solid var(--edge);font-size:20px;letter-spacing:-.04em}
+header span {color:var(--muted);font-size:15px;letter-spacing:0;margin-left:auto}
+h1 {font-size:clamp(29px,4vw,42px);letter-spacing:-.04em;margin:22px 0 0}
+p {margin:6px 0 15px;color:var(--muted)}
+main {background:#101113;border:1px solid var(--edge);padding:16px 20px 20px;border-radius:12px}
+.bar {justify-content:space-between;color:var(--muted);font-weight:500;font-size:13px}
+button {font:inherit;color:var(--fg);background:#303237;border:1px solid #414348;padding:5px 13px;border-radius:6px;cursor:pointer}
+button:hover {background:#45474e}
+canvas {width:100%;height:clamp(230px,30vw,310px);display:block;touch-action:pan-y}
+#controls,article {display:grid;grid-template-columns:1fr 1fr;gap:12px 40px}
+#controls {padding:15px 0;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
+.control {font-size:14px;font-weight:500;display:grid;grid-template-columns:85px minmax(50px,1fr) 92px}
+input {accent-color:var(--ink);width:100%;margin:0;cursor:pointer}
+label,output {color:var(--ink)}
+output,.value {font:13px/1.4 ui-monospace,Menlo,monospace;text-align:right;font-variant-numeric:tabular-nums}
+#reading {color:var(--fg);font-size:13px}
+#feedback {display:flex;gap:15px;justify-content:space-between;flex-wrap:wrap;margin-top:15px}
+#feedback span {color:var(--muted);font-size:13px}
+h2 {font-size:21px;letter-spacing:-.02em;margin:23px 0 8px}
+b {color:var(--fg);font-weight:600}
+a {color:var(--amber);text-underline-offset:3px}
+@media(max-width:720px){body{padding:16px}main{padding:11px}#controls,article{grid-template-columns:1fr;gap:10px}.control{grid-template-columns:76px 1fr 85px}.bar{gap:6px}output{font-size:12px}}
+</style>
+<header>
+<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+ <clipPath id="shape"><path fill-rule="evenodd" clip-rule="evenodd" d="M2 15a13 13 0 1 1 26 0a13 13 0 1 1-26 0M8 15a7 7 0 1 0 14 0a7 7 0 1 0-14 0"/></clipPath>
+ <path clip-path="url(#shape)" fill="#f3be73" d="M0 0H30V13.4H0ZM0 14.95H30V17.1H0ZM0 18.65H30V20.8H0ZM0 22.35H30V24.5H0ZM0 26.05H30V30H0Z"/>
+</svg>
+<b>Origin 2</b><span>Scene tone &nbsp; / &nbsp; Reference</span>
+</header>
+<h1>Where the tone sliders act</h1>
+<p>The colored bands show the available adjustment at each brightness. Move the sliders to see the combined change in white. Hover over the graph to inspect a tone.</p>
+<main>
+<div class="bar">Exposure change in stops <button id="reset">Reset all</button></div>
+<canvas id="plot" aria-label="Zone weights against brightness relative to the pivot. The four sliders control the combined white line."></canvas>
+<div id="controls"></div>
+<div id="feedback"><span>Horizontal axis &nbsp;·&nbsp; Stops from the pivot after RGB and Y contrast</span><output id="reading"></output></div>
+</main>
+<article>
+<section>
+<h2>One-fifth the strength</h2>
+<p>At the peak, 25 slider units change exposure by 0.20 EV. At 100, the limit is 0.80 EV. Positive Blacks deepens the darkest tones. Positive values on the other three sliders brighten their zones.</p>
+<p>Blacks peaks between <b>−7 and −5.75</b> stops. Shadows peaks between <b>−2.75 and −2.25</b>. Highlights peaks between <b>+1.8 and +2.2</b>. Whites peaks between <b>+5.2 and +6</b>. Overlapping zones fade smoothly into each other.</p>
+<h2>What happens to color</h2>
+<p>After the post-conversion CAT and Exposure, RGB contrast applies one slope independently to the channels. Y contrast then scales all three together. Both use the same pivot, initially 0.18. Zone corrections use this position. One common gain scales R, G and B, preserving their ratios before saturation and curves.</p>
+<p><b>Subtractive</b> holds the peak channel and darkens weaker positive channels as the slider moves right. <b>Additive</b> expands the distance from gray while holding Y constant. Both leave neutral gray unchanged. Large changes can produce out-of-gamut colors.</p>
+</section>
+<section>
+<h2>Detail at different scales</h2>
+<p>At 6000 pixels on the long edge, 0.05%, 0.1%, 0.16%, 0.3%, 0.55% and 1% correspond to roughly <b>3, 6, 9.6, 18, 33 and 60 pixels</b>. Look at 100% for fine detail. Fit averages small features.</p>
+<p>The equalizer builds a pyramid of log Y and adjusts the differences between adjacent scales. It blends the six amounts on a logarithmic scale, limits strong edges and caps the local correction at ±1.5 EV. Large settings can still emphasize noise or produce halos.</p>
+<h2>Research notes</h2>
+<p><a href="https://web.tecgraf.puc-rio.br/~scuri/inf1378/pub/reinhard.pdf">Reinhard et al.</a> connect photographic zones and digital tone reproduction. Origin uses its own smooth transitions and limits. The Resolve screenshots informed the controls.</p>
+<p><a href="https://www.cs.huji.ac.il/w~danix/epd/">Farbman et al.</a> separate tone and detail with weighted least squares. <a href="https://people.csail.mit.edu/sparis/publi/2011/siggraph/">Paris et al.</a> use local Laplacian filtering. Origin uses a simpler pyramid with bounded detail gain. Neither paper specifies these six scales.</p>
+</section>
+</article>
+<script>
+const el=id=>document.getElementById(id);
+const colors=['#aa9dff','#68c8f9','#ffcc76','#f88b84'];
+const names=['Blacks','Shadows','Highlights','Whites'];
+const amounts=[18,35,-28,-15];
+const plot=el('plot'),ctx=plot.getContext('2d');
+let cursor=2;
+function smooth(a,b,x){const z=Math.min(1,Math.max(0,(x-a)/(b-a)));return z*z*(3-2*z)}
+function weights(t){
+ const lo=smooth(-5.75,-2.75,t),hi=smooth(2.2,5.2,t);
+ return [smooth(-10,-7,t)*(1-lo),lo*(1-smooth(-2.25,0,t)),smooth(0,1.8,t)*(1-hi),hi*(1-smooth(6,9,t))]
+}
+function effect(index){return amounts[index]*.008*(index?1:-1)}
+function change(t){return weights(t).reduce((sum,weight,i)=>sum+weight*effect(i),0)}
+function signed(x,precision=2){return (x>0?'+':'')+x.toFixed(precision).replace('-','−')}
+names.forEach((name,i)=>{
+ const row=document.createElement('div');row.className='control';row.style.setProperty('--ink',colors[i]);
+ row.innerHTML='<label for="s'+i+'">'+name+'</label><input id="s'+i+'" type="range" min="-100" max="100"><output id="v'+i+'"></output>';
+ el('controls').append(row);
+ const slider=el('s'+i);slider.value=amounts[i];
+ slider.oninput=()=>{amounts[i]=Number(slider.value);draw()};
+ slider.ondblclick=()=>{slider.value=0;slider.oninput()};
+});
+function draw(){
+ const w=plot.clientWidth,h=plot.clientHeight,dpr=devicePixelRatio||1;
+ plot.width=w*dpr;plot.height=h*dpr;ctx.scale(dpr,dpr);
+ const x=t=>45+(w-56)*(t+10)/20,y=v=>18+(h-54)*(.5-v/1.8);
+ const line=(a,b,c,d,color)=>{ctx.beginPath();ctx.strokeStyle=color;ctx.moveTo(a,b);ctx.lineTo(c,d);ctx.stroke()};
+ ctx.font='12px -apple-system, sans-serif';ctx.fillStyle='#b4b6bc';ctx.textAlign='center';
+ for(let i=-10;i<=10;i+=w<550?4:2){
+  line(x(i),y(-.85),x(i),y(.85),i===0?'#666970':'#292b30');
+  ctx.fillText(signed(i,0),x(i),h-12);
+ }
+ ctx.textAlign='right';
+ for(const v of [-.8,-.4,0,.4,.8]){
+  line(x(-10),y(v),x(10),y(v),v===0?'#71767f':'#292b30');
+  ctx.fillText(signed(v,1),34,y(v)+4);
+ }
+ for(let i=0;i<4;i++){
+  el('v'+i).textContent=signed(amounts[i],0)+' / '+signed(effect(i));
+  ctx.beginPath();
+  for(let k=0;k<=600;k++){const t=k/30-10;ctx.lineTo(x(t),y(.8*weights(t)[i]))}
+  for(let k=600;k>=0;k--){const t=k/30-10;ctx.lineTo(x(t),y(-.8*weights(t)[i]))}
+  ctx.closePath();ctx.fillStyle=colors[i]+'20';ctx.fill();ctx.strokeStyle=colors[i]+'88';ctx.stroke();
+ }
+ ctx.beginPath();
+ for(let k=0;k<=600;k++){const t=k/30-10;ctx.lineTo(x(t),y(change(t)))}
+ ctx.strokeStyle='#f8f8fa';ctx.lineWidth=2.4;ctx.stroke();ctx.lineWidth=1;
+ line(x(cursor),y(-.85),x(cursor),y(.85),'#ffffff80');
+ ctx.fillStyle='white';ctx.beginPath();ctx.arc(x(cursor),y(change(cursor)),4,0,2*Math.PI);ctx.fill();
+ el('reading').textContent=signed(cursor)+' stops   →   '+signed(change(cursor))+' EV';
+}
+plot.onpointermove=e=>{cursor=Math.min(10,Math.max(-10,(e.offsetX-45)*20/(plot.clientWidth-56)-10));draw()};
+el('reset').onclick=()=>{amounts.fill(0);for(let i=0;i<4;i++)el('s'+i).value=0;draw()};
+window.addEventListener('resize',draw);draw();
+</script>
+</html>

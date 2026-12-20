@@ -1,22 +1,24 @@
 # Origin 2
 
-Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 Bayer NEF and DNG** and **three-channel integer Linear DNG** files. See the [implementation plan](PLAN.md) and [interface reference](mockup.html).
+Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and DNG**, **Olympus Stylus 1 and XZ-2 ORF and DNG**, and **three-channel integer Linear DNG** files. See the [implementation plan](PLAN.md) and [interface reference](mockup.html).
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. When the DSC_9435 DNG is present in the local `2026.12.17 ND3500 REV 1/src/dng` session, Origin opens it automatically. Set `ORIGIN_REFERENCE_RAW` to choose another startup file, or use `--gallery` for the 13 rendered examples. Use **Open** or drop files to add photographs. **Open Folder**, dropping one folder or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.3.0) or use `--version`. **Open**, **Open Folder**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped. TIFF and PNG export remain available.
 
-1. **Conversion Settings** starts on **Measured daylight → Sun** with **Follow source** for the D3500 profile. Select **Honeycomb 4690 K** to reproduce the DSC_9435 chart experiment. Planckian CCT snaps to 14 anchors. Click the Kelvin readout for the spectrum. **As shot** uses the camera’s green-normalized gains.
+Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or choose **Open Folder**. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. **Open Folder**, dropping one folder or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
+
+1. **Conversion Settings** starts with **As shot** white balance and **Measured daylight → Sun** for all three supplied cameras. Changing Scene light selects the color transform. As shot keeps the camera’s green-normalized gains. **Follow source** explicitly links the gains to the chosen illuminant. To reproduce DSC_9435, choose **Honeycomb 4690 K** with **Follow source**. Planckian CCT snaps to the available anchors. Click the Kelvin readout for the spectrum.
 2. **Profile EV** scales balanced input before the camera profile. Its effect stays visible. **Scene tone → Exposure** changes brightness independently after the optional post-conversion CAT. For a capture one stop low, try Profile EV +1 with Exposure at 0. Click a setting name for help, drag it to adjust, type values or double-click a slider to reset.
 3. **Fit** averages 4 × 4 blocks in linear light. Zoom above 25% for full-resolution camera RGB. Only Bayer inputs need bilinear demosaicing. **100%** maps one image pixel to one Qt logical pixel. Open **Info** and move over the image to inspect camera RGB, calibration, profile revision and clipping. The Scene and Display scope switches are independent of the curve editor.
 4. **Export** offers a full-resolution 16-bit RGB TIFF with an embedded sRGB or Display P3 profile, an 8-bit PNG of the current render, or a JSON recipe with the RAW fingerprint, gains, profile revisions and adjustments. Display overlays are excluded. TIFF uses the selected framing at full resolution. The two example renders in `build/examples` include JSON diagnostics.
-5. Right-click a thumbnail and choose **Copy Edits**. Select the first destination, then Command-click additional photos or Shift-click a range. Right-click a selected thumbnail and choose **Paste Edits**. Each destination keeps its camera, calibration, framing and independent undo history. Edits and undo history are kept in memory per photo. Save a recipe before quitting if you need a record. Recipe import and automatic session saving are pending.
+5. Right-click a thumbnail and choose **Copy Edits**. Select the first destination, then Command-click additional photos or Shift-click a range. Right-click a selected thumbnail and choose **Paste Edits**. Each destination keeps its camera, calibration, framing and independent undo history. The current edit and framing persist across launches. Undo and redo history live only in the current session.
 
 | Shortcut | Action |
 |---|---|
 | Hold Y or Compare | Original development and its scopes, release to return |
 | F, ←, → | Toggle filmstrip, previous and next photo |
-| W, H, Escape | Sample a neutral for post-conversion CAT, pan, cancel |
+| W, H, Escape | Sample camera white balance, pan, cancel |
 | Command+0, Command+1, Command+2 | Fit, 100%, 50% |
 | Command+Shift+O | Open Folder |
 | Command+C, Command+V, Command+A | Copy active edits, paste to selection, select all thumbnails |
@@ -24,20 +26,49 @@ Launch `build/Origin 2.app`. When the DSC_9435 DNG is present in the local `2026
 | G, 0, −, + | Toggle grid, fit, zoom out and in |
 | ? | Shortcut help |
 
-Use Ctrl in place of Command on Windows. Right-click an interior curve point to remove it. Positive **Blacks** deepens the darkest tones. Negative values lift them.
+Use Ctrl in place of Command on Windows. Drag the black point right on the bottom edge and the white point left on the top edge to increase contrast. Drag either endpoint vertically along its side to set the output level. Right-click an interior curve point to remove it. Positive **Blacks** deepens the darkest tones. Negative values lift them.
+
+## Olympus profiles
+
+The supplied Stylus 1 profile covers the camera’s `STYLUS1,1s` identifier in ORF, Adobe DNG and camera RGB DxO Linear DNG files. Check **Info** for the active profile. The XZ-2 has a separate 56-light profile. Its December 17 studio ORF and Adobe Bayer DNG both open at 3968 × 2976 with a crop origin of (8, 10). Origin retains the sensor geometry and flags the optional post-demosaic lens warp as pending. The two formats carry different white levels, so exposure can differ by about 0.07 EV.
+
+Other three-channel Olympus Bayer ORFs with usable LibRaw color data can open with **LibRaw matrix** when there is no installed SSF. Matrix conversion supports As shot and Sampled WB and creative CAT. The spectral Scene light choices require a matching SSF.
 
 ## Linear DNG and framing
 
-The Linear DNG reader takes unpacked RGB directly, respects the row pitch, subtracts channel black and divides by each usable range. The camera profile supplies the chosen WB on D3500 camera RGB. For other models or a unit neutral, Origin uses the embedded DNG ColorMatrix, any associated calibration and analog balance, and the recorded neutral. This is a single-matrix approximation. It cannot reproduce another converter’s proprietary rendering. Missing metadata, unsupported opcodes and unsupported layouts produce an error. A DNG may have lost the original sensor saturation flags. **J** marks clipping in the recorded file.
+The Linear DNG reader takes unpacked RGB directly, respects the row pitch, subtracts channel black and divides by each usable range. Origin uses the matching installed profile for supported camera RGB. For an unprofiled camera or a unit neutral it uses the embedded DNG ColorMatrix, any associated calibration and analog balance, and the recorded or sampled neutral. This is a single-matrix approximation. It cannot reproduce another converter’s proprietary rendering. Missing metadata, unsupported opcodes and unsupported layouts produce an error. A DNG may have lost the original sensor saturation flags. **J** marks clipping in the recorded file.
 
-Use the framing menu above the image. **Camera crop** prefers a valid original size in the DNG. When the original size fields are blank, Origin checks for a same-stem camera RAW in the same or parent directory, matching camera and timestamp where available. Verified fallback sizes are D3500 6000 × 4000, Z f 6048 × 4032 and Dynax 5D 3008 × 2000. Unknown or too-small inputs retain their DNG default. **Full DNG** preserves the entire visible RGB area. **3∶2** and **4∶3** fit the largest centered rectangle of that ratio. These options crop without stretching or upscaling and apply before orientation.
+Use the framing menu above the image. **Camera crop** prefers a valid original size in the DNG. When the original size fields are blank, Origin checks for a same-stem camera RAW in the same or parent directory, matching camera and timestamp where available. Verified fallback sizes are D3500 6000 × 4000, Stylus 1 and XZ-2 3968 × 2976, Z f 6048 × 4032 and Dynax 5D 3008 × 2000. Unknown or too-small inputs retain their DNG default. **Full DNG** preserves the entire visible RGB area. **3∶2** and **4∶3** fit the largest centered rectangle of that ratio. These options crop without stretching or upscaling and apply before orientation.
 
 DxO PhotoLab 9.2 exported DSC_5630 as 6143 × 4000 with zero original-size tags. Its matching NEF specifies 6000 × 4000. Origin trims 71 columns on the left and 72 on the right for Camera crop. Prior lens correction can still change the field of view. The recipe records the crop source and rectangle. All nine test exports yielded 6000 × 4000 by default. The unpacked RGB triples matched rawpy byte for byte.
 
+Some DxO Stylus 1 exports lose 16 columns if LibRaw’s mosaic trim is also applied to decoded RGB. Origin recognizes this specific trim and validates the decoded row pitch when recovering those columns. In a check of 77 ORF and Linear DNG pairs, Camera crop matched at 3968 × 2976 or 2976 × 3968 after rotation.
+
+## Saved edits
+
+Editing a source creates a neighboring file such as `DSC_5630.dng.origin.json`. The suffix includes the original extension to keep NEFs and DNGs separate. Origin saves changes after a short pause, before switching folders and when closing. Reopening the source restores the camera, light, exposure, recovery, CAT, scene controls, both sets of curves and Linear DNG framing. It checks the source filename, file size and modification time. If a sidecar is incompatible or changes on disk, the app warns and keeps that file intact. Opening an untouched photo creates no sidecar.
+
+When a matching SSF becomes available, Origin restores a validated matrix-based edit using the new profile’s default light. WB, EV, CAT, framing and other adjustments carry over. Color can change with the new transform. The status bar reports this change. Import leaves the old sidecar intact until you edit the photo again.
+
+Existing **Follow source** edits retain that choice. Select **As shot** to change just WB. **Reset Conversion Settings** also restores the default lamp, recovery and Profile EV, and clears the stored sample. Older sidecars retain their Y contrast and other edits. The new RGB contrast and all six EQ bands start at zero when opening a grade from before 0.3.0.
+
+An image export also writes a record such as `DSC_5630-origin.tif.edits.json`. This describes the baked adjustments and display target. Manual Recipe JSON and export records are for reference. Direct import of these standalone records is still pending. Command-line TIFF jobs use their explicit options independently of source edits.
+
+## Scene tone and color
+
+The [offline A/B comparison](build/research/shadows-highlights.html) tests guided and surface-blur masks against the current controls. [Study code and results](research/shadows/README.md) describe the four photos, parameter sweep and limitations. The local operators are experimental and separate from the installed developer.
+
+The [interactive zone graph and research notes](tone-zones.html) illustrate the four zones. The implementation lives in [scene.cpp](src/scene.cpp). All new controls reset to zero.
+
+- **RGB contrast** applies the same slope independently to each linear AP1 channel and can change saturation. **Y contrast** then adjusts luminance with a shared RGB gain to preserve channel ratios. Both respond in stops around the same exposed **Pivot**, initially 0.18. Each zone follows the contrast controls with a smooth peak and tapered edges. Positive Blacks deepens the darkest tones. Positive Shadows, Highlights and Whites lift their own regions. A 25-point change moves the peak by 0.2 EV. Full travel in either direction reaches 0.8 EV.
+- **Saturation** applies Subtractive first. Increasing it holds the strongest positive channel and darkens weaker ones. Reducing it moves the channels toward the maximum. Additive then scales the distance from neutral while preserving Y. Check the display for gamut clipping with large changes.
+- **Frequency equalizer** has six overlapping controls at 0.05%, 0.1%, 0.16%, 0.3%, 0.55% and 1% of the long edge. At 6000 pixels these correspond to about 3, 6, 9.6, 18, 33 and 60 pixels. Each pyramid octave is split in two for finer spacing. The largest band tapers to zero at 2%. Judge fine detail at 100%. TIFF development uses the same full-resolution spatial correction and needs additional memory while this section is active. Fit mode estimates the effect at preview resolution. Strong settings can emphasize noise or create halos.
+
 ## White balance, highlights and scopes
 
-- The **Post-conversion CAT** pipette samples a 5 × 5 patch after camera conversion and before CAT, scene tone or OpenDRT. Choose an unclipped midtone. Origin enables CAT and fits the closest available CCT and tint, keeping scene light, profile and RAW gains fixed. Repeat sampling uses the same pre-CAT data.
-- **Recovery** defaults to Off. Conservative estimates clipped channels from a surviving channel and the conversion white balance. Guided uses ratios from intact nearby pixels out to 32 pixels, falling back to the conservative estimate. Both preserve unmasked observations and the original clip mask. Entirely saturated pixels retain their recorded values. These are estimates and can introduce color errors near edges. Use Compare and inspect at 100%. Rendered examples only simulate a highlight shoulder.
+- Press **W** or the **Conversion Settings** pipette and click an evenly lit gray midtone. The picker averages a 5 × 5 patch of linear camera RGB before WB, recovery, the profile and creative edits. It rejects clipped donors and dark patches. **Sampled** stores gains `[G/R, 1, G/B]`. Changes to Scene light leave them fixed. Switch back to As shot and return to Sampled without picking again. Hover over Sampled or open Info to see the gains.
+- **Post-conversion CAT** independently adjusts warmth and tint in the developed scene. Sampling leaves its values and bypass state untouched. Reset CAT for a neutral view.
+- **Recovery** defaults to Off. Conservative estimates clipped channels from a surviving channel and the conversion white balance. Guided uses ratios from intact nearby pixels out to 32 pixels, falling back to the conservative estimate. Both preserve unmasked observations and the original clip mask. With either recovery mode, completely saturated pixels are treated as neutral reflections at the highest recorded WB-adjusted channel. This suppresses false color on specular highlights. True color, texture and peak brightness remain unknown. A colored emitter can appear white. These are estimates and can introduce color errors near edges. Use Compare and inspect at 100%. Rendered examples only simulate a highlight shoulder.
 - **Waveform** offers RGB, Luma and Parade in Scene or Display. Double-click the plot for a larger live view. **Low pass** starts enabled and filters the sampled image before interpolating scanlines and accumulating density. Switch it off to inspect fine extremes. The scope uses a shared Metal and CPU implementation. Set `ORIGIN_WAVEFORM_CPU=1` to force the CPU path. Scope processing never affects exports. Compare waveform levels only with matching input, grade and output transform.
 
 ## D3500 processing and calibration
@@ -49,27 +80,33 @@ DxO PhotoLab 9.2 exported DSC_5630 as 6143 × 4000 with zero original-size tags.
 | DNG | 150 | 3972 | 3972 | 2.04500709 | 0 |
 | NEF | 150 | 4095 | 3827 | 2.08764313 | 0 |
 
-[Calibration records](config/data/d3500-reference.json) are keyed by file SHA-256. The sensor digest and levels must also match. Other D3500 shots start with a provisional scale of 2, Sun and Follow source. Adjust the source and Profile EV manually. A renamed file with the same bytes keeps its original calibration.
+[Calibration records](config/data/d3500-reference.json) are keyed by file SHA-256. The sensor digest and levels must also match. Other D3500 shots start with a provisional scale of 2, Sun and As shot. Adjust the source and Profile EV manually. A renamed file with the same bytes keeps its original calibration.
+
+## Camera profiles
 
 The [camera library](config/data/cameras/index.json) contains the supplied 56-light `Nikon D3500.ssf-profile` unchanged. It excludes the chart lamp. The separate [capture package](config/data/capture/index.json) adds Honeycomb-4690. It was generated by SSF Works from `sessions/D3500.ssf-session.json` using Adaptive PCA 4/5/4, the same 100 skin samples, held-out rows and hierarchical RBF settings. The normalized sensitivities match the supplied hash. A repeated D50 fit matched every matrix, bound and cube value. Only the supplemental lamp is added to the active library. Honeycomb is the assumed session light.
 
-[profile.cpp](src/profile.cpp) verifies the package and cube hashes, transform schema and embedded reference values. It applies NN-B, the normalized 33³ JzAzBz cube with replicated-edge Catmull–Rom interpolation, the signed range extension and D50 XYZ to AP1 transform. [develop.cpp](src/develop.cpp) caches clean float AP1 and applies post-CAT, Exposure, monotonic scene tone, scene curves, [OpenDRT 1.1.0 Standard](src/display.cpp), the target transfer and display curves. A preview change after conversion reuses the clean AP1 buffer. The viewer uses an sRGB presentation copy. A tagged P3 export retains the selected P3 output. The display transform follows the local Trichromate port of Jed Smith's OpenDRT. See [third-party notices](licenses/).
+[profile.cpp](src/profile.cpp) verifies the package and cube hashes, transform schema and embedded reference values. It applies NN-B, the normalized 33³ JzAzBz cube with replicated-edge Catmull–Rom interpolation, the signed range extension and D50 XYZ to AP1 transform. [develop.cpp](src/develop.cpp) caches clean float AP1 and applies post-CAT, Exposure, monotonic scene tone, local luminance gain, saturation, scene curves, [OpenDRT 1.1.0 Standard](src/display.cpp), the target transfer and display curves. A preview change after conversion reuses the clean AP1 buffer. The viewer uses an sRGB presentation copy. A tagged P3 export retains the selected P3 output. The display transform follows the local Trichromate port of Jed Smith's OpenDRT. See [third-party notices](licenses/).
 
-The app prefers the adjacent `config/data` library, then its embedded copy. `ORIGIN_DATA` can point to a complete alternate data directory. Camera packages are pinned while photos are open. Relaunch after installing a new revision.
+The app prefers the adjacent `config/data` library, then its embedded copy. `ORIGIN_DATA` can point to a complete alternate data directory. Use SSF Works **Install in Origin…** or **File → Install existing profile in Origin…** and verify the destination. Reopen the folder after installation. An open RAW keeps its loaded profile until reloaded.
+
+The installed **Olympus XZ-2** profile `def0517e8c649888` uses PC170023 / PC170024, Adaptive PCA 4/5/4 and the 4690 K Honeycomb capture spectrum assumption. See the [measurement notes](../ssf_works_v2/results/XZ-2/README.md). As with the Stylus 1, the absolute input scale remains provisional.
+
+The installed **Olympus Stylus 1** package includes 56 lights. The Session 4 ORF, Adobe Bayer DNG and DxO Linear DNG share the STYLUS1,1s identifier and open at 3968 × 2976. The DNG labels differ between 1 and 1s. Check the selected profile in Info. Origin keeps the Adobe file in its original sensor geometry and reports the unapplied rectilinear lens warp. The DxO file retains its baked geometry. These files use a provisional input scale of 2 pending a measured M13 calibration.
 
 ## Command line and verification
 
 ```sh
 app="build/Origin 2.app/Contents/MacOS/Origin 2"
 src="$HOME/Documents/_profile_works/2026.12.17 ND3500 REV 1/src"
-"$app" --lamp Honeycomb-4690 --tiff /tmp/chart.tif "$src/dng/DSC_9435.dng" > /tmp/chart.json
-"$app" --lamp Honeycomb-4690 --p3 --tiff /tmp/chart-p3.tif "$src/dng/DSC_9435.dng" > /tmp/chart-p3.json
+"$app" --wb source --lamp Honeycomb-4690 --tiff /tmp/chart.tif "$src/dng/DSC_9435.dng" > /tmp/chart.json
+"$app" --wb source --lamp Honeycomb-4690 --p3 --tiff /tmp/chart-p3.tif "$src/dng/DSC_9435.dng" > /tmp/chart-p3.json
 "$app" --lamp D50 --profile-ev 0 --exposure 0 --tiff /tmp/chart-nef.tif "$src/nef/DSC_9435.NEF"
 "$app" --crop camera --recovery Guided --tiff /tmp/5630.tif "$HOME/Documents/_buffer/D3500_test/sel/_ldng/DSC_5630.dng"
 "$app" --snapshot /tmp/origin-window.png
 ```
 
-CLI TIFF export requires a new output path. Use `--crop camera|full|3:2|4:3` and `--recovery Off|Conservative|Guided`. The optional [Python verification](tests/verify_tiff.py) runs with the existing SSF Works environment. Neither Python nor the profile solver is needed at runtime.
+CLI TIFF export requires a new output path. WB defaults to `--wb shot` even with `--lamp`. Use `--wb source` to follow the selected light. Use `--crop camera|full|3:2|4:3` and `--recovery Off|Conservative|Guided`. The optional [Python verification](tests/verify_tiff.py) runs with the existing SSF Works environment. Neither Python nor the profile solver is needed at runtime.
 
 ```sh
 ../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart.tif
@@ -80,7 +117,7 @@ Both outputs matched the independent decoder, SSF Works and Trichromate referenc
 
 ## Build on macOS
 
-Use CMake 3.22+, a C++20 compiler, Qt 6.6+ Widgets, Concurrent and Test, and LibRaw 0.22. This build used Qt 6.11.1 and the adjacent LibRaw source at revision `a4a4a0a2fa29b5f5fd19c9fbb0e198b8e77b0d5a`. CMake reads its source list without changing that checkout. Set `LIBRAW_SOURCE_DIR` if needed. The optional `ORIGIN_D3500_DIR` enables the integration tests with both original files. Add `-DORIGIN_TEST_FOLDER="$HOME/Documents/_buffer/D3500_test/sel"` for the DSC_5630 folder and its `_ldng` files.
+Use CMake 3.22+, a C++20 compiler, Qt 6.6+ Widgets, Concurrent and Test, and LibRaw 0.22. This build used Qt 6.11.1 and the adjacent LibRaw source at revision `a4a4a0a2fa29b5f5fd19c9fbb0e198b8e77b0d5a`. CMake reads its source list without changing that checkout. Set `LIBRAW_SOURCE_DIR` if needed. The optional `ORIGIN_D3500_DIR` enables the integration tests with both original files. Add `-DORIGIN_TEST_FOLDER="$HOME/Documents/_buffer/D3500_test/sel"` for the DSC_5630 folder and its `_ldng` files. Set `ORIGIN_OS1_DIR` to the Session 4 OS1 source directory for the three Stylus files and mixed-camera tests. Set `ORIGIN_OLYMPUS_FOLDER` to a directory of Stylus 1 ORFs with matching `_ldng` files for the paired render and filmstrip checks. Set `ORIGIN_XZ2_TEST` to an XZ-2 ORF to check the GUI and `ORIGIN_XZ2_DIR` to the December 17 studio `src` folder to test the ORF, equivalent Bayer DNG and a temporary profile-free library.
 
 ```sh
 cmake -S . -B build/dev -DCMAKE_BUILD_TYPE=Release \
@@ -93,4 +130,4 @@ open "build/dev/Origin 2.app"
 
 ## Scope of this build
 
-Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, GPU development, linear DNG and AP1/ACEScct master exports remain planned. The rendered JPEG/PNG and example gallery path keeps the original interaction demo, capped at 1440 pixels and separate from camera development. AP1/ACEScct TIFFs from Trichromate require a future scene input path.
+Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, GPU development, linear DNG and AP1/ACEScct master exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.

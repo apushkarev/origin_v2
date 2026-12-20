@@ -8,7 +8,10 @@ namespace origin {
 class Window : public QMainWindow {
     Q_OBJECT
 public:
-    Window();
+    explicit Window(bool gallery=false);
+    ~Window() override;
+    void restoreFolder();
+    bool empty() const {return photos.isEmpty();}
     void openFolder(const QString &path);
     void openFiles(const QStringList &paths);
     bool ready() const {return !rendering && !preview.pixels.isNull();}
@@ -16,6 +19,7 @@ public:
 signals:
     void rendered();
 protected:
+    void closeEvent(QCloseEvent *) override;
     void resizeEvent(QResizeEvent *) override;
     void dragEnterEvent(QDragEnterEvent *) override;
     void dropEvent(QDropEvent *) override;
@@ -29,10 +33,11 @@ private:
     };
     struct Photo : History {
         QString name, title;
-        QStringList paths;
+        QStringList paths,lights;
         QSize size;
         Edit base;
-        bool rawFile=false;
+        bool rawFile=false,protectedSidecar=false;
+        QJsonObject lastSaved;
         std::shared_ptr<RawPhoto> raw;
         Frame initial;
         int initialTarget=-1;
@@ -40,11 +45,21 @@ private:
         bool sample() const {return paths.size()==2;}
         QImage load(int target) const;
     };
-    Catalog data;
+    const Catalog allLights;
+    Catalog data=allLights;
     QVector<Photo> photos;
     QHash<QString,History> histories;
+    QTimer autosave,openBatch;
+    QStringList finderFiles;
+    bool importing=false;
+    QSet<int> pending;
+    QWidget *workspace,*welcome;
+    bool flushEdits();
+    void queueEdits(int n);
+    QJsonObject recipe() const;
     QSet<int> selected;
     std::optional<Edit> clipboard;
+    bool clipboardRaw=false;
     int index=-1,target=0,anchor=-1;
     bool grouping=false,grouped=false,mouseHeld=false,keyHeld=false;
     QImage input;
@@ -66,7 +81,8 @@ private:
     QWidget *viewer();
     QWidget *filmstrip();
     void addPhoto(Photo photo,const QImage &img);
-    void importPhotos(const QStringList &paths,bool replace);
+    void importPhotos(const QStringList &paths,bool replace,bool silent=false);
+    void loadDirectory(const QString &path,bool silent);
     void select(int n,bool preserve=false);
     void clickThumb(int n,Qt::KeyboardModifiers modifiers);
     void updateSelection();

@@ -1,7 +1,35 @@
 #include "window.h"
+#include "edits.h"
 #include <QtTest>
 
 using namespace origin;
+
+// Small uncompressed RGB LinearRaw input. No image assets or external decoder
+// are required to exercise import, export and sidecar behavior in every build.
+static bool makeDng(const QString &path) {
+    QFile file(path);
+    if(!file.open(QIODevice::WriteOnly))return false;
+    QDataStream out(&file);
+    out.setByteOrder(QDataStream::LittleEndian);
+    constexpr int tags=20,w=160,h=100;
+    constexpr quint32 bits=8+2+12*tags+4,make=bits+6,model=make+6,unique=model+8;
+    constexpr quint32 matrix=unique+12,neutral=matrix+72,strip=neutral+24;
+    out<<quint16(0x4949)<<quint16(42)<<quint32(8)<<quint16(tags);
+    auto tag=[&](quint16 id,quint16 type,quint32 n,quint32 value){out<<id<<type<<n<<value;};
+    tag(256,4,1,w);tag(257,4,1,h);tag(258,3,3,bits);
+    tag(259,3,1,1);tag(262,3,1,34892);tag(271,2,5,make);tag(272,2,7,model);
+    tag(273,4,1,strip);tag(274,3,1,1);tag(277,3,1,3);tag(278,4,1,h);
+    tag(279,4,1,w*h*6);tag(284,3,1,1);tag(50706,1,4,0x401);tag(50707,1,4,0x101);
+    tag(50708,2,12,unique);tag(50717,4,1,65535);tag(50721,10,9,matrix);
+    tag(50728,5,3,neutral);tag(50778,3,1,21);
+    out<<quint32(0)<<quint16(16)<<quint16(16)<<quint16(16);
+    out.writeRawData("Test\0\0Linear\0\0Test Linear",26);
+    for(int i=0;i<9;++i)out<<qint32(i%4==0)<<qint32(1);
+    for(int i=0;i<3;++i)out<<quint32(1)<<quint32(1);
+    if(file.pos()!=strip)return false;
+    for(int i=0;i<w*h;++i)out<<quint16(6500)<<quint16(5500)<<quint16(5000);
+    return out.status()==QDataStream::Ok;
+}
 
 class BatchDialogs : public QObject {
 public:
@@ -24,6 +52,7 @@ class WindowTest : public QObject {
     }
     QPushButton *btn(QString id) {return item<QPushButton>(id);}
     QDoubleSpinBox *num(QString id){return item<QDoubleSpinBox>("num-"+id);}
+    QTemporaryDir scratch;
     std::unique_ptr<Window> w;
     void snapshot(QString name) {
         auto dir=qEnvironmentVariable("ORIGIN_TEST_SHOTS");
@@ -31,8 +60,12 @@ class WindowTest : public QObject {
     }
 private slots:
     void initTestCase() {
+        QVERIFY(scratch.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,scratch.path());
+        QCoreApplication::setOrganizationName("OriginTests");
         styleApp(*qApp);
-        w=std::make_unique<Window>();w->resize(1440,950);w->show();
+        w=std::make_unique<Window>(true);w->resize(1440,950);w->show();
         QTRY_VERIFY(w->ready());
     }
 
@@ -42,8 +75,10 @@ private slots:
         QImage src(20,20,QImage::Format_ARGB32);src.fill(qRgb(64,64,64));
         auto code=[&]{return qRed(render(src,data,e,0).pixels.pixel(0,0));};
         QCOMPARE(code(),64);
-        e.values["blacks"]=50;QVERIFY(code()<64);
-        e.values["blacks"]=-50;QVERIFY(code()>64);
+        src.fill(qRgb(10,10,10));
+        e.values["blacks"]=50;QVERIFY(code()<10);
+        e.values["blacks"]=-50;QVERIFY(code()>10);
+        src.fill(qRgb(64,64,64));
         e.values["blacks"]=0;
         e.values["place"]=1;
         QVERIFY(std::abs(code()-90)<=1);
@@ -70,6 +105,7 @@ private slots:
         QCOMPARE(scope->width(),item<QLabel>("plot")->width());
         QVERIFY(btn("conversion")->isChecked() && btn("adaptation")->isChecked());
         QVERIFY(btn("tone")->isChecked() && !btn("curves")->isChecked());
+        QVERIFY(btn("saturation")->isChecked() && !btn("equalizer")->isChecked());
         QCOMPARE(btn("help-family")->text(),"Scene light");
         QVERIFY(!w->findChild<QWidget *>("freeze"));
         for(const auto &key:Catalog().help.keys()+QStringList{"spectrum"}) {
@@ -139,6 +175,34 @@ private slots:
         QCOMPARE(num("ev")->value(),0.);
     }
 
+    void curveEdges() {
+        btn("curves")->click();QTest::qWait(25);
+        auto *bar=item<QScrollArea>("controls")->verticalScrollBar();
+        bar->setValue(bar->maximum());
+        auto *curve=item<CurveEditor>("curve");
+        QSignalSpy points(curve,&CurveEditor::edited);
+        auto drag=[&](QPoint from,QPoint to){
+            QTest::mousePress(curve,Qt::LeftButton,{},from);
+            QTest::mouseMove(curve,to,10);
+            QTest::mouseRelease(curve,Qt::LeftButton,{},to);
+        };
+        const int r=curve->width()-11,b=curve->height()-11;
+        drag({11,b},{54,b-1});
+        drag({r-2,11},{r-38,12});
+        QVERIFY(points.size()>=2);
+        auto ends=points.last().first().value<Curve>();
+        QCOMPARE(ends.size(),2);
+        QVERIFY(ends.front().x()>.1 && ends.front().y()==0);
+        QVERIFY(ends.back().x()<.9 && ends.back().y()==1);
+        QTRY_VERIFY(w->ready());snapshot("movedEndpoints");
+        drag({54,b},{11,b-32});
+        drag({r-38,11},{r,45});
+        ends=points.last().first().value<Curve>();
+        QVERIFY(ends.front().x()==0 && ends.front().y()>.1);
+        QVERIFY(ends.back().x()==1 && ends.back().y()<.9);
+        btn("reset-curves")->click();btn("curves")->click();bar->setValue(0);
+    }
+
     void historyAndCompare() {
         num("place")->setValue(1);
         num("ev")->setValue(.5);
@@ -177,17 +241,32 @@ private slots:
 
     void localFileAndExport() {
         QTemporaryDir dir;
-        auto source=dir.filePath("source.png"), png=dir.filePath("out.png"),json=dir.filePath("out.json");
-        QImage in(64,50,QImage::Format_RGB32);in.fill(qRgb(64,64,64));
-        QVERIFY(in.save(source));
-        w->openFiles({source});
-        QCOMPARE(item<QLabel>("filename")->text(),"source.png");
-        QCOMPARE(item<QLabel>("displayPath")->text(),"Rendered input");
+        auto source=dir.filePath("source.DnG"), png=dir.filePath("out.png"),json=dir.filePath("out.json");
+        QVERIFY(makeDng(source));
+        w=std::make_unique<Window>();w->resize(1440,950);w->show();
+        QImage still(40,40,QImage::Format_RGB32);still.fill(Qt::gray);
+        QVERIFY(still.save(png));
+        auto jpg=dir.filePath("source.JPG");
+        QVERIFY(still.save(jpg));
+        for(const auto &suffix:{"jpg","JPEG","png","tif","TIFF","heic","webp","json"})
+            QVERIFY(!RawPhoto::accepts("photo."+QString(suffix)));
+        for(const auto &suffix:{"ORF","orf","OrF","nef","NEF","dng","DNG"})
+            QVERIFY(RawPhoto::accepts("photo."+QString(suffix)));
+        w->openFiles({png,jpg});
+        QVERIFY(w->empty());
+        QMimeData mime;mime.setUrls({QUrl::fromLocalFile(png)});
+        QDragEnterEvent drag({1,1},Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(w.get(),&drag);QVERIFY(!drag.isAccepted());
+        w->openFiles({jpg,source,png});QTRY_VERIFY(w->ready());
+        QCOMPARE(item<QLabel>("filename")->text(),"source.DnG");
+        QCOMPARE(item<QLabel>("count")->text(),"01 / 1");
+        QCOMPARE(item<QComboBox>("family")->currentText(),"Embedded DNG");
+        QVERIFY(!item<QComboBox>("family")->isEnabled());
         num("temp")->setValue(4100);btn("catOn")->click();
         auto *view=item<ImageView>("viewer");btn("sampler")->click();
         QTest::mouseClick(view,Qt::LeftButton,{},view->rect().center());
-        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Follow source");
-        QVERIFY(btn("catOn")->isChecked());QCOMPARE(num("temp")->value(),6000.);
+        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Sampled");
+        QVERIFY(!btn("catOn")->isChecked());QCOMPARE(num("temp")->value(),4100.);
         QCOMPARE(num("tint")->value(),0.);
         btn("revert")->click();btn("grid")->click();btn("clip")->click();
         item<QComboBox>("output")->setCurrentIndex(1);
@@ -198,8 +277,8 @@ private slots:
         QVERIFY(!w->save(source,false,&error));
         QVERIFY2(w->save(png,false,&error),qPrintable(error));
         QImage image(png);
-        QCOMPARE(image.size(),in.size());
-        QVERIFY(std::abs(image.pixelColor(32,25).red()-125)<=1);
+        QCOMPARE(image.size(),QSize(40,25));
+        QVERIFY(image.pixelColor(20,12).red()>0);
         QCOMPARE(image.colorSpace(),targetSpace(1));
         QVERIFY(w->save(json,true,&error));
         QFile f(json);QVERIFY(f.open(QIODevice::ReadOnly));
@@ -207,24 +286,53 @@ private slots:
         QCOMPARE(obj["profileEvMode"].toString(),"visible-pre-profile");
         QCOMPARE(obj["settings"].toObject()["place"].toDouble(),1.);
         QCOMPARE(obj["settings"].toObject()["ev"].toDouble(),1.);
+        QFile exported(png+".edits.json");QVERIFY(exported.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(exported.readAll()).object()["settings"].toObject(),obj["settings"].toObject());
+        QTRY_VERIFY(QFileInfo::exists(source+".origin.json"));
+        auto record=readSidecar(source);
+        QCOMPARE(record["settings"].toObject(),obj["settings"].toObject());
+        w->openFiles({png});QTRY_VERIFY(w->ready());
+        QCOMPARE(num("ev")->value(),1.);
+        QCOMPARE(item<QLabel>("count")->text(),"01 / 1");
+        auto second=dir.filePath("second.dng");
+        QVERIFY(makeDng(second));
+        QFileOpenEvent finder(second);
+        QApplication::sendEvent(qApp,&finder);
+        QTRY_COMPARE(item<QLabel>("filename")->text(),"second.dng");
+        QCOMPARE(num("ev")->value(),0.);
+        QVERIFY(!QFileInfo::exists(png+".origin.json"));
     }
 
     void folderAndEdits() {
         QTemporaryDir dir;
         QImage img(160,100,QImage::Format_RGB32);
         img.fill(qRgb(130,110,100));
-        for(int i=0;i<4;++i)QVERIFY(img.save(dir.filePath(QString::number(i)+".png")));
+        for(int i=0;i<4;++i)QVERIFY(makeDng(dir.filePath(QString::number(i)+".dng")));
+        QVERIFY(img.save(dir.filePath("0.JPG")));
+        QVERIFY(img.save(dir.filePath("export.png")));
         QVERIFY(QDir(dir.path()).mkdir("sub"));
-        QVERIFY(img.save(dir.filePath("sub/out.png")));
+        QVERIFY(makeDng(dir.filePath("sub/out.dng")));
         w->openFolder(dir.path());QTRY_VERIFY(w->ready());
         QCOMPARE(item<QLabel>("count")->text(),"01 / 4");
         QVERIFY(!w->findChild<QPushButton *>("thumb4"));
         btn("sampler")->click();
         auto *v=item<ImageView>("viewer");
         QTest::mouseClick(v,Qt::LeftButton,{},v->rect().center());
-        QVERIFY(num("temp")->value()!=6000);
-        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Follow source");
+        QCOMPARE(num("temp")->value(),6000.);
+        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Sampled");
         num("ev")->setValue(1.25);
+        btn("equalizer")->click();
+        num("eq005")->setValue(17);
+        num("eq016")->setValue(-27);
+        num("eq03")->setValue(23);num("eq055")->setValue(-15);
+        num("rgbContrast")->setValue(19);num("contrast")->setValue(-12);
+        num("pivot")->setValue(.21);
+        num("addSat")->setValue(-10);
+        num("subSat")->setValue(15);
+        btn("reset-saturation")->click();
+        QCOMPARE(num("subSat")->value(),0.);
+        QCOMPARE(num("eq016")->value(),-27.);
+        num("subSat")->setValue(12);num("addSat")->setValue(-5);
         auto menu=[&](int n) {
             btn("thumb"+QString::number(n))->customContextMenuRequested({30,12});
             return qobject_cast<QMenu *>(QApplication::activePopupWidget());
@@ -247,6 +355,43 @@ private slots:
         QCOMPARE(item<QLabel>("count")->text(),"01 / 1");
         w->openFiles({dir.path()});QTRY_VERIFY(w->ready());
         QCOMPARE(num("ev")->value(),1.25);
+        w.reset();
+        QVERIFY(!QFileInfo::exists(dir.filePath("2.dng.origin.json")));
+        QVERIFY(QFileInfo::exists(dir.filePath("3.dng.origin.json")));
+        w=std::make_unique<Window>();w->show();
+        QVERIFY(w->empty() && !btn("export")->isEnabled());
+        QTest::keyClick(w.get(),Qt::Key_Left);
+        w->restoreFolder();QTRY_VERIFY(w->ready());
+        QCOMPARE(item<QLabel>("count")->text(),"01 / 4");
+        QCOMPARE(num("subSat")->value(),12.);
+        QCOMPARE(num("addSat")->value(),-5.);
+        btn("thumb1")->click();QCOMPARE(num("ev")->value(),0.);
+        btn("thumb3")->click();QCOMPARE(num("ev")->value(),1.25);
+        QCOMPARE(num("eq005")->value(),17.);
+        QCOMPARE(num("eq016")->value(),-27.);QCOMPARE(num("eq03")->value(),23.);
+        QCOMPARE(num("eq055")->value(),-15.);
+        QCOMPARE(num("rgbContrast")->value(),19.);QCOMPARE(num("contrast")->value(),-12.);
+        QCOMPARE(num("pivot")->value(),.21);
+        btn("reset-equalizer")->click();
+        QCOMPARE(num("eq016")->value(),0.);
+        QCOMPARE(num("subSat")->value(),12.);
+        w.reset();
+        QVERIFY(readSidecar(dir.filePath("3.dng"))["settings"].toObject()["eq005"]==0.);
+    }
+
+    void invalidSidecar() {
+        QTemporaryDir dir;
+        auto file=dir.filePath("photo.dng");
+        QVERIFY(makeDng(file));
+        QFile f(file+".origin.json");QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{bad");f.close();
+        w=std::make_unique<Window>();w->openFolder(dir.path());QTRY_VERIFY(w->ready());
+        QCOMPARE(num("ev")->value(),0.);
+        num("ev")->setValue(1.);
+        w.reset();
+        QVERIFY(f.open(QIODevice::ReadOnly));QCOMPARE(f.readAll(),QByteArray("{bad"));
+        QSettings().setValue("lastFolder",dir.filePath("gone"));
+        w=std::make_unique<Window>();w->restoreFolder();QVERIFY(w->empty());
     }
 
     void waveParity() {
@@ -273,6 +418,13 @@ private slots:
     void batchRaw() {
         QString folder=qEnvironmentVariable("ORIGIN_TEST_FOLDER");
         if(folder.isEmpty())QSKIP("Set ORIGIN_TEST_FOLDER for the DSC_5630 test.");
+        auto source=folder;
+        folder=scratch.filePath("batch");
+        QVERIFY(QDir().mkpath(folder+"/_ldng"));
+        for(const auto &part:QStringList{"","/_ldng"}) {
+            const auto entries=QDir(source+part).entryList({"*.NEF","*.dng"},QDir::Files);
+            for(const auto &file:entries)QVERIFY(QFile::link(source+part+"/"+file,folder+part+"/"+file));
+        }
         w=std::make_unique<Window>();w->resize(1440,950);w->show();
         BatchDialogs dialogs;
         qApp->installEventFilter(&dialogs);
@@ -299,13 +451,30 @@ private slots:
         large->close();
         btn("scope0")->click();
         auto *viewer=item<ImageView>("viewer");
+        auto *wb=item<QComboBox>("wbMode");
+        QCOMPARE(wb->currentText(),"As shot");
+        QCOMPARE(wb->findText("Sampled"),-1);
+        num("temp")->setValue(6300);num("tint")->setValue(-4);
         QTest::keyClick(w.get(),Qt::Key_W);
         QVERIFY(btn("sampler")->isChecked());
         QTest::mouseClick(viewer,Qt::LeftButton,{},viewer->rect().center());
         QVERIFY(!btn("sampler")->isChecked());
         QCOMPARE(item<LightGrid>("swatches")->accessibleName(),"Light presets, Sun-50");
-        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Follow source");
-        QVERIFY(num("temp")->value()!=6000 || num("tint")->value()!=0);
+        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Sampled");
+        QCOMPARE(num("temp")->value(),6300.);QCOMPARE(num("tint")->value(),-4.);
+        const auto gains=wb->toolTip();
+        QVERIFY(gains.startsWith("Sampled RGB gains"));
+        auto *grid=item<LightGrid>("swatches");
+        QTest::mouseClick(grid,Qt::LeftButton,{},QPoint(grid->width()/2,15));
+        QCOMPARE(grid->accessibleName(),"Light presets, Shade-clear-111");
+        QCOMPARE(wb->currentText(),"Sampled");QCOMPARE(wb->toolTip(),gains);
+        wb->textActivated("As shot");QCOMPARE(wb->currentText(),"As shot");
+        wb->textActivated("Sampled");QCOMPARE(wb->toolTip(),gains);
+        btn("reset-conversion")->click();
+        QCOMPARE(wb->currentText(),"As shot");QCOMPARE(wb->findText("Sampled"),-1);
+        QCOMPARE(num("temp")->value(),6300.);
+        btn("undo")->click();QCOMPARE(wb->toolTip(),gains);
+        QTest::mouseClick(grid,Qt::LeftButton,{},QPoint(grid->width()*3/10,15));
         btn("reset-adaptation")->click();
         auto *recovery=item<QComboBox>("recovery");
         recovery->textActivated("Guided");
@@ -323,13 +492,142 @@ private slots:
         QCOMPARE(item<QLabel>("filename")->text(),"DSC_5776.dng");
         btn("prev")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(crop->currentIndex(),1);
+        btn("equalizer")->click();
+        num("subSat")->setValue(22);num("addSat")->setValue(-8);
+        num("eq005")->setValue(28);num("eq1")->setValue(15);num("eq055")->setValue(-5);
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        snapshot("equalizer");
+        w.reset();
+        w=std::make_unique<Window>();w->show();
+        w->restoreFolder();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(item<QComboBox>("framing")->currentIndex(),1);
+        QCOMPARE(num("subSat")->value(),22.);
+        QCOMPARE(num("eq1")->value(),15.);
+        w->openFolder(folder);QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(item<QComboBox>("recovery")->currentText(),"Guided");
+        QCOMPARE(item<QComboBox>("wbMode")->toolTip(),gains);
+    }
+
+    void olympusFolders() {
+        const QString source=qEnvironmentVariable("ORIGIN_OLYMPUS_FOLDER");
+        if(source.isEmpty())QSKIP("Supply an Olympus capture folder and its _ldng exports");
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.filePath("_ldng")));
+        const auto originals=QDir(source).entryList({"*.ORF"},QDir::Files);
+        QVERIFY(!originals.isEmpty());
+        QString example;
+        for(const auto &name:originals) {
+            const auto base=QFileInfo(name).completeBaseName();
+            const auto dng="_ldng/"+base+".dng";
+            QVERIFY(QFile::link(source+"/"+name,dir.filePath(name)));
+            QVERIFY(QFile::link(source+"/"+dng,dir.filePath(dng)));
+            for(const auto &suffix:{".JPG",".tif",".png",".HEIC"})
+                QVERIFY(QFile(dir.filePath(base+suffix)).open(QIODevice::WriteOnly));
+            auto edits=dng+".origin.json";
+            if(QFileInfo::exists(source+"/"+edits))example=dng;
+        }
+        w=std::make_unique<Window>();w->resize(1440,950);w->show();
+        const auto count=QString("01 / %1").arg(originals.size());
+        auto *camera=item<QComboBox>("profile"),*light=item<QComboBox>("family");
+        for(auto folder:{dir.path(),dir.filePath("_ldng")}) {
+            w->openFolder(folder);
+            QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+            QCOMPARE(item<QLabel>("count")->text(),count);
+            QCOMPARE(camera->currentText(),"Olympus Stylus 1");
+            QCOMPARE(light->currentText(),"Measured daylight");
+            QVERIFY(light->isEnabled());
+            QCOMPARE(light->count(),6);
+            QCOMPARE(item<QComboBox>("wbMode")->currentText(),"As shot");
+            snapshot(folder==dir.path()?"kldORF":"kldDng");
+        }
+        if(!example.isEmpty()) {
+            // The first file in the real folder may already have a sampled
+            // WB. Check fresh defaults above, then restore a separate edit.
+            w.reset();
+            auto file=dir.filePath(example);
+            QVERIFY(QFile::copy(source+"/"+example+".origin.json",file+".origin.json"));
+            w=std::make_unique<Window>();w->resize(1440,950);w->show();
+            camera=item<QComboBox>("profile");light=item<QComboBox>("family");
+            auto record=readSidecar(file);
+            auto saved=record["settings"].toObject();
+            w->openFiles({file});QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+            QCOMPARE(item<QLabel>("filename")->text(),QFileInfo(file).fileName());
+            QCOMPARE(camera->currentText(),"Olympus Stylus 1");
+            QVERIFY(light->isEnabled());
+            if(saved["wbMode"]=="sampled")QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Sampled");
+            QCOMPARE(num("temp")->value(),saved["temp"].toDouble());
+            QCOMPARE(num("place")->value(),saved["place"].toDouble());
+            QCOMPARE(item<QComboBox>("recovery")->currentText(),saved["recovery"].toString());
+            snapshot("kldEdit");
+            w.reset();
+            QCOMPARE(readSidecar(file),record);
+        }
+    }
+
+    void profiledXz2() {
+        const auto path=qEnvironmentVariable("ORIGIN_XZ2_TEST");
+        if(path.isEmpty())QSKIP("Supply an XZ-2 ORF");
+        QTemporaryDir dir;
+        auto alias=dir.filePath("test.orf");
+        QVERIFY(QFile::link(path,alias));
+        w=std::make_unique<Window>();w->resize(1440,950);w->show();
+        QFileOpenEvent finder(alias);
+        QApplication::sendEvent(qApp,&finder);
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(item<QComboBox>("profile")->currentText(),"Olympus XZ-2");
+        QCOMPARE(item<QComboBox>("family")->currentText(),"Measured daylight");
+        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"As shot");
+        QVERIFY(item<QComboBox>("family")->isEnabled());
+        snapshot("xz2");
+        w.reset();
+    }
+
+    void mixedCameras() {
+        const QString folder=qEnvironmentVariable("ORIGIN_OS1_TEST");
+        const QString nikon=qEnvironmentVariable("ORIGIN_D3500_TEST");
+        if(folder.isEmpty() || nikon.isEmpty())QSKIP("Supply D3500 and Stylus fixtures");
+        QTemporaryDir dir;
+        QVERIFY(QFile::link(nikon,dir.filePath("1.dng")));
+        QVERIFY(QFile::link(folder+"/can-1.ORF",dir.filePath("2.ORF")));
+        QVERIFY(QFile::link(folder+"/can-1_ldng.dng",dir.filePath("3.dng")));
+        w=std::make_unique<Window>();w->resize(1440,950);w->show();
+        w->openFolder(dir.path());QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(item<QLabel>("count")->text(),"01 / 3");
+        auto *wb=item<QComboBox>("wbMode"),*family=item<QComboBox>("family");
+        auto *viewer=item<ImageView>("viewer");
+        auto pick=[&]{
+            btn("sampler")->click();
+            QTest::mouseClick(viewer,Qt::LeftButton,{},viewer->rect().center());
+        };
+        pick();QCOMPARE(wb->currentText(),"Sampled");
+        family->textActivated("Honeycomb 4690 K");
+        num("ev")->setValue(.75);
+        QTest::keyClick(w.get(),Qt::Key_C,Qt::ControlModifier);
+        btn("next")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(item<QComboBox>("profile")->currentText(),"Olympus Stylus 1");
+        QCOMPARE(family->findText("Honeycomb 4690 K"),-1);
+        QTest::keyClick(w.get(),Qt::Key_V,Qt::ControlModifier);
+        QCOMPARE(num("ev")->value(),.75);
+        QCOMPARE(wb->currentText(),"As shot");QCOMPARE(wb->findText("Sampled"),-1);
+        QCOMPARE(family->currentText(),"Measured daylight");
+        pick();QCOMPARE(wb->currentText(),"Sampled");
+        const auto sample=wb->toolTip();
+        QTest::keyClick(w.get(),Qt::Key_C,Qt::ControlModifier);
+        btn("next")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QTest::keyClick(w.get(),Qt::Key_V,Qt::ControlModifier);
+        QCOMPARE(wb->currentText(),"Sampled");QCOMPARE(wb->toolTip(),sample);
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        snapshot("stylusSample");
+        w.reset();
     }
 
     void rawWindow() {
         const QString path=qEnvironmentVariable("ORIGIN_D3500_TEST");
         if(path.isEmpty())QSKIP("Set ORIGIN_D3500_DIR to exercise the RAW window");
-        w=std::make_unique<Window>();w->resize(1440,950);w->show();
-        w->openFiles({path});
+        w=std::make_unique<Window>(true);w->resize(1440,950);w->show();
+        auto alias=scratch.filePath("DSC_9435.dng");
+        QVERIFY(QFile::link(path,alias));
+        w->openFiles({alias});
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         auto *family=item<QComboBox>("family");
         QCOMPARE(family->currentText(),"Measured daylight");

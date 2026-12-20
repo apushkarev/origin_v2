@@ -243,6 +243,7 @@ CurveEditor::CurveEditor() {
     setObjectName("curve");
     setCursor(Qt::CrossCursor);
     setAccessibleName("Tone curve editor");
+    setToolTip("Drag the black and white points along either edge. Right-click an interior point to remove it.");
     setFixedHeight(220);
 }
 
@@ -295,22 +296,43 @@ void CurveEditor::mousePressEvent(QMouseEvent *e) {
         return;
     }
     if (e->button()!=Qt::LeftButton) return;
-    auto hit=fromWidget(e->position());
+    const auto hit=fromWidget(e->position());
+    // Test all existing handles before inserting. This also catches a click
+    // slightly to the left of the white handle or right of the black one.
+    int nearest=-1;
+    double distance=10;
     for(int i=0;i<curve.size();++i) {
-        if (QLineF(curve[i],hit).length()<.04) {emit beginEdit();selectPoint(i);return;}
-        if (curve[i].x()>hit.x()) {
-            if (!i || curve[i].x()-hit.x()<.007 || hit.x()-curve[i-1].x()<.007) return;
-            emit beginEdit();curve.insert(i,hit);selectPoint(i);emit edited(curve);return;
-        }
+        const auto d=curve[i]-hit;
+        const auto pixels=std::hypot(d.x()*(width()-22),d.y()*(height()-22));
+        if(pixels<distance) {nearest=i;distance=pixels;}
+    }
+    if(nearest>=0) {emit beginEdit();selectPoint(nearest);return;}
+    if(curve.size()>=256)return;
+    for(int i=1;i<curve.size();++i)if(curve[i].x()>hit.x()) {
+        if(curve[i].x()-hit.x()<.007 || hit.x()-curve[i-1].x()<.007)return;
+        emit beginEdit();curve.insert(i,hit);selectPoint(i);emit edited(curve);return;
     }
 }
 void CurveEditor::mouseMoveEvent(QMouseEvent *e) {
     if (selected<0 || !(e->buttons()&Qt::LeftButton)) return;
     auto hit=fromWidget(e->position());
-    auto &point=curve[selected];point.setY(hit.y());
-    if (selected>0 && selected+1<curve.size())
-        point.setX(std::clamp(hit.x(),curve[selected-1].x()+.005,curve[selected+1].x()-.005));
-    selectPoint(selected);emit edited(curve);
+    constexpr double gap=.005;
+    if(selected==0 || selected==curve.size()-1) {
+        // Slide around the corner onto the nearest edge in screen pixels.
+        const bool black=selected==0;
+        const double edge=black?0.:1.;
+        const double dx=std::abs(hit.x()-edge)*(width()-22);
+        const double dy=std::abs(hit.y()-edge)*(height()-22);
+        if(dx>dy) {
+            hit.setY(edge);
+            hit.setX(black?std::min(hit.x(),curve[1].x()-gap):
+                           std::max(hit.x(),curve[selected-1].x()+gap));
+        } else hit.setX(edge);
+    } else {
+        hit.setX(std::clamp(hit.x(),curve[selected-1].x()+gap,curve[selected+1].x()-gap));
+    }
+    if(curve[selected]==hit)return;
+    curve[selected]=hit;update();emit edited(curve);
 }
 void CurveEditor::mouseReleaseEvent(QMouseEvent *) {emit endEdit();}
 QWidget *spectrumPlot(const Light &light) {
