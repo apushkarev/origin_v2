@@ -7,6 +7,9 @@
 
 namespace origin {
 struct SceneBuffer;
+// Photo exports and reference calculations keep the CPU path. Only UI
+// preview requests opt into platform acceleration.
+enum class RenderMode { Reference, Preview };
 enum class Framing { Camera, Full, ThreeTwo, FourThree };
 enum class Recovery { Off, Conservative, Guided };
 struct RawPhoto {
@@ -40,8 +43,10 @@ struct RawPhoto {
     Vec recover(int x,int y,Vec sensor,quint8 mask,Vec gains,Recovery mode) const;
     bool pickNeutral(QPoint pos,Edit &edit) const;
     QJsonObject metadata(const Edit &edit) const;
-    Frame render(const Edit &edit,const Catalog &catalog,int target,bool full) const;
-    Frame renderFit(const Edit &,const Catalog &,int target,QSize raster) const;
+    Frame render(const Edit &edit,const Catalog &catalog,int target,bool full,
+                 RenderMode mode=RenderMode::Reference) const;
+    Frame renderFit(const Edit &,const Catalog &,int target,QSize raster,
+                    RenderMode mode=RenderMode::Reference) const;
     // Update only the missing part of this grade's zoomed view.
     void refine(Frame &,const Edit &,const Catalog &,int target,Viewport) const;
     QJsonObject exportTiff(const QString &output,const Edit &edit,const Catalog &catalog,int target) const;

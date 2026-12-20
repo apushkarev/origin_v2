@@ -1,0 +1,119 @@
+// Plain 32-bit scalars give C++ and Metal the same layout, including
+// packed AP1 inputs and the existing nine-float scope sample format.
+#ifndef __METAL_VERSION__
+#pragma once
+namespace origin {
+#endif
+struct PreviewUniforms {
+    int width,height,offset,stride;
+    int sx,sy,target,hasGains;
+    float correction[9],toP3[9],to709[9];
+    float exposure,pivot,contrast,rgbContrast;
+    float blacks,shadows,highlights,whites,add,subtract;
+    float black[3],inverseRange[3];
+    int first[8],count[8];
+};
+struct PreviewSegment {
+    float x0,x1,y0,y1,left,right;
+};
+#ifndef __METAL_VERSION__
+} // namespace origin
+#else
+// drt_kernel.h is compiled before this file in the same Metal library.
+struct PreviewSample {float x,scene[4],display[4];};
+constant float3 ap1Y=float3(.2722287168f,.6740817658f,.0536895174f);
+
+inline float stops(float x) {
+    return saturate((log2(max(x,.000703125f)/.18f)+8.f)/12.f);
+}
+
+// Same piecewise Hermite spline as evaluate(). The CPU supplies the
+// tangents for each real interval, so even very close knots stay sharp.
+inline float curve(float x,int k,constant const PreviewUniforms &p,
+                   device const PreviewSegment *segments) {
+    int count=p.count[k];
+    if(!count)return x;
+    int a=p.first[k],b=a+count-1;
+    while(a<b) {
+        int mid=(a+b)/2;
+        if(x<=segments[mid].x1)b=mid;
+        else a=mid+1;
+    }
+    PreviewSegment q=segments[a];
+    float t=saturate((x-q.x0)/(q.x1-q.x0));
+    return saturate(q.y0+(q.y1-q.y0)*t*t*(3-2*t)+t*(1-t)*((1-t)*q.left-t*q.right));
+}
+
+inline float3 grade(float3 v,float gain,constant const PreviewUniforms &p) {
+    if(p.rgbContrast!=1) {
+        float3 s=log2(max(abs(v)*p.exposure/p.pivot,float3(0x1p-24f)));
+        v*=exp2(4.f*(p.rgbContrast-1)*tanh(s*.25f));
+    }
+    if(p.contrast!=1 || p.blacks!=0 || p.whites!=0 || p.shadows!=0 || p.highlights!=0) {
+        float s=log2(max(dot(ap1Y,v)*p.exposure/p.pivot,0x1p-24f));
+        float shift=4.f*(p.contrast-1)*tanh(s*.25f),t=s+shift;
+        float zone;
+        if(t<0) {
+            float split=smoothstep(-5.75f,-2.75f,t);
+            zone=p.blacks*smoothstep(-10.f,-7.f,t)*(1-split)
+                +p.shadows*split*(1-smoothstep(-2.25f,0.f,t));
+        } else {
+            float split=smoothstep(2.2f,5.2f,t);
+            zone=p.highlights*smoothstep(0.f,1.8f,t)*(1-split)
+                +p.whites*split*(1-smoothstep(6.f,9.f,t));
+        }
+        gain*=exp2(shift+zone);
+    }
+    v*=p.exposure*gain;
+    float peak=max(v.r,max(v.g,v.b));
+    if(peak>0 && (v.r!=v.g || v.g!=v.b)) {
+        if(p.subtract>0) {
+            for(int c=0;c<3;c++)if(v[c]>0)v[c]*=pow(v[c]/peak,p.subtract);
+        } else if(p.subtract<0)v+=(peak-v)*(-p.subtract);
+        if(p.add!=0)v+=(v-dot(ap1Y,v))*p.add;
+    }
+    return v;
+}
+
+kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
+                        device const float *gains [[buffer(1)]],
+                        device const PreviewSegment *segments [[buffer(2)]],
+                        constant const PreviewUniforms &p [[buffer(3)]],
+                        device uint *pixels [[buffer(4)]],
+                        device PreviewSample *samples [[buffer(5)]],
+                        device atomic_uint *invalid [[buffer(6)]],
+                        uint tid [[thread_position_in_grid]]) {
+    if(tid>=uint(p.width*p.height))return;
+    int x=tid%p.width,y=tid/p.width;
+    int i=p.offset+y*p.stride+x;
+    float3 v=matrixRGB(p.correction,float3(input[i]));
+    v=grade(v,p.hasGains?gains[i]:1.f,p);
+    for(int c=0;c<3;++c)if(p.count[0] || p.count[c+1]) {
+        float u=stops(v[c]),z=curve(curve(u,0,p,segments),c+1,p,segments);
+        v[c]*=exp2((z-u)*12.f);
+    }
+    float3 rgb=standard(matrixRGB(p.toP3,v),p.target,p.to709);
+    if(!all(isfinite(v)) || !all(isfinite(rgb))) {
+        atomic_store_explicit(invalid,1u,memory_order_relaxed);
+        return;
+    }
+    for(int c=0;c<3;++c) {
+        float u=saturate((rgb[c]-p.black[c])*p.inverseRange[c]);
+        rgb[c]=curve(curve(u,4,p,segments),c+5,p,segments);
+    }
+    uint3 q=uint3(rgb*255.f+.5f);
+    pixels[tid]=0xff000000u|(q.r<<16)|(q.g<<8)|q.b;
+    if(!p.sx)return;
+    if(x%p.sx==0 && y%p.sy==0) {
+        int j=(y/p.sy)*((p.width+p.sx-1)/p.sx)+x/p.sx;
+        samples[j].x=(x+.5f)/float(p.width);
+        for(int c=0;c<3;c++) {
+            samples[j].scene[c]=stops(v[c]);
+            samples[j].display[c]=rgb[c];
+        }
+        samples[j].scene[3]=stops(dot(ap1Y,v));
+        float3 weights=p.target?float3(.22897f,.69174f,.07929f):float3(.2126f,.7152f,.0722f);
+        samples[j].display[3]=dot(weights,rgb);
+    }
+}
+#endif

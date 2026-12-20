@@ -116,6 +116,19 @@ QJsonObject Edit::json() const {
     return result;
 }
 
+std::array<double,2> curveSlopes(const Curve &p,int i) {
+    const int j=i+1;
+    const double h=p[j].x()-p[i].x();
+    auto slope = [&](int n) {
+        if (!n || n == p.size()-1) return (p[j].y()-p[i].y())/h;
+        const auto l=p[n]-p[n-1], r=p[n+1]-p[n];
+        const double a=l.y()/l.x(), b=r.y()/r.x();
+        if (a*b<=0) return 0.;
+        return 3*(l.x()+r.x()) / ((2*r.x()+l.x())/a + (r.x()+2*l.x())/b);
+    };
+    return {slope(i),slope(j)};
+}
+
 double evaluate(const Curve &p, double x) {
     if (x <= p.front().x()) return p.front().y();
     if (x >= p.back().x()) return p.back().y();
@@ -127,15 +140,9 @@ double evaluate(const Curve &p, double x) {
     while (p[j].x() < x) ++j;
     const int i=j-1;
     const double h=p[j].x()-p[i].x(), t=(x-p[i].x())/h;
-    auto slope = [&](int n) {
-        if (!n || n == p.size()-1) return (p[j].y()-p[i].y())/h;
-        const auto l=p[n]-p[n-1], r=p[n+1]-p[n];
-        const double a=l.y()/l.x(), b=r.y()/r.x();
-        if (a*b<=0) return 0.;
-        return 3*(l.x()+r.x()) / ((2*r.x()+l.x())/a + (r.x()+2*l.x())/b);
-    };
+    const auto slope=curveSlopes(p,i);
     return std::clamp(p[i].y()+(p[j].y()-p[i].y())*t*t*(3-2*t)
-                      + h*t*(1-t)*((1-t)*slope(i)-t*slope(j)), 0., 1.);
+                      + h*t*(1-t)*((1-t)*slope[0]-t*slope[1]), 0., 1.);
 }
 
 static QMatrix4x4 diagonal(QVector3D v) {

@@ -672,6 +672,14 @@ private slots:
         w->openFiles({file});
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         auto *view=item<ImageView>("viewer");
+        auto backend=[&]() -> QString {
+            for(auto *label:w->findChildren<QLabel *>("paragraph"))
+                if(label->text().contains("Preview renderer"))return label->text();
+            return {};
+        };
+        QVERIFY(!backend().isEmpty() && !backend().contains("%31"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(backend().contains("Metal"));
+        if(qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU"))QVERIFY(backend().contains("CPU"));
         const double dpr=view->devicePixelRatioF();
         QCOMPARE(view->fitPixels(),QSize(qCeil(view->bounds().width()*dpr),qCeil(view->bounds().height()*dpr)));
         auto png=dir.filePath("whole.png");
@@ -715,6 +723,7 @@ private slots:
         QTest::mouseRelease(view,Qt::LeftButton,{},center+QPoint(201,135));
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QVERIFY(before.area!=view->visiblePixels().area);
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(backend().contains("Metal"));
         QCOMPARE(anchors->text(),levels);
         QTest::keyClick(w.get(),Qt::Key_2,Qt::ControlModifier);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);

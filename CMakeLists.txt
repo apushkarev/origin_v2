@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.5.0 LANGUAGES CXX)
+project(Origin VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,7 +11,7 @@ include(cmake/LibRaw.cmake)
 add_library(origin_ui STATIC
     src/edits.cpp src/edits.h src/autocurve.cpp src/autocurve.h
     src/scene.cpp src/scene.h src/localtone.cpp src/localtone.h
-    src/display.cpp src/display.h src/raw.cpp src/raw.h src/develop.cpp
+    src/display.cpp src/display.h src/drt_kernel.h src/preview.h src/raw.cpp src/raw.h src/develop.cpp
     src/profile.cpp src/profile.h
     src/processing.cpp src/processing.h
     src/widgets.cpp src/widgets.h
@@ -23,11 +23,12 @@ target_include_directories(origin_ui PUBLIC src)
 target_link_libraries(origin_ui PUBLIC Qt6::Widgets Qt6::Concurrent PRIVATE origin_libraw)
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(origin_ui PRIVATE src/waveform.mm)
-    set_source_files_properties(src/waveform.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_sources(origin_ui PRIVATE src/waveform.mm src/preview.mm)
+    set_source_files_properties(src/waveform.mm src/preview.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     set_property(TARGET origin_ui PROPERTY OBJCXX_STANDARD 20)
     target_link_libraries(origin_ui PRIVATE "-framework Metal" "-framework Foundation")
     qt_add_resources(origin_ui shaders PREFIX "/" BASE . FILES src/wave_kernel.h)
+    qt_add_resources(origin_ui preview_shaders PREFIX "/" BASE . FILES src/preview_kernel.h src/drt_kernel.h)
 endif()
 file(GLOB samples CONFIGURE_DEPENDS assets/previews/*.jpg)
 file(GLOB_RECURSE camera_files CONFIGURE_DEPENDS config/data/* licenses/*)
@@ -56,6 +57,8 @@ set_target_properties(origin PROPERTIES
 if(BUILD_TESTING)
     # Explicit offline experiments only. Keep source photos and renders out of application resources.
     if(APPLE)
+        add_executable(preview_bench EXCLUDE_FROM_ALL research/preview/renderer.cpp)
+        target_link_libraries(preview_bench PRIVATE origin_ui)
         add_executable(preview_study EXCLUDE_FROM_ALL research/preview/measure.mm)
         target_link_libraries(preview_study PRIVATE origin_ui "-framework Metal" "-framework Foundation")
         target_compile_options(preview_study PRIVATE -fobjc-arc)

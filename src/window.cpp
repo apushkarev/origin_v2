@@ -480,7 +480,7 @@ void Window::select(int n,bool preserve) {
             if(!raw || reframed)raw=RawPhoto::open(p.paths.front(),dataRoot(),p.framing);
             if(raw->defaults(catalog)!=p.base || (!raw->matrixOnly() && raw->profile->anchors.keys()!=p.lights))
                 fail("The camera or profile changed. Reopen the folder.");
-            fresh=raw->render(p.base,catalog,t,false);
+            fresh=raw->render(p.base,catalog,t,false,RenderMode::Preview);
         });
         if(!error.isEmpty()) {
             QSignalBlocker block(output);
@@ -588,7 +588,7 @@ void Window::describeRaw() {
     auto gains=r.gains(p.edit);
     const auto &f=preview.pixels.isNull()?original:preview;
     inspector->describe(QString("<b>%27 &nbsp; · &nbsp; %1</b><p>%2<br>ISO %3 &nbsp; · &nbsp; %4 s<br>"
-        "%5 × %6 %28 → %7 × %8<br>Black %9 &nbsp; · &nbsp; White %10<br>Input limit %11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
+        "%5 × %6 %28 → %7 × %8<br>Preview renderer &nbsp; %31<br>Black %9 &nbsp; · &nbsp; White %10<br>Input limit %11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
         "<p><b>%29</b><br>Revision %14<br>%15 &nbsp; · &nbsp; %16"
         "<br>Gains %17 &nbsp; 1 &nbsp; %18<br>Input scale %19<br>%20</p>"
         "<p>Profile EV &nbsp;%21<br>Scene Exposure &nbsp;%22 EV<br>Profile range extension &nbsp;%23%<br>%24 × %25 preview</p>"
@@ -604,7 +604,8 @@ void Window::describeRaw() {
         .arg(p.edit.camera.toHtmlEscaped(),r.linear?"RGB · "+r.cropSource:r.cfa(),r.matrixOnly()?r.profile->id:"SSF Works · NN-B + JzAzBz",
              r.linear?"J shows clipping in the exported RGB data. The original sensor mask is unavailable.":
                       r.warpPending?"J shows sensor clipping. Sensor geometry retained. DNG lens warp unapplied.":
-                      "J shows sensor clipping. Full resolution uses bilinear demosaicing."));
+                      "J shows sensor clipping. Full resolution uses bilinear demosaicing.")
+        .arg(f.metal && (f.viewport.area.isEmpty() || f.detail.metal) ? "Metal · scene and display" : "CPU"));
 }
 void Window::inspect(QPoint pos) {
     if(index<0 || !photos[index].raw || !findChild<QPushButton *>("info")->isChecked())return;
@@ -658,7 +659,7 @@ void Window::requestRender() {
             RenderResult result;
             try {
                 auto update=[&](Frame f,const Edit &grade){
-                    if(f.pixels.size()!=fitSize)f=raw->renderFit(grade,catalog,space,fitSize);
+                    if(f.pixels.size()!=fitSize)f=raw->renderFit(grade,catalog,space,fitSize,RenderMode::Preview);
                     raw->refine(f,grade,catalog,space,visible);
                     return f;
                 };
@@ -894,7 +895,7 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
                     p.size=raw->size();p.base=raw->defaults(catalog);
                     matrixCamera=raw->matrixCamera;
                     p.lights=raw->matrixOnly()?QStringList{p.base.lamp}:raw->profile->anchors.keys();
-                    Frame frame=raw->render(p.base,catalog,t,false);
+                    Frame frame=raw->render(p.base,catalog,t,false,RenderMode::Preview);
                     image=frame.screen;
                     if(imported.isEmpty()) {
                         p.raw=std::move(raw);p.initial=std::move(frame);p.initialTarget=t;
@@ -960,13 +961,15 @@ bool Window::save(const QString &path,bool recipe,QString *error) const {
     for (const auto &photo:photos)
         if(!photo.sample() && QFileInfo(photo.paths.first())==QFileInfo(path))
             return fail("Choose another filename to preserve your source.");
-    // A zoomed preview only owns a detail rectangle. Materialize the whole
-    // image at that scale on explicit export, never as a side effect of pan.
-    if(!recipe && !preview.viewport.area.isEmpty()) {
+    // Keep saved pixels independent of the available GPU. A zoom tile
+    // covers only part of the photograph, so render the full raster too.
+    if(!recipe && (preview.metal || !preview.viewport.area.isEmpty())) {
         const auto &p=photos[index];
         *error=fileJob(exportButton,"Developing the whole PNG…",
-            [path,raw=p.raw,e=p.edit,catalog=data,t=target,size=preview.viewport.raster,record=this->recipe()]{
-                const auto image=raw->renderFit(e,catalog,t,size).pixels;
+            [path,raw=p.raw,e=p.edit,catalog=data,space=target,
+             size=preview.viewport.area.isEmpty()?preview.pixels.size():preview.viewport.raster,
+             record=this->recipe()]{
+                const auto image=raw->renderFit(e,catalog,space,size).pixels;
                 QSaveFile file(path);
                 if(!file.open(QIODevice::WriteOnly))origin::fail(file.errorString());
                 if(!image.save(&file,"PNG"))origin::fail("Could not write PNG data.");

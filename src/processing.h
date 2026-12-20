@@ -53,6 +53,7 @@ struct Catalog {
 
 QByteArray resource(const QString &name);
 QJsonDocument jsonResource(const QString &name);
+std::array<double,2> curveSlopes(const Curve &curve,int interval);
 double evaluate(const Curve &curve, double x);
 QColorSpace targetSpace(int target);
 
@@ -66,6 +67,7 @@ struct Viewport {
     bool operator==(const Viewport &) const = default;
 };
 struct Rendered {
+    bool metal=false;
     QImage pixels,screen,sensorMask; // output codes, sRGB presentation, clipping
 };
 struct Frame : Rendered {

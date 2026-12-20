@@ -59,15 +59,89 @@ int difference(const QImage &x,const QImage &y) {
     return peak;
 }
 
+// Ordinary CI also exercises CPU fallback. For a hardware check, set
+// ORIGIN_REQUIRE_METAL=1 so an unavailable device or shader fails the test.
+void compare(const Frame &cpu,const Frame &gpu) {
+    check(!cpu.metal,"Reference used the preview renderer");
+    check(gpu.metal || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"Expected a Metal preview");
+    check(cpu.sensorMask==gpu.sensorMask && cpu.levels.json()==gpu.levels.json(),"Preview metadata mismatch");
+    check(cpu.sampleColumns==gpu.sampleColumns && cpu.samples.size()==gpu.samples.size(),"Preview sample shape");
+    double scene=0,display=0;
+    for(qsizetype j=0;j<cpu.samples.size();++j) {
+        const auto &a=cpu.samples[j],&b=gpu.samples[j];
+        check(std::abs(a.x-b.x)<1e-6,"Incorrect scope column");
+        for(int c=0;c<4;++c) {
+            check(std::isfinite(b.scene[c]) && std::isfinite(b.display[c]),"Non-finite scope sample");
+            scene=std::max(scene,std::abs(double(a.scene[c])-b.scene[c]));
+            display=std::max(display,std::abs(double(a.display[c])-b.display[c]));
+        }
+    }
+    const int peak=difference(cpu.pixels,gpu.pixels);
+    std::printf("%s %dx%d   max RGB %d   scene %.8g   display %.8g\n",
+                gpu.metal?"Metal":"CPU",cpu.pixels.width(),cpu.pixels.height(),peak,scene,display);
+    check(peak<=1 && scene<.001 && display<.001,"Preview and CPU output differ");
+}
+
+void signedInputs(const Catalog &catalog) {
+    RawPhoto raw;
+    raw.profile=std::make_shared<Profile>(Profile::installed(":/config/data"));
+    raw.asShot={1,1,1};
+    raw.linear=true;
+    raw.crop=QRect(0,0,513,173);
+    raw.sensorSize=raw.size();
+    raw.black={512,512,512,0};
+    raw.limit={16383,16383,16383,0};
+    raw.scale=2;
+    for(int y=0;y<raw.size().height();y++)for(int x=0;x<raw.size().width();x++) {
+        int v=y<4?512+y-2:x*32;
+        for(int c=0;c<3;c++) {
+            int sample=y<40?v:y<88?(c==y%3?v:512):(v*(c+1)+y*13)%16384;
+            raw.pixels.push_back(quint16(sample));
+        }
+        raw.flags.push_back(x==512?7:0);
+    }
+    auto e=raw.defaults(catalog);
+    auto render=[&](int target){
+        const auto ref=raw.renderFit(e,catalog,target,raw.size());
+        const auto frame=raw.renderFit(e,catalog,target,raw.size(),RenderMode::Preview);
+        compare(ref,frame);
+    };
+    render(0);
+    e.values["ev"]=2.7;e.values["place"]=.35;
+    e.values["temp"]=4800;e.values["tint"]=-15;
+    e.values["rgbContrast"]=23;e.values["contrast"]=-12;e.values["pivot"]=.27;
+    e.values["blacks"]=-41;e.values["whites"]=23;
+    e.values["subSat"]=45;e.values["addSat"]=14;
+    e.curves[0][0]={{0,.01},{.24,.27},{.54,.67},{.9,.78},{1,1}};
+    e.curves[0][2]={{.02,0},{.3,.26},{.66,.79},{.95,1}};
+    e.curves[1][1]={{0,.05},{.5,.54},{.67,.46},{1,.97}};
+    e.curves[1][3]={{.02,0},{.94,1}};
+    render(0);render(1);
+    e.values["ev"]=-1.35;e.values["subSat"]=-24;e.values["addSat"]=-16;
+    e.toneFilter=ToneFilter::Legacy;
+    e.values["shadowAmount"]=.4;e.values["highlightAmount"]=-.6;
+    e.cat=false;
+    render(1);
+    if(!qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU")) {
+        qputenv("ORIGIN_PREVIEW_CPU","1");
+        auto forced=raw.renderFit(e,catalog,1,raw.size(),RenderMode::Preview);
+        qunsetenv("ORIGIN_PREVIEW_CPU");
+        check(!forced.metal && forced.pixels==raw.renderFit(e,catalog,1,raw.size()).pixels,"CPU override");
+    }
+}
+
 void verify(const RawPhoto &raw,Edit e,const Catalog &catalog,QSize raster,int target) {
     auto proof=raw.renderFit(e,catalog,target,raster);
-    auto view=raw.renderFit(e,catalog,target,{301,207});
+    auto gpu=raw.renderFit(e,catalog,target,raster,RenderMode::Preview);
+    compare(proof,gpu);
+    auto view=raw.renderFit(e,catalog,target,{301,207},RenderMode::Preview);
     check(view.levels.json()==proof.levels.json(),"Resize changed automatic endpoints");
     const auto whole=view.pixels.cacheKey();
     auto move=[&](QRect part){
         auto overlap=view.viewport.area.intersected(part);
         int count=part.width()*part.height()-overlap.width()*overlap.height();
         raw.refine(view,e,catalog,target,{raster,part});
+        check(view.detail.metal==gpu.metal,"Unexpected detail backend");
         check(view.newPixels==count,"Regenerated unchanged pixels");
         check(view.pixels.cacheKey()==whole && view.levels.json()==proof.levels.json(),"Pan changed Fit preview");
         check(difference(view.detail.pixels,proof.pixels.copy(part))<=1,"Tile edge mismatch");
@@ -142,6 +216,6 @@ void integration(const Catalog &c) {
 
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    try {Catalog c;endpoints(c);integration(c);}
+    try {Catalog c;endpoints(c);signedInputs(c);integration(c);}
     catch(const std::exception &e) {fprintf(stderr,"%s\n",e.what());return 1;}
 }

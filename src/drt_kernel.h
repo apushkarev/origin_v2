@@ -1,0 +1,96 @@
+// OpenDRT v1.1.0 Standard, by Jed Smith. GNU GPL v3.
+// Derived from the Trichromate NumPy port of OpenDRT.dctl.
+// https://github.com/jedypod/open-display-transform/tree/v1.1.0
+// See licenses/OpenDRT-GPLv3.txt. Only the 100 nit SDR presets are implemented.
+
+#ifdef __METAL_VERSION__
+#include <metal_stdlib>
+using namespace metal;
+inline float3 matrixRGB(constant const float *m,float3 v) {
+    return float3(dot(float3(m[0],m[1],m[2]),v),dot(float3(m[3],m[4],m[5]),v),
+                  dot(float3(m[6],m[7],m[8]),v));
+}
+#else
+#pragma once
+#include "display.h"
+#include <algorithm>
+#include <cmath>
+namespace origin::drt {
+using std::atan2, std::clamp, std::exp, std::exp2, std::fmod, std::log, std::pow, std::sqrt;
+#endif
+
+// One tone scale, gamut mapping and transfer function for CPU export and
+// Metal preview. The CPU transforms the primaries at double precision.
+inline float drtNorm(float x,float y) {return sqrt(x*x+y*y);}
+inline float hueWeight(float hue,float offset,float width) {
+    constexpr float pi=3.14159265358979323846f;
+    float x=fmod(hue-offset+pi,2*pi)-pi;
+    return exp(-x*x/width);
+}
+inline float drtCode(float x,float softness,float scale) {
+    if (x<=10*softness)x=softness*log(1+exp(x/softness));
+    float u=clamp(x*scale,0.f,1.f);
+    // Request linear display light from the preset. Both tagged targets use sRGB transfer.
+    return u<=.0031308f?12.92f*u:1.055f*pow(u,1/2.4f)-.055f;
+}
+#ifdef __METAL_VERSION__
+inline float3 standard(float3 p,int target,constant const float *p3To709) {
+    const float lift=dot(p,float3(.25f,.2f,.55f))*.35f+.005f;
+#else
+inline Vec standard(Vec p,int target,const Matrix &to709,const Matrix &fromP3) {
+    const float lift=float(p.dot({.25,.2,.55}))*.35f+.005f;
+#endif
+    float r=float(p.x)*.65f+lift,g=float(p.y)*.65f+lift,b=float(p.z)*.65f+lift;
+    float n=sqrt(r*r+g*g+b*b)/sqrt(3.f);
+    if (n==0)return {0.f,0.f,0.f};
+    r/=n;g/=n;b/=n;
+    const float ox=r-b,oy=g-(r+b)*.5f;
+    float d=drtNorm(ox,oy)*.5f;
+    d=1.25f*d*d/(d+.25f);
+    const float hue=fmod(atan2(ox,oy)+4.248741963589793f,2*3.14159265358979323846f);
+    const float red=hueWeight(hue,.1f,.66f),green=hueWeight(hue,4.3f,.66f),blue=hueWeight(hue,2.3f,.66f);
+    const float wr=hueWeight(hue,-.4f,.66f),wb=hueWeight(hue,2.5f,.66f);
+    const float wc=hueWeight(hue,3.3f,.5f);
+
+    const float brilliance=(-2.5f*red-1.5f*green-1.5f*blue)*pow(d,1/.35f);
+    n*=exp2(brilliance*sqrt(n/(1+n)));
+    const float exponent=target?1.509090909090909f:1.580952380952381f;
+    const float t=pow(n/(n+.5555960083320487f),exponent),u=1-t;
+    n=pow(n/(n+.5472814274214447f),exponent);
+
+    const float hc=(u*(1-d)+d*t)*d*red;
+    const float factor=1+hc*(1-2*pow(u,1/.3f));
+    g*=factor;b*=factor;
+    const float hx=wr*d*pow(t,1/.6f)*.6f,hy=green*d*t*(-.35f),hz=wb*d*t*(-.66f);
+    r+=hz-hy;g+=hx-hz;b+=hy-hx;
+    const float cyan=wc*d*u*(-.25f);
+    g+=cyan;b-=cyan;
+
+    const float low=1+4*u*(.25f+.5f*wr+.1f*wb);
+    const float high=(1-d*.5f*wr)*(1-.25f*d);
+    float purity=pow(1-pow(t,low),high);
+    purity*=1+.4f*exp(-4*d*d)*u*u*u*u;
+    purity*=1-.8f*exp(-5*d*d)*pow(t,1/1.4f);
+    r=r*purity+(1-purity);g=g*purity+(1-purity);b=b*purity+(1-purity);
+    const float sat=(r*.25f+g*.2f+b*.55f)*.35f;
+    r=(r-sat)/.65f;g=(g-sat)/.65f;b=(b-sat)/.65f;
+    if(!target) {
+#ifdef __METAL_VERSION__
+        const auto rec=matrixRGB(p3To709,float3(r,g,b));
+#else
+        const auto rec=to709*(fromP3*Vec{r,g,b});
+#endif
+        r=rec.x;g=rec.y;b=rec.z;
+    }
+    float distance=drtNorm(r-b,g-(r+b)*.5f)*.25f;
+    distance=1.1f*distance*distance/(distance+.1f);
+    const float post=exp2((-.5f+(-1.25f*red-1.25f*green-.25f*blue)*d)*distance*n);
+    r*=post;g*=post;b*=post;
+    n*=1.0100415324384389f;
+    n=n*n/(n+.003f);
+    return {drtCode(r,.06f,n),drtCode(g,.08f,n),drtCode(b,.06f,n)};
+}
+
+#ifndef __METAL_VERSION__
+} // namespace origin::drt
+#endif

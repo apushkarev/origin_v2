@@ -1016,6 +1016,7 @@ function showInfo(){
  $('infoPanel').innerHTML=`<img alt="" src="${p.src[target]}"><h2>${safe(p.name)}</h2>
  <dl><dt>Source</dt><dd>${p.local?'Local preview':'AP1 / ACEScct TIFF'}</dd>
  <dt>Original size</dt><dd>${p.w} × ${p.h}</dd>
+ <dt>Preview renderer</dt><dd>Browser · rendered preview</dd>
  <dt>Preview size</dt><dd>${pxW} × ${pxH}</dd>
  <dt>Profile choice</dt><dd>${s.profile}</dd><dt>Scene light</dt><dd>${l.id}</dd><dt>White balance</dt><dd>${$('wbMode').selectedOptions[0].textContent}</dd>
  <dt>Display target</dt><dd>${$('target').selectedOptions[0].textContent}</dd></dl><h2>Interface prototype</h2>

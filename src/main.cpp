@@ -56,9 +56,11 @@ int main(int argc,char **argv) {
     parser.addOption({"profile-ev","Pre-profile exposure for TIFF output.","stops","0"});
     parser.addOption({"exposure","Scene exposure for TIFF output.","stops","0"});
     parser.addOption({"p3","Use Display P3 for TIFF output."});
+    parser.addOption({"cpu-preview","Use CPU processing for the RAW preview, including zoomed regions."});
     parser.addOption({"gallery","Start in the rendered examples."});
     parser.addPositionalArgument("images","RAW folder, ORF, NEF, Bayer DNG or Linear DNG files.","[images…]");
     parser.process(app);
+    if(parser.isSet("cpu-preview"))qputenv("ORIGIN_PREVIEW_CPU","1");
     if(parser.isSet("tiff"))return develop(parser);
     origin::Window window(parser.isSet("gallery"));
     QStringList paths=parser.positionalArguments();

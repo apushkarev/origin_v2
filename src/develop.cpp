@@ -1,5 +1,5 @@
 #include "raw.h"
-#include "scene.h"
+#include "preview.h"
 #include "edits.h"
 #include "display.h"
 #include <QColorSpace>
@@ -13,15 +13,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <thread>
 
 namespace origin {
 namespace {
-struct Pixel {
-    float r,g,b;
-    explicit Pixel(Vec v={}):r(v.x),g(v.y),b(v.z){}
-    Vec rgb() const {return {r,g,b};}
-};
 template<class Job> void rows(int height,Job job) {
     const int n=int(std::clamp(std::thread::hardware_concurrency(),1u,10u));
     std::atomic_int next=0;
@@ -97,10 +93,10 @@ struct CameraTransform {
         hit|=mask!=0;
         return mask?raw.recover(x,y,observed,mask,wb,recovery):observed;
     }
-    Pixel operator()(Vec sensor,bool &extended) const {
+    ScenePixel operator()(Vec sensor,bool &extended) const {
         extended=false;
         Vec rgb=tint*(sensor*multiplier);
-        return Pixel(lamp?lamp->ap1(rgb,&extended):rgb);
+        return ScenePixel(lamp?lamp->ap1(rgb,&extended):rgb);
     }
 };
 
@@ -129,7 +125,9 @@ struct Output {
             active[k][c]=edit.curves[k][0]!=line || edit.curves[k][c+1]!=line;
     }
     std::vector<float> detail(const SceneBuffer &scene) const;
-    Vec scene(Pixel clean,float local=1) const {
+    bool preview(const SceneBuffer &scene,std::span<const float> gains,QRect area,
+                 QImage &image,QPoint dest,int sx=0,int sy=0,std::span<Sample> samples={}) const;
+    Vec scene(ScenePixel clean,float local=1) const {
         Vec v=correction*clean.rgb();
         v=tone.apply(v,ap1xyz.b,local);
         const auto &curves=edit.curves[0];
@@ -201,9 +199,12 @@ struct Footprint {
 struct SceneBuffer {
     InputKey key;
     int width,height;
-    std::vector<Pixel> clean;
+    std::vector<ScenePixel> clean;
     QImage mask;
     mutable ToneCache toneCache;
+#ifdef Q_OS_MACOS
+    mutable std::shared_ptr<MetalInput> metal;
+#endif
     double extended=0;
     SceneBuffer(const RawPhoto &raw,const CameraTransform &convert,InputKey k)
         :key(k),width(k.area.width()),height(k.area.height()),
@@ -274,6 +275,17 @@ struct SceneBuffer {
         extended=double(count)/(width*height);
     }
 };
+bool Output::preview(const SceneBuffer &scene,std::span<const float> gains,QRect area,
+                     QImage &image,QPoint dest,int sx,int sy,std::span<Sample> samples) const {
+#ifdef Q_OS_MACOS
+    const PreviewPass pass{scene.clean,gains,scene.width,area,edit,tone,correction,levels,
+                           target,sx,sy,samples};
+    return renderMetal(scene.metal,pass,image,dest);
+#else
+    return false;
+#endif
+}
+
 std::vector<float> Output::detail(const SceneBuffer &scene) const {
     if(!spatial())return {};
     std::vector<float> y(equalizer.enabled?scene.clean.size():0);
@@ -329,12 +341,12 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
     const auto clean=sceneBuffer(upstream,catalog,grid,{},true);
     const Output output(upstream,catalog,target);
     const auto gains=output.detail(*clean);
-    std::vector<Pixel> codes(clean->clean.size());
+    std::vector<ScenePixel> codes(clean->clean.size());
     rows(clean->height,[&](int y){
         for(int x=0;x<clean->width;++x) {
             const int i=y*clean->width+x;
             auto ap1=output.scene(clean->clean[i],gains.empty()?1:gains[i]);
-            codes[i]=Pixel(openDrt(ap1,target));
+            codes[i]=ScenePixel(openDrt(ap1,target));
         }
     });
     AutoHistogram histogram(edit.autoCurve,target);
@@ -346,12 +358,12 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
 }
 
 // The inexpensive import thumbnail stays independent of the viewer's size.
-Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool full) const {
+Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool full,RenderMode mode) const {
     const auto native=size();
-    return renderFit(edit,catalog,target,full?native:QSize((native.width()+3)/4,(native.height()+3)/4));
+    return renderFit(edit,catalog,target,full?native:QSize((native.width()+3)/4,(native.height()+3)/4),mode);
 }
 
-Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSize raster) const {
+Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSize raster,RenderMode mode) const {
     Output output(edit,catalog,target);
     output.levels=autoLevels(edit,catalog,target);
     const auto clean=sceneBuffer(edit,catalog,raster);
@@ -367,9 +379,11 @@ Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSi
     const int cols=(w+sx-1)/sx;
     frame.sampleColumns=cols;
     frame.samples.resize(cols*((h+sy-1)/sy));
+    frame.metal=mode==RenderMode::Preview &&
+        output.preview(*clean,gains,frame.pixels.rect(),frame.pixels,{},sx,sy,frame.samples);
     auto *trace=frame.samples.data();
     auto *start=frame.pixels.bits();const auto pitch=frame.pixels.bytesPerLine();
-    rows(h,[&](int y){
+    if(!frame.metal)rows(h,[&](int y){
         auto *line=reinterpret_cast<QRgb *>(start+y*pitch);
         for(int x=0;x<w;++x) {
             const auto ap1=output.scene(clean->clean[y*w+x],gains.empty()?1:gains[y*w+x]);
@@ -407,6 +421,7 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
     tile.sensorMask=QImage(view.area.size(),QImage::Format_Grayscale8);
     if(tile.pixels.isNull() || tile.sensorMask.isNull())fail("Could not allocate zoom tile.");
     tile.pixels.setColorSpace(targetSpace(target));
+    tile.metal=frame.metal;
     QRegion missing(view.area);
     const auto old=frame.viewport;
     if(old.raster==view.raster && old.area.intersects(view.area)) {
@@ -415,6 +430,7 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
         QPainter(&tile.pixels).drawImage(offset,frame.detail.pixels);
         QPainter(&tile.sensorMask).drawImage(offset,frame.detail.sensorMask);
         missing-=overlap;
+        tile.metal=tile.metal && frame.detail.metal;
     }
     auto *dst=tile.pixels.bits(),*mask=tile.sensorMask.bits();
     const auto pitch=tile.pixels.bytesPerLine(),maskPitch=tile.sensorMask.bytesPerLine();
@@ -425,6 +441,15 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
         const auto clean=sceneBuffer(edit,catalog,view.raster,halo);
         const auto gains=output.detail(*clean);
         frame.newPixels+=part.width()*part.height();
+        const auto src=part.translated(-halo.topLeft());
+        const auto dest=part.topLeft()-view.area.topLeft();
+        if(tile.metal && output.preview(*clean,gains,src,tile.pixels,dest)) {
+            for(int y=0;y<part.height();++y)
+                std::memcpy(tile.sensorMask.scanLine(dest.y()+y)+dest.x(),
+                            clean->mask.constScanLine(src.y()+y)+src.x(),part.width());
+            continue;
+        }
+        tile.metal=false;
         rows(part.height(),[&](int dy){
             const int y=part.y()+dy,row=y-view.area.y();
             auto *line=reinterpret_cast<QRgb *>(dst+row*pitch);
@@ -494,7 +519,7 @@ QJsonObject RawPhoto::exportTiff(const QString &dest,const Edit &edit,const Cata
             for(int x=0;x<w;++x) {
                 bool used=false,hit=false;
                 int i=(top+dy)*w+x;
-                Pixel clean=spatial?spatial->clean[i]:convert(convert.read(x,top+dy,hit),used);
+                ScenePixel clean=spatial?spatial->clean[i]:convert(convert.read(x,top+dy,hit),used);
                 tally+=used;
                 auto rgb=output.display(output.scene(clean,spatial?gains[i]:1));
                 for(int c=0;c<3;++c)qToLittleEndian<quint16>(qRound(rgb[c]*65535),dst+6*x+2*c);
