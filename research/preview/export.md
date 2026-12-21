@@ -2,9 +2,9 @@
 
 ## What goes into each file
 
-[Export](../../README.md#export) snapshots each selected file's edit and framing. The dimensions come from the upright crop in source pixels. The fit scale, pan rectangle and preview resolution have no bearing on output. For a DNG, choose **Full DNG** to retain the whole available raster. Batch export works in filmstrip order and checks for conflicts with both files and companion records.
+[Export](../../README.md#export) snapshots each selected file's edit and framing. The dimensions come from the upright crop in source pixels. The fit scale, pan rectangle and preview resolution have no bearing on output. For a DNG, choose **Full DNG** to retain the whole available raster. Batch export works in filmstrip order and checks for existing images and source sidecars. RGB exports also check the destination of their edit record.
 
-The [renderer](../../src/develop.cpp) requests full-width strips of at least 512 rows, except at the end of a frame. Each strip reads extra rows for the two guided passes and the equalizer. The pyramid starts on a common grid so the join has the same filter support as the interior. Metal runs reconstruction, camera conversion and the applicable grade. The [output kernel](../../src/preview_kernel.h) quantizes directly from floating point before monitor color management. If Metal fails, Origin retries the image on CPU. The export record identifies the renderer that finished the job.
+The [renderer](../../src/develop.cpp) requests full-width strips of at least 512 rows, except at the end of a frame. Each strip reads extra rows for the two guided passes and the equalizer. The pyramid starts on a common grid so the join has the same filter support as the interior. Metal runs reconstruction, camera conversion and the applicable grade. The [output kernel](../../src/preview_kernel.h) quantizes directly from floating point before monitor color management. If Metal fails, Origin retries the image on CPU. The RGB export record and command-line report identify the renderer that finished the job.
 
 The [writers](../../src/output.cpp) embed sRGB or Display P3 profiles in RGB files. TIFF defaults to ZIP at 16 bits. JPEG defaults to quality 95 with 4:4:4 sampling and progressive off. JPEG XL defaults to lossless at effort 7 with 16-bit RGB input. Lossy mode adds a distance control. See the [libjxl encoder interface](https://libjxl.github.io/libjxl/api_encoder.html). LibRaw decoding, file encoding and storage run on CPU. Strips limit the working set for filters. The final RGB or XYZ frame still needs space in memory.
 
@@ -18,7 +18,7 @@ For DSC_5630.NEF at 100% zoom, a native Qt window test compared 9,919 source pos
 
 ## Linear DNG
 
-The camera step writes XYZ D50 directly after recovery, sensor white balance, Profile EV, conversion tint and the NN-B matrix and JzAzBz LUT. A matrix-only camera uses its embedded conversion. Post-conversion CAT, scene exposure and contrast, Shadows & Highlights, saturation, frequency adjustments, curves and OpenDRT are excluded. The companion JSON separates the applied conversion from the source grade.
+Export writes one standalone Linear DNG. The camera step writes XYZ D50 directly after recovery, sensor white balance, Profile EV, conversion tint and the NN-B matrix and JzAzBz LUT. A matrix-only camera uses its embedded conversion.
 
 The first directory holds a small sRGB thumbnail. Its SubIFD holds three unsigned 16-bit linear channels. The file identifies the data as Origin XYZ D50 and uses the identity color matrix, D50 calibration and D50 neutral. Origin recognizes this representation on import and avoids a second camera profile. See the [Adobe DNG specification](https://helpx.adobe.com/camera-raw/digital-negative.html) for the tag definitions.
 

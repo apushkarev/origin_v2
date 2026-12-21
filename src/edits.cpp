@@ -10,10 +10,14 @@ namespace origin {
 namespace {
 const QString suffix=".origin.json";
 const QString version="origin-edits-1";
-QJsonObject readObject(const QString &path) {
+std::optional<QByteArray> readBytes(const QString &path) {
+    const QFileInfo info(path);
     QFile file(path);
-    if(QFileInfo(path).isSymLink() || !file.open(QIODevice::ReadOnly) || file.size()>1024*1024)return {};
-    return QJsonDocument::fromJson(file.readAll()).object();
+    if(info.isSymLink() || !info.isFile() || !file.open(QIODevice::ReadOnly) || file.size()>1024*1024)
+        return std::nullopt;
+    auto bytes=file.readAll();
+    if(file.error()!=QFileDevice::NoError || bytes.size()!=file.size())return std::nullopt;
+    return bytes;
 }
 void store(const QString &path,const QJsonObject &record) {
     QSaveFile file(path);
@@ -28,10 +32,14 @@ bool matches(const QJsonObject &record,const QFileInfo &file) {
 }
 void check(bool condition) {if(!condition)fail("Invalid or incompatible Origin edits.");}
 }
-QJsonObject readSidecar(const QString &source) {
+QJsonObject readSidecar(const QString &source,std::optional<QByteArray> *snapshot) {
     const QString path=source+suffix;
+    if(snapshot)snapshot->reset();
     if(!QFileInfo::exists(path) && !QFileInfo(path).isSymLink())return {};
-    auto record=readObject(path);
+    const auto bytes=readBytes(path);
+    if(!bytes)fail("Could not safely read "+path);
+    if(snapshot)*snapshot=bytes;
+    auto record=QJsonDocument::fromJson(*bytes).object();
     check(matches(record,QFileInfo(source)));
     int crop=record["framing"].toInt(-1);
     check(crop>=0 && crop<=int(Framing::FourThree) && record["settings"].isObject());
@@ -133,15 +141,27 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
     return upgraded;
 }
 
-QJsonObject writeSidecar(const QString &source,const Edit &edit,Framing crop,const QJsonObject &expected) {
+QJsonObject writeSidecar(const QString &source,const Edit &edit,Framing crop,const QJsonObject &expected,
+                         const std::optional<QByteArray> &rejected) {
     QFileInfo file(source);
     if(!file.isFile())fail("The source image is missing.");
-    auto previous=readSidecar(source);
-    if(previous!=expected)fail("The edits for "+file.fileName()+" changed on disk. Reopen the folder to load them.");
+    const auto path=source+suffix;
+    const auto changed="The edits for "+file.fileName()+" changed on disk. Reopen the folder to load them.";
+    if(rejected) {
+        // Never rename or replace anything on import. On the first actual edit,
+        // preserve the exact file we rejected before committing its replacement.
+        if(readBytes(path)!=rejected)fail(changed);
+        auto backup=path+".bak";
+        for(int i=1;QFileInfo::exists(backup) || QFileInfo(backup).isSymLink();++i)
+            backup=path+".bak."+QString::number(i);
+        if(!QFile::copy(path,backup) || readBytes(backup)!=rejected)
+            fail("Could not back up "+path);
+        if(readBytes(path)!=rejected)fail(changed);
+    } else if(readSidecar(source)!=expected)fail(changed);
     QJsonObject record{{"format",version},{"source",file.fileName()},
         {"bytes",file.size()},{"modified",file.lastModified().toMSecsSinceEpoch()},
         {"framing",int(crop)},{"settings",edit.json()}};
-    if(previous!=record)store(source+suffix,record);
+    if(rejected || expected!=record)store(path,record);
     return record;
 }
 
@@ -149,7 +169,7 @@ void checkExportRecord(const QString &output) {
     auto path=output+".edits.json";
     auto filename=QFileInfo(output).fileName();
     if(QFileInfo::exists(path) || QFileInfo(path).isSymLink()) {
-        auto previous=readObject(path);
+        auto previous=QJsonDocument::fromJson(readBytes(path).value_or(QByteArray{})).object();
         if(previous["exportedImage"]!=filename || previous["exportRecord"]!="origin-export-1")
             fail("An unrelated JSON file already exists at "+path);
     }

@@ -67,7 +67,8 @@ QString nextExportPath(const QString &folder,const QString &source,const ExportO
     auto taken=[](const QString &name){QFileInfo f(name);return f.exists() || f.isSymLink();};
     for(int i=1;i<1000000;++i) {
         QString path=base+(i==1?QString():QString("-%1").arg(i))+suffix;
-        if(!taken(path) && !taken(path+".edits.json") && !taken(path+".origin.json"))return path;
+        if(taken(path) || taken(path+".origin.json"))continue;
+        if(options.format==FileFormat::Dng || !taken(path+".edits.json"))return path;
     }
     fail("Choose a different destination folder.");
 }

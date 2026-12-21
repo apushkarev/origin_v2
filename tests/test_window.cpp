@@ -828,28 +828,78 @@ private slots:
         }
         QVERIFY(!QFileInfo::exists(out.filePath("skip-origin.jpg")));
         options.format=FileFormat::Dng;
+        QFile unrelated(out.filePath("take-origin.dng.edits.json"));
+        QVERIFY(unrelated.open(QIODevice::WriteOnly));unrelated.write("keep");unrelated.close();
         QCOMPARE(editor.exportSelection(out.path(),options,0),QString());
         auto read=[](const QString &path){QFile f(path);if(!f.open(QIODevice::ReadOnly))return QByteArray{};return f.readAll();};
         const auto one=out.filePath("take-origin.dng"),two=out.filePath("take-origin-2.dng");
         QVERIFY(!read(one).isEmpty());QCOMPARE(read(one),read(two));
+        QCOMPARE(read(unrelated.fileName()),QByteArray("keep"));
+        QVERIFY(!QFile::exists(two+".edits.json") && !QFile::exists(two+".origin.json"));
         auto decoded=RawPhoto::open(one);
         QVERIFY(decoded->matrixOnly() && decoded->linear);
         QCOMPARE(decoded->size(),QSize(160,100));
     }
 
+    void invalidSidecar_data() {
+        QTest::addColumn<bool>("malformed");
+        QTest::newRow("malformed JSON")<<true;
+        QTest::newRow("incompatible profile")<<false;
+    }
+
     void invalidSidecar() {
+        QFETCH(bool,malformed);
         QTemporaryDir dir;
-        auto file=dir.filePath("photo.dng");
+        const auto file=dir.filePath("photo.dng");
         QVERIFY(makeDng(file));
-        QFile f(file+".origin.json");QVERIFY(f.open(QIODevice::WriteOnly));
-        f.write("{bad");f.close();
+        QFile f(file+".origin.json");
+        if(malformed) {
+            QVERIFY(f.open(QIODevice::WriteOnly));f.write("{bad");f.close();
+        } else {
+            Catalog c;
+            auto other=c.defaults;other.camera="Different camera";other.values["ev"]=2.;
+            writeSidecar(file,other,Framing::Camera,{});
+        }
+        QVERIFY(f.open(QIODevice::ReadOnly));const auto original=f.readAll();f.close();
+        QFile first(f.fileName()+".bak"),backup(f.fileName()+".bak.1");
+        QVERIFY(first.open(QIODevice::WriteOnly));first.write("older");first.close();
+
         w=std::make_unique<Window>();w->openFolder(dir.path());QTRY_VERIFY(w->ready());
         QCOMPARE(num("ev")->value(),0.);
+        auto *notice=item<QLabel>("notification");
+        QVERIFY(notice->text().isEmpty());
+        QVERIFY(f.open(QIODevice::ReadOnly));QCOMPARE(f.readAll(),original);f.close();
+        QVERIFY(!backup.exists());
         num("ev")->setValue(1.);
+        QTRY_VERIFY(backup.exists());
+        QVERIFY(notice->text().isEmpty());
+        QVERIFY(first.open(QIODevice::ReadOnly));QCOMPARE(first.readAll(),QByteArray("older"));
+        QVERIFY(backup.open(QIODevice::ReadOnly));QCOMPARE(backup.readAll(),original);
+        QCOMPARE(readSidecar(file)["settings"].toObject()["ev"].toDouble(),1.);
+        num("ev")->setValue(.5);
         w.reset();
-        QVERIFY(f.open(QIODevice::ReadOnly));QCOMPARE(f.readAll(),QByteArray("{bad"));
+        QVERIFY(!QFile::exists(f.fileName()+".bak.2"));
+        w=std::make_unique<Window>();w->restoreFolder();QTRY_VERIFY(w->ready());
+        QCOMPARE(num("ev")->value(),.5);
+        QVERIFY(item<QLabel>("notification")->text().isEmpty());
         QSettings().setValue("lastFolder",dir.filePath("gone"));
         w=std::make_unique<Window>();w->restoreFolder();QVERIFY(w->empty());
+    }
+
+    void changedSidecar() {
+        QTemporaryDir dir;
+        const auto file=dir.filePath("source.dng");
+        QVERIFY(makeDng(file));
+        QFile f(file+".origin.json");
+        QVERIFY(f.open(QIODevice::WriteOnly));f.write("old");f.close();
+        std::optional<QByteArray> rejected;
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,readSidecar(file,&rejected));
+        QVERIFY(rejected.has_value());
+        QVERIFY(f.open(QIODevice::WriteOnly));f.write("new");f.close();
+        Catalog c;
+        QVERIFY_THROWS_EXCEPTION(std::runtime_error,writeSidecar(file,c.defaults,Framing::Camera,{},rejected));
+        QVERIFY(f.open(QIODevice::ReadOnly));QCOMPARE(f.readAll(),QByteArray("new"));
+        QVERIFY(!QFile::exists(f.fileName()+".bak"));
     }
 
     void skinMonitor() {

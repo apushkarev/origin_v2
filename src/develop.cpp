@@ -652,7 +652,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     const bool xyz=options.format==FileFormat::Dng;
     const bool recipe=options.format==FileFormat::Recipe;
     if(xyz && QFileInfo::exists(dest))fail("Choose a new DNG filename to protect existing RAW files.");
-    if(!recipe)checkExportRecord(dest);
+    if(!recipe && !xyz)checkExportRecord(dest);
     const int w=size().width(),h=size().height(),bits=options.bits();
     const qsizetype n=qsizetype(w)*h;
     if(n<=0 || n>std::numeric_limits<int>::max())fail("Image dimensions exceed the export limit.");
@@ -661,7 +661,6 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     report["source"]=QFileInfo(path).fileName();
     report["framing"]=int(framing);
     report["target"]=xyz?"XYZ D50":target?"Display P3":"sRGB";
-    report["settings"]=stored.json();
     const CameraTransform convert(*this,edit,catalog,xyz);
     Output output(edit,catalog,target);
     bool gpu=options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU");
@@ -758,17 +757,12 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     report["rangeExtensionFraction"]=extended/h;
     if(xyz) {
         report["conversionOnly"]=true;
-        // Keep the complete source settings for reproducibility, clearly
-        // separate from the subset actually used by the LinearRaw branch.
-        report["sourceSettings"]=report.take("settings");
-        auto applied=defaults(catalog);
-        applied.lamp=edit.lamp;applied.wb=edit.wb;applied.sampled=edit.sampled;
-        applied.recovery=edit.recovery;applied.bypassed.insert("cat");
-        for(auto key:{"place","rawTint","cct"})applied.values[key]=edit.values[key];
-        report["settings"]=applied.json();
         encodeDng(dest,size(),linear,report);
-    } else encodeRGB(dest,options,size(),target,pixels,report);
-    writeExportRecord(dest,report);
+    } else {
+        report["settings"]=stored.json();
+        encodeRGB(dest,options,size(),target,pixels,report);
+        writeExportRecord(dest,report);
+    }
     return report;
 }
 

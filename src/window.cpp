@@ -345,8 +345,8 @@ bool Window::flushEdits() {
     for(int n:std::as_const(pending)) {
         auto &p=photos[n];
         try {
-            if(p.protectedSidecar)fail("Existing edits are incompatible with "+p.name+". The JSON was preserved.");
-            p.lastSaved=writeSidecar(p.paths.first(),p.edit,p.framing,p.lastSaved);
+            p.lastSaved=writeSidecar(p.paths.first(),p.edit,p.framing,p.lastSaved,p.rejectedSidecar);
+            p.rejectedSidecar.reset();
         } catch(const std::exception &ex) {
             unsaved.insert(n);
             if(message.isEmpty())message=QString::fromUtf8(ex.what());
@@ -1159,7 +1159,7 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
     }
     struct Imported {Photo photo;QImage image;bool placeholder;};
     QList<Imported> imported;
-    QStringList bad,badEdits;
+    QStringList bad;
     int upgraded=0;
     std::atomic_int completed=0;
     auto error=fileJob(this,replace?"Opening folder…":"Opening photographs…",[&,t=target,catalog=allLights]{
@@ -1169,10 +1169,11 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
             p.name=file.fileName();p.paths={file.absoluteFilePath()};p.title=file.completeBaseName();
             p.base=catalog.defaults;
             auto &record=p.lastSaved;
+            std::optional<QByteArray> snapshot;
             try {
-                record=readSidecar(p.paths.first());
+                record=readSidecar(p.paths.first(),&snapshot);
                 p.framing=Framing(record.value("framing").toInt());
-            } catch(const std::exception &) {p.protectedSidecar=true;}
+            } catch(const std::exception &) {p.rejectedSidecar=snapshot;}
             QImage image;
             try {
                 QString matrixCamera;
@@ -1189,7 +1190,7 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
                 p.title=p.base.camera;
                 p.edit=p.base;
                 try {upgraded+=restoreSettings(record,catalog,p.edit,p.lights,matrixCamera);}
-                catch(const std::exception &) {p.protectedSidecar=true;}
+                catch(const std::exception &) {p.rejectedSidecar=snapshot;}
                 if(raw) {
                     // A file without an embedded JPEG has already been decoded.
                     // Apply its sidecar now and avoid a second background open.
@@ -1199,7 +1200,6 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
                         p.raw=std::move(raw);p.initial=std::move(frame);p.initialTarget=t;
                     }
                 }
-                if(p.protectedSidecar)badEdits<<p.name;
                 imported.append({std::move(p),image.scaled(320,320,Qt::KeepAspectRatio,Qt::SmoothTransformation),placeholder});
             } catch(const std::exception &ex) {bad<<p.name+" — "+QString::fromUtf8(ex.what());}
             ++completed;
@@ -1230,7 +1230,6 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
     }
     if(upgraded)notifyUser(
         QString("Restored earlier edits with the installed SSF profile. Color may differ on %1 %2.").arg(upgraded).arg(upgraded==1?"photo":"photos"),12000);
-    if(!badEdits.isEmpty())notifyUser("Skipped incompatible edit files for "+badEdits.mid(0,3).join(", "),12000);
     if(!bad.isEmpty() && !silent)QMessageBox::warning(this,"Unsupported or unreadable images",
         "Supported inputs are Olympus ORF, profiled NEF or Bayer DNG, and integer RGB Linear DNG.\n\n"+bad.mid(0,8).join("\n"));
 }

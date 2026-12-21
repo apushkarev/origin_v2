@@ -39,7 +39,8 @@ private:
         QStringList paths,lights;
         QSize size;
         Edit base;
-        bool rawFile=false,protectedSidecar=false;
+        bool rawFile=false;
+        std::optional<QByteArray> rejectedSidecar;
         QJsonObject lastSaved;
         std::shared_ptr<RawPhoto> raw;
         Frame initial;

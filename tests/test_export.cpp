@@ -103,6 +103,9 @@ void verify() {
     o.gpu=true;o.format=FileFormat::Dng;
     const auto record=run("conversion.dng");
     check(!record.contains("autoLevels") && record["conversionOnly"].toBool(),"DNG included Auto Curves");
+    check(!record.contains("settings") && !record.contains("sourceSettings"),"DNG returned a grade");
+    check(!QFile::exists(temp.filePath("conversion.dng.edits.json")) &&
+          !QFile::exists(temp.filePath("conversion.dng.origin.json")),"DNG wrote a sidecar");
     auto dng=RawPhoto::open(temp.filePath("conversion.dng"));
     check(dng->linear && dng->size()==size && dng->matrixOnly(),"DNG layout or re-profiling");
     check(dng->scale>1 && dng->underBlack>0,"DNG lost highlight or signed shadow range");
@@ -119,7 +122,11 @@ void verify() {
     check(error<quantum*.51+5.e-5,"Conversion-only XYZ mismatch");
     const auto place=e.values["place"];
     e=raw.defaults(c);e.values["place"]=place;
+    QFile unrelated(temp.filePath("plain.dng.edits.json"));
+    check(unrelated.open(QIODevice::WriteOnly) && unrelated.write("keep")==4,"Create unrelated JSON");
+    unrelated.close();
     run("plain.dng",0);
+    check(read(unrelated.fileName())=="keep","DNG touched an existing JSON");
     check(read(temp.filePath("conversion.dng"))==read(temp.filePath("plain.dng")),
           "Display target or creative edits changed the DNG");
     e.values["place"]=0;run("gain.dng");

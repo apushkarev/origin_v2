@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.9.5) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.9.6) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -50,13 +50,13 @@ Some DxO Stylus 1 exports lose 16 columns if LibRaw’s mosaic trim is also appl
 
 ## Saved edits
 
-Editing a source creates a neighboring file such as `DSC_5630.dng.origin.json`. The suffix includes the original extension to keep NEFs and DNGs separate. Origin saves changes after a short pause, before switching folders and when closing. Reopening the source restores the camera, light, exposure, recovery, CAT, scene controls, both sets of curves and Linear DNG framing. It checks the source filename, file size and modification time. If a sidecar is incompatible or changes on disk, the app warns and keeps that file intact. Opening an untouched photo creates no sidecar.
+Editing a source creates a neighboring file such as `DSC_5630.dng.origin.json`. The suffix includes the original extension to keep NEFs and DNGs separate. Origin saves changes after a short pause, before switching folders and when closing. Reopening the source restores the camera, light, exposure, recovery, CAT, scene controls, both sets of curves and Linear DNG framing. It checks the source filename, file size and modification time. Opening a photo leaves existing files untouched. If Origin cannot apply an older edit, the first new adjustment preserves that file as `.origin.json.bak` and saves the current edit at the usual path. Existing backups keep their names. Origin stops and warns if a file changes externally or a save fails.
 
 When a matching SSF becomes available, Origin restores a validated matrix-based edit using the new profile’s default light. WB, EV, CAT, framing and other adjustments carry over. Color can change with the new transform. The status bar reports this change. Import leaves the old sidecar intact until you edit the photo again.
 
 Existing **Follow source** edits retain that choice. Select **As shot** to change just WB. **Reset Conversion Settings** also restores the default lamp, recovery and Profile EV, and clears the stored sample. Older sidecars retain their Y contrast and other edits. The new RGB contrast and all six EQ bands start at zero when opening a grade from before 0.3.0.
 
-An image export also writes a record such as `DSC_5630-origin.tif.edits.json`. This describes the baked adjustments and display target. Manual Recipe JSON and export records are for reference. Direct import of these standalone records is still pending. Command-line exports use their explicit options independently of source edits.
+A rendered RGB export also writes a record such as `DSC_5630-origin.tif.edits.json`. This describes the baked adjustments and display target. Manual Recipe JSON and export records are for reference. Direct import of these standalone records is still pending. Command-line exports use their explicit options independently of source edits.
 
 ## Export
 
@@ -77,9 +77,9 @@ Origin remembers the last successful export folder and format, renderer, TIFF de
 
 Origin applies the complete grade, OpenDRT and display curves to rendered RGB images and embeds the selected profile. The examples in `--gallery` support PNG and JSON only.
 
-**Linear DNG** includes demosaicing, selected recovery, camera WB, Profile EV, conversion tint, NN-B and the JzAzBz LUT. For matrix-only files, the embedded conversion takes the place of the camera profile. The branch ends at XYZ D50 before creative CAT, scene exposure, tone, local adjustments, saturation, EQ, curves and OpenDRT. Origin opens its exports via the XYZ matrix to avoid applying the SSF twice. The companion JSON distinguishes the applied settings from the full source grade.
+**Linear DNG** writes a single XYZ D50 file after demosaicing, selected recovery, camera WB, Profile EV, conversion tint, NN-B and the JzAzBz LUT. For matrix-only files, the embedded conversion takes the place of the camera profile. Origin opens its exports via the XYZ matrix to avoid applying the SSF twice.
 
-**Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. It writes 8-bit or 16-bit RGB directly from the floating-point grade. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. LibRaw decoding, DNG range packing, file compression and disk writes stay on CPU. Check `renderer` in the export record.
+**Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. It writes 8-bit or 16-bit RGB directly from the floating-point grade. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. LibRaw decoding, DNG range packing, file compression and disk writes stay on CPU. Check `renderer` in the RGB export record or command-line report.
 
 See [file layout, tests and codec setup](research/preview/export.md).
 
