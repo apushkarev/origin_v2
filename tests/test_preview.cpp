@@ -193,13 +193,15 @@ void scopes(const Frame &gpu) {
         qunsetenv("ORIGIN_WAVEFORM_CPU");
         check(difference(wave,referenceWave)<=1,"Mapped waveform disagreement");
     }
-    for(bool scene:{false,true})for(int gain:{1,2,4}) {
-        auto cloud=vectorImage(gpu,281,scene,gain,&metal);
+    for(bool scene:{false,true})for(int gain:{1,2,4})for(bool filtered:{false,true}) {
+        auto cloud=vectorImage(gpu,281,scene,gain,filtered,&metal);
         check(metal || !required,"Missing vectorscope shader");
         qputenv("ORIGIN_SCOPES_CPU","1");
-        const auto expected=vectorImage(gpu,281,scene,gain);
+        const auto expected=vectorImage(gpu,281,scene,gain,filtered);
         qunsetenv("ORIGIN_SCOPES_CPU");
         check(difference(cloud,expected)<=1,"Vectorscope disagreement");
+        for(int y=0;y<cloud.height();++y)for(int x=0;x<cloud.width();++x)
+            check(qAlpha(cloud.pixel(x,y))==qAlpha(expected.pixel(x,y)),"Vectorscope density disagreement");
     }
 }
 

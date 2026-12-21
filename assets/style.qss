@@ -13,6 +13,7 @@ QLabel#filename, QLabel#zoneHeading { font-weight: 600; }
 QPushButton[autoCurve=true] { background: #2d2f33; border-color: #404249; font-size: 11px; padding: 0 1px; }
 QPushButton[autoCurve=true]:hover { border-color: #858891; }
 QPushButton[autoCurve=true]:checked { background: #382f24; border-color: #af8452; color: #f3be73; }
+QPushButton#lowPass, QPushButton#vectorLowPass { font-size: 11px; padding: 0 5px; }
 QPushButton#legacyTone { color: #f3be73; font-size: 11px; }
 QLabel#displayPath, QLabel#inputTypes { color: #aeb0b8; }
 QLabel#capture { color: #bfc2c9; font-size: 11px; }
@@ -49,6 +50,7 @@ QComboBox::drop-down { width: 20px; border: none; }
 QComboBox::down-arrow { image: none; width: 0; }
 QComboBox[flatBox=true] { color: #bec0c6; padding-left: 4px; border-color: transparent; background: transparent; }
 QComboBox[flatBox=true]:hover { background: #2b2d32; }
+QComboBox#waveformMode, QComboBox#vectorGain { padding-right: 4px; }
 QComboBox#wbMode { font-size: 11px; padding-left: 1px; }
 QComboBox QAbstractItemView { background: #2d2f33; border: 1px solid #494b50; outline: none; padding: 4px; }
 QComboBox QAbstractItemView::item { min-height: 24px; }

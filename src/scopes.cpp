@@ -5,26 +5,36 @@
 #include <numbers>
 
 namespace origin {
+namespace {
+// Both scopes sample the same image grid. With the filter off the first
+// pass only selects the RGB or luma channels from the requested domain.
+std::vector<WaveRGB> scopeGrid(const Frame &frame,const WaveSpec &spec) {
+    const auto src=frame.scopeValues();
+    std::vector<WaveRGB> temp(src.size());
+    for(int i=0;i<int(src.size());++i)temp[i]=vertical(src.data(),spec,i);
+    if(!spec.lowPass)return temp;
+    std::vector<WaveRGB> filtered(src.size());
+    for(int i=0;i<int(src.size());++i)filtered[i]=horizontal(temp.data(),spec,i);
+    return filtered;
+}
+}
 QImage waveImage(const Frame &frame,QSize size,bool scene,int mode,bool lowPass,bool *accelerated) {
     if(accelerated)*accelerated=false;
     int n=int(frame.scopeValues().size());
-    if(!n || frame.sampleColumns<=0 || size.isEmpty())return {};
+    if(!n || frame.sampleColumns<=0 || n%frame.sampleColumns || size.isEmpty())return {};
     int w=size.width(),h=size.height();
     float density=float(n)/(w*h)*(mode==2?3:1);
     WaveSpec s{frame.sampleColumns,n/frame.sampleColumns,w,h,scene,mode,lowPass,.46f/(1+4.5f*density)};
     QImage result(size,QImage::Format_RGB32);
     if(result.isNull())return {};
-    const auto *src=frame.scopeValues().data();
 #ifdef Q_OS_MACOS
     if(!qEnvironmentVariableIsSet("ORIGIN_WAVEFORM_CPU") && runWaveMetal(frame,s,result)) {
         if(accelerated)*accelerated=true;
         return result;
     }
 #endif
-    std::vector<WaveRGB> tmp(n),filtered(n);
+    const auto filtered=scopeGrid(frame,s);
     std::vector<Bin> bins(3*w*h);
-    for(int i=0;i<n;++i)tmp[i]=vertical(src,s,i);
-    for(int i=0;i<n;++i)filtered[i]=horizontal(tmp.data(),s,i);
     for(int i=0;i<n;++i)projectWave(filtered.data(),bins.data(),s,i);
     auto *pixels=reinterpret_cast<QRgb *>(result.bits());
     for(int i=0;i<w*h;++i)pixels[i]=wavePixel(bins.data(),s,i);
@@ -50,20 +60,25 @@ ScopeBins histogramBins(const Frame &frame,bool *accelerated) {
     return result;
 }
 
-QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool *accelerated) {
+QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool lowPass,bool *accelerated) {
     if(accelerated)*accelerated=false;
     if(side<=0)return {};
     QImage cloud(side,side,QImage::Format_ARGB32);
     if(cloud.isNull())return {};
+    const int count=int(frame.scopeValues().size());
+    if(!count) {cloud.fill(Qt::transparent);return cloud;}
+    const bool grid=frame.sampleColumns>0 && count%frame.sampleColumns==0;
+    const int cols=grid?frame.sampleColumns:count;
+    const WaveSpec spec{cols,count/cols,side,side,scene,0,lowPass && grid,1.f};
 #ifdef Q_OS_MACOS
-    if(frame.scope && !qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU") && runVectorMetal(frame,scene,gain,cloud)) {
+    if(frame.scope && !qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU") && runVectorMetal(frame,spec,gain,cloud)) {
         if(accelerated)*accelerated=true;
         return cloud;
     }
 #endif
     cloud.fill(Qt::transparent);
-    for (const auto &v:frame.scopeValues()) {
-        const auto &c=scene?v.scene:v.display;
+    for(const auto &sample:scopeGrid(frame,spec)) {
+        const auto &c=sample.v;
         const float y=std::fma(.2126f,c[0],std::fma(.7152f,c[1],.0722f*c[2]));
         const float u=(c[2]-y)*gain/1.8556f,w=(c[0]-y)*gain/1.5748f;
         float sat=std::hypot(u,w);
@@ -142,7 +157,7 @@ void waveform(QPainter &p,QSize size,const Frame &frame,bool scene,int mode,bool
         }
     }
 }
-void vectorPlot(QPainter &p,QSize size,const Frame &frame,bool scene,int gain,bool skin) {
+void vectorPlot(QPainter &p,QSize size,const Frame &frame,bool scene,int gain,bool skin,bool lowPass) {
     const QPointF center(size.width()*.5,size.height()*.5);
     const double radius=.42*std::min(size.width(),size.height());
     if (radius<10) return;
@@ -169,7 +184,7 @@ void vectorPlot(QPainter &p,QSize size,const Frame &frame,bool scene,int gain,bo
         p.drawLine(QPointF(.17,.3)*radius,QPointF(-.5,-.866)*radius);
     }
     const int side=int(3*radius);
-    const QImage cloud=vectorImage(frame,side,scene,gain);
+    const QImage cloud=vectorImage(frame,side,scene,gain,lowPass);
     p.setCompositionMode(QPainter::CompositionMode_Screen);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawImage(QRectF(-radius,-radius,2*radius,2*radius),cloud);
@@ -189,17 +204,31 @@ Scopes::Scopes() {
     plot->installEventFilter(this);
     plot->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     v->addWidget(plot,1);
-    auto *bar=row(nullptr,14,3);
+    auto *bar=row(nullptr,10,3);
     histogram=combo("histogramMode",{"RGB","Luma","Red","Green","Blue"},true);
     wave=combo("waveformMode",{"RGB","Luma","Parade"},true);
-    lowPass=button("lowPass","Low pass",{},"Reduce high-frequency detail before drawing the waveform");
-    lowPass->setCheckable(true);lowPass->setChecked(true);
-    connect(lowPass,&QPushButton::clicked,this,&Scopes::redraw);
+    wave->setFixedWidth(74);
+    auto filterButton=[this](const QString &id,const QString &name){
+        auto *filter=button(id,"Low pass",{},"Reduce fine detail before drawing the "+name);
+        filter->setAccessibleName(name+" low pass");
+        filter->setCheckable(true);
+        filter->setChecked(true);
+        connect(filter,&QPushButton::clicked,this,&Scopes::redraw);
+        return filter;
+    };
+    lowPass=filterButton("lowPass","waveform");
+    vectorLowPass=filterButton("vectorLowPass","vectorscope");
+    expand=button("expandWaveform",{},"expand","Open waveform in a separate window");
+    expand->setIconSize({18,18});
+    connect(expand,&QPushButton::clicked,this,&Scopes::enlarge);
     skin=button("skin",{},"skin","Skin tone guide");
     skin->setCheckable(true);skin->setChecked(true);
     magnify=combo("vectorGain",{"1×","2×","4×"},true);
     magnify->setCurrentIndex(1);
-    bar->addWidget(histogram);bar->addWidget(wave);bar->addWidget(lowPass);bar->addWidget(skin);bar->addWidget(magnify);
+    magnify->setFixedWidth(53);
+    bar->addWidget(histogram);
+    bar->addWidget(wave);bar->addWidget(lowPass);bar->addWidget(expand);
+    bar->addWidget(skin);bar->addWidget(magnify);bar->addWidget(vectorLowPass);
     bar->addStretch();
     domain=new Segments("scopeDomain",{"Scene","Display"},1);
     bar->addWidget(domain);
@@ -219,15 +248,21 @@ void Scopes::enlarge() {
         large->setAttribute(Qt::WA_DeleteOnClose);
         large->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
         large->setMinimumSize(420,260);
-        large->resize(QSize(1180,790).boundedTo(screen()->availableGeometry().size()-QSize(60,100)));
+        const auto available=screen()->availableGeometry();
+        const auto initial=QSize(1040,680).boundedTo(available.size()*.70);
+        large->setGeometry(QStyle::alignedRect(Qt::LeftToRight,Qt::AlignCenter,initial,available));
         large->installEventFilter(this);
-        new QShortcut(QKeySequence(Qt::Key_Escape),large,[this]{if(large)large->close();});
     }
-    large->show();large->raise();redraw();
+    if(!large->isVisible() || large->isMinimized())large->showNormal();
+    large->raise();large->activateWindow();redraw();
 }
 bool Scopes::eventFilter(QObject *object,QEvent *e) {
     if(object==plot && e->type()==QEvent::MouseButtonDblClick && types->index()==1) {
         enlarge();return true;
+    }
+    if(object==large && e->type()==QEvent::KeyPress && static_cast<QKeyEvent *>(e)->key()==Qt::Key_Escape) {
+        large->close();
+        return true;
     }
     if(object==large && e->type()==QEvent::Resize)redraw();
     return QWidget::eventFilter(object,e);
@@ -236,7 +271,8 @@ void Scopes::resizeEvent(QResizeEvent *) {redraw();}
 void Scopes::setFrame(const Frame &f) {frame=f;redraw();}
 void Scopes::redraw() {
     const int type=types->index();
-    lowPass->setVisible(type==1);
+    lowPass->setVisible(type==1);expand->setVisible(type==1);
+    vectorLowPass->setVisible(type==2);
     plot->setToolTip(type==1?"Double-click for a larger live waveform":QString());
     histogram->setVisible(type==0);wave->setVisible(type==1);
     skin->setVisible(type==2);magnify->setVisible(type==2);
@@ -258,7 +294,7 @@ void Scopes::redraw() {
             label(p,{x,r.bottom()+10},QString::number(scene?i*3-8:std::min(255,i*64)));
         }
     } else if (type==1) waveform(p,size,frame,scene,wave->currentIndex(),lowPass->isChecked());
-    else vectorPlot(p,size,frame,scene,1<<magnify->currentIndex(),skin->isChecked());
+    else vectorPlot(p,size,frame,scene,1<<magnify->currentIndex(),skin->isChecked(),vectorLowPass->isChecked());
     p.end();plot->setPixmap(img);
     if(large && large->isVisible()) {
         QPixmap image(large->size()*large->devicePixelRatioF());

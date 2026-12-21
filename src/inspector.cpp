@@ -116,17 +116,15 @@ QVBoxLayout *Inspector::section(QString key,bool open) {
     body->setObjectName(key+"Body");
     auto *v=column(body,6);
     v->setContentsMargins(18,2,18,17);
-    auto *expand=button(key,{}, {},title);
-    expand->setProperty("sectionTitle",true);
     const auto caption=QString(title).replace("&","&&").toUpper();
+    auto *expand=button(key,caption,"disclosure",title);
+    expand->setIconSize({12,12});
+    expand->setProperty("sectionTitle",true);
     expand->setCheckable(true);
     expand->setAccessibleName(title);
-    auto toggle=[=](bool on){
-        body->setVisible(on);
-        expand->setText((on?"⌄  ":"›  ")+caption);
-    };
-    connect(expand,&QPushButton::toggled,this,toggle);
-    expand->setChecked(open);toggle(open);
+    connect(expand,&QPushButton::toggled,body,&QWidget::setVisible);
+    expand->setChecked(open);
+    body->setVisible(open);
     if (key=="curves" || key=="equalizer" || key=="localTone") connect(expand,&QPushButton::toggled,this,[this,head](bool expanded){
         if (!expanded) return;
         QTimer::singleShot(0,this,[this,head]{

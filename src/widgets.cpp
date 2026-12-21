@@ -3,6 +3,36 @@
 
 namespace origin {
 QIcon glyph(const QString &key, QColor normal) {
+    if(key=="disclosure" || key=="expand") {
+        // Draw in the same 24-unit grid as the icon sheet. The disclosure
+        // rotates inside a fixed canvas, independent of font baselines.
+        auto draw=[&](QColor ink,bool open){
+            QPixmap bitmap(96,96);
+            bitmap.fill(Qt::transparent);
+            QPainter p(&bitmap);
+            p.scale(4,4);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(ink,key=="expand"?1.9:3.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            if(key=="expand") {
+                p.drawPolyline(QPolygonF{{4,14},{4,20},{10,20}});
+                p.drawLine(4,20,10,14);
+                p.drawPolyline(QPolygonF{{14,4},{20,4},{20,10}});
+                p.drawLine(14,10,20,4);
+            } else {
+                p.translate(12,12);
+                if(open)p.rotate(90);
+                p.drawPolyline(QPolygonF{{-3.6,-7.2},{3.6,0},{-3.6,7.2}});
+            }
+            p.end();
+            return bitmap;
+        };
+        QIcon icon;
+        for(auto state:{QIcon::Off,QIcon::On}) {
+            icon.addPixmap(draw(normal,state==QIcon::On),QIcon::Normal,state);
+            icon.addPixmap(draw(QColor("#f3be73"),state==QIcon::On),QIcon::Active,state);
+        }
+        return icon;
+    }
     static const auto names=jsonResource("icons.json").array().toVariantList();
     static const QPixmap sheet(":/icons.png");
     const int index=names.indexOf(key);

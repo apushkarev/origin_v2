@@ -1022,7 +1022,7 @@ void Window::keyPressEvent(QKeyEvent *e) {
             "<p><b>"+QKeySequence(Qt::CTRL|Qt::Key_0).toString(QKeySequence::NativeText)+"</b> &nbsp; Fit &nbsp; · &nbsp; "
             "<b>"+QKeySequence(Qt::CTRL|Qt::Key_1).toString(QKeySequence::NativeText)+"</b> &nbsp; 100% &nbsp; · &nbsp; "
             "<b>"+QKeySequence(Qt::CTRL|Qt::Key_2).toString(QKeySequence::NativeText)+"</b> &nbsp; 50%</p>"
-            "<p>Right-click a thumbnail to copy or paste edits. Double-click the waveform to enlarge it.</p>"
+            "<p>Right-click a thumbnail to copy or paste edits. Click the expand arrows or double-click the waveform for a separate live window.</p>"
             "<p><b>G</b> &nbsp; Grid &nbsp; · &nbsp; <b>J</b> &nbsp; Clipping &nbsp; · &nbsp; <b>0</b> &nbsp; Fit &nbsp; · &nbsp; <b>− +</b> &nbsp; Zoom</p>"
             "Click a setting name for help. Drag a slider label to adjust it. Double-click a slider to reset it."));
         return;

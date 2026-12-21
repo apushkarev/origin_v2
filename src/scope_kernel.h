@@ -2,16 +2,16 @@
 #pragma once
 namespace origin {
 #endif
-struct ScopeParams {int count,side,scene,gain;};
+struct ScopeParams {int count,side,gain;};
 #ifndef __METAL_VERSION__
 }
 #else
 #include <metal_stdlib>
 using namespace metal;
-struct Point {float x,scene[4],display[4];};
+// Compiled after wave_kernel.h. Both displays use the same filtered RGB grid.
 
 // Count all channels once. Shards reduce contention in clipped channels.
-kernel void distribution(constant ScopeParams &p [[buffer(0)]],device const Point *src [[buffer(1)]],
+kernel void distribution(constant ScopeParams &p [[buffer(0)]],device const WaveSample *src [[buffer(1)]],
                          device atomic_uint *bins [[buffer(2)]],uint i [[thread_position_in_grid]]) {
     if(i>=uint(p.count))return;
     uint offset=(i%16)*2048;
@@ -29,14 +29,14 @@ kernel void mergeDistribution(constant ScopeParams &p [[buffer(0)]],device const
     out[i]=sum;
 }
 
-inline float2 chroma(device const Point *src,constant ScopeParams &p,uint i) {
-    device const float *v=p.scene?src[i].scene:src[i].display;
+inline float2 chroma(device const WaveRGB *src,constant ScopeParams &p,uint i) {
+    device const float *v=src[i].v;
     float y=fma(.2126f,v[0],fma(.7152f,v[1],.0722f*v[2]));
     return float2((v[2]-y)*p.gain/1.8556f,(v[0]-y)*p.gain/1.5748f);
 }
 // The CPU keeps the last sample's hue and accumulates alpha per bin.
 // Keep both values deterministic regardless of thread scheduling.
-kernel void vectorBins(constant ScopeParams &p [[buffer(0)]],device const Point *src [[buffer(1)]],
+kernel void vectorBins(constant ScopeParams &p [[buffer(0)]],device const WaveRGB *src [[buffer(1)]],
                        device atomic_uint *bins [[buffer(2)]],uint i [[thread_position_in_grid]]) {
     if(i>=uint(p.count))return;
     float2 uv=chroma(src,p,i);
@@ -46,7 +46,7 @@ kernel void vectorBins(constant ScopeParams &p [[buffer(0)]],device const Point 
     atomic_fetch_add_explicit(bins+index,1u,memory_order_relaxed);
     atomic_fetch_max_explicit(bins+index+1,i,memory_order_relaxed);
 }
-kernel void vectorColors(constant ScopeParams &p [[buffer(0)]],device const Point *src [[buffer(1)]],
+kernel void vectorColors(constant ScopeParams &p [[buffer(0)]],device const WaveRGB *src [[buffer(1)]],
                          device const uint *bins [[buffer(2)]],device uint *out [[buffer(3)]],
                          uint i [[thread_position_in_grid]]) {
     if(i>=uint(p.side*p.side))return;

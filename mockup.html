@@ -39,7 +39,7 @@ svg{flex:none}
 h2,h3{font-size:13px;font-weight:590;letter-spacing:.01em}
 h3{font-size:12.5px;color:#dedfe2}
 .pick{position:relative;display:inline-flex;align-items:center;min-width:0;font-weight:480;color:var(--sub);font-size:12px}
-.pick:after,summary:before{content:"";display:block;width:5px;height:5px;border:solid currentColor;border-width:0 1.4px 1.4px 0;transform:rotate(45deg);pointer-events:none;opacity:.8}
+.pick:after{content:"";display:block;width:5px;height:5px;border:solid currentColor;border-width:0 1.4px 1.4px 0;transform:rotate(45deg);pointer-events:none;opacity:.8}
 .pick:after{position:absolute;right:5px;margin-top:-3px}
 select{appearance:none;-webkit-appearance:none;width:100%;height:27px;padding:0 18px 0 4px;text-overflow:ellipsis}
 select:disabled{opacity:.52;cursor:default}
@@ -79,7 +79,9 @@ button.wordmark:hover:not(:disabled){background:transparent}
 .graph{display:flex;justify-content:center;min-width:0;min-height:0;background:var(--graph)}
 .graph canvas{display:block;width:100%;height:100%;min-width:0}
 .graph #vector{width:auto;aspect-ratio:1}
-.scope-tools{padding-inline:var(--gutter)}
+.scope-tools{padding-inline:10px;gap:3px}
+.scope-tools .small button{padding-inline:6px}
+.scope-tools #expandWaveform .ico{width:18px;height:18px}
 .scope-tools .pick,.lampRow .pick{font-size:11.5px}
 .scope-tools select{field-sizing:content}
 .scope-tools .icon{height:24px;width:24px}
@@ -137,8 +139,8 @@ summary{display:flex;align-items:center;gap:8px;list-style:none;color:#bec1c9;pa
 .section-help .ico{width:14px;height:14px}
 button.section-help:hover:not(:disabled),.section-help:focus-visible{color:var(--accent)}
 summary::-webkit-details-marker{display:none}
-summary:before{transform:rotate(-45deg);margin-right:1px;color:var(--sub)}
-details[open]>summary:before{transform:rotate(45deg);margin-top:-3px}
+summary:before{content:"";display:block;flex:0 0 12px;height:12px;margin-right:-4px;background:currentColor;clip-path:polygon(26% 19%,36% 9%,74% 50%,36% 91%,26% 81%,56% 50%)}
+details[open]>summary:before{transform:rotate(90deg)}
 .reset{margin-left:auto;width:22px;height:22px;color:var(--dim)}
 .reset .ico{width:14px}
 .group{padding:0 var(--gutter) 12px}
@@ -194,7 +196,7 @@ details[open]>summary:before{transform:rotate(45deg);margin-top:-3px}
 #curve{width:100%;display:block;aspect-ratio:1.15;background:var(--graph);border-radius:4px;touch-action:none;cursor:crosshair}
 #sampler{margin-left:auto;width:23px;padding:3px}
 #sampler+.reset{margin-left:0}
-#lowPass{font-size:11px;padding:3px 6px}
+#lowPass,#vectorLowPass{font-size:11px;padding:3px 5px}
 #edits{position:fixed;z-index:99;padding:6px;min-width:168px;border:1px solid #494a51;background:var(--bar);border-radius:8px;box-shadow:0 6px 24px #0007}
 #edits button{display:block;width:100%;text-align:left;padding:7px}
 #infoPanel{padding:var(--gutter);user-select:text}
@@ -287,6 +289,7 @@ dialog small{color:var(--dim);font-size:11px}
 <g id="i-redo"><use href="#i-undo" transform="translate(24 0)scale(-1 1)"/></g>
 <g id="i-monitor"><rect x="2" y="3.5" width="20" height="14" rx="2"/><path d="M12 18v3m-4 0h8"/></g>
 <g id="i-export"><path d="M12 15V2.5M7 7.5l5-5 5 5M5 10H3v10a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V10h-2"/></g>
+<g id="i-expand"><path d="M4 14v6h6m-6 0 6-6m4-10h6v6m0-6-6 6"/></g>
 <g id="i-skin"><circle cx="12" cy="12" r="9"/><path d="M15.5 19 6.8 1.7M9 12h6"/></g>
 <g id="i-back"><path d="m14.5 5-7 7 7 7"/></g>
 <g id="i-next"><path d="m9.5 5 7 7-7 7"/></g>
@@ -396,10 +399,12 @@ dialog small{color:var(--dim);font-size:11px}
      <div class="pick" data-options="histogram"><select aria-label="Histogram channels" id="histMode"><option>RGB</option><option>Luma</option><option>Red</option><option>Green</option><option>Blue</option></select></div>
      <div class="pick" data-options="waveform" hidden><select id="waveMode" aria-label="Waveform mode"><option>RGB</option><option>Luma</option><option>Parade</option></select></div>
      <button id="lowPass" data-options="waveform" hidden aria-pressed="true">Low pass</button>
+     <button id="expandWaveform" data-options="waveform" class="icon" data-icon="expand" title="Open waveform in a separate window" hidden></button>
      <div class="line" data-options="vector" hidden>
       <button id="skin" class="icon" data-icon="skin" title="Skin tone guide"></button>
       <div class="pick"><select id="vectorGain" aria-label="Vectorscope magnification"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select></div>
      </div>
+     <button id="vectorLowPass" data-options="vector" hidden aria-pressed="true">Low pass</button>
      <span class="spacer"></span>
      <div class="segments small" role="group" aria-label="Scope reference">
       <button data-domain="scene">Scene</button><button data-domain="display">Display</button>
@@ -1004,7 +1009,7 @@ function showInfo(){
 const palette=['#fa767e','#65dfa3','#7caaff','#e7e7eb'];
 let reference=null,curveHist=null,activeScope='histogram';
 function canvas(id){
- const el=$(id),box=el.getBoundingClientRect(),w=box.width,h=box.height;
+ const el=typeof id==='string'?$(id):id,box=el.getBoundingClientRect(),w=box.width,h=box.height;
  if(w<2||h<2)return null;
  const d=Math.min(2,Math.max(1,devicePixelRatio||1));
  if(el.width!==Math.round(w*d))el.width=Math.round(w*d);
@@ -1034,8 +1039,8 @@ function computeScopes(){
  const original=compareHolds.size>0,data=(original?input:out).data;
  const scene=domain==='scene',stride=Math.max(1,Math.round(Math.sqrt(pxW*pxH/145000)));
  const columns=Math.ceil(pxW/stride),count=columns*Math.ceil(pxH/stride);
- const band=new Float32Array(count*5),cloud=new Float32Array(count*2);
- let j=0,k=0;
+ const band=new Float32Array(count*5);
+ let j=0;
  for(let y=0;y<pxH;y+=stride)for(let x=0;x<pxW;x+=stride){
   const i=4*(pxW*y+x);
   const lr=original?decode[data[i]]:scenePixels[i];
@@ -1048,11 +1053,9 @@ function computeScopes(){
   sceneHist[0][Math.round(R*255)]++;sceneHist[1][Math.round(G*255)]++;sceneHist[2][Math.round(B*255)]++;sceneHist[3][Math.round(sceneY*255)]++;
   const r=scene?R:data[i]/255,g=scene?G:data[i+1]/255,b=scene?B:data[i+2]/255;
   band[j++]=(x/stride+.5)/columns;band[j++]=r;band[j++]=g;band[j++]=b;band[j++]=scene?sceneY:displayY/255;
-  const l=.2126*r+.7152*g+.0722*b;
-  cloud[k++]=(b-l)/1.8556;cloud[k++]=(r-l)/1.5748;
  }
  curveHist={scene:sceneHist,display:displayHist};
- reference={hist:curveHist[domain],band,cloud,scene,columns};
+ reference={hist:curveHist[domain],band,scene,columns};
  drawScopes()
 }
 function histogramShape(c,hist,x,y,w,h,channels,amount=1){
@@ -1082,28 +1085,60 @@ function buffer(w,h){
  const el=document.createElement('canvas');el.width=w;el.height=h;
  return el.getContext('2d')
 }
+let waveWindow=null,waveCanvas=null;
+function expandWaveform(){
+ if(waveWindow&&!waveWindow.closed){waveWindow.focus();return}
+ const w=Math.min(1040,Math.round(screen.availWidth*.7)),h=Math.min(680,Math.round(screen.availHeight*.7));
+ const left=Math.round((screen.availWidth-w)/2),top=Math.round((screen.availHeight-h)/2);
+ const win=window.open('','_blank',`popup=yes,width=${w},height=${h},left=${left},top=${top}`);
+ if(!win){toast('Allow pop-ups for the waveform window');return}
+ waveWindow=win;
+ win.document.title='Origin 2 · Waveform';
+ win.document.body.style.cssText='margin:0;background:black;overflow:hidden';
+ waveCanvas=win.document.createElement('canvas');
+ waveCanvas.style.cssText='display:block;width:100vw;height:100vh';
+ win.document.body.append(waveCanvas);
+ win.addEventListener('resize',()=>requestAnimationFrame(drawSeparateWave));
+ win.addEventListener('keydown',e=>{if(e.key==='Escape')win.close()});
+ win.addEventListener('pagehide',()=>{if(waveWindow===win)waveWindow=waveCanvas=null});
+ drawSeparateWave()
+}
+window.addEventListener('pagehide',()=>waveWindow?.close());
+function drawSeparateWave(){
+ if(waveCanvas&&waveWindow&&!waveWindow.closed)drawWaveTrace(waveCanvas)
+}
 function drawWaveform(){
- const init=canvas('waveform');if(!init||!reference)return;
+ drawWaveTrace('waveform');drawSeparateWave()
+}
+function scopeBand(id){
+ if($(id).getAttribute('aria-pressed')!=='true')return reference.band;
+ if(reference.filtered)return reference.filtered;
+ const cols=reference.columns,rows=reference.band.length/5/cols;
+ let values=reference.band;
+ for(const axis of [1,0]){
+  const result=new Float32Array(values.length),n=axis?rows:cols,r=Math.max(1,Math.floor(n/(axis?58:101)));
+  for(let p=0;p<rows*cols;p++){
+   const j=axis?Math.floor(p/cols):p%cols;
+   for(let k=-r;k<=r;k++){
+    const q=p+(clamp(j+k,0,n-1)-j)*(axis?cols:1),weight=(r+1-Math.abs(k))/(r+1)**2;
+    for(let ch=1;ch<=4;ch++)result[p*5+ch]+=weight*values[q*5+ch]
+   }
+  }
+  values=result
+ }
+ reference.filtered=values;
+ return values
+}
+function drawWaveTrace(el){
+ const init=canvas(el);if(!init||!reference)return;
  const [c,w,h]=init,l=27,t=11,gw=w-33,gh=h-22;
+ if(gw<2||gh<2)return;
  const mode=$('waveMode').value,parade=mode==='Parade',lum=mode==='Luma';
  const cols=reference.columns,band=reference.band,rows=band.length/5/cols;
  const W=Math.ceil(gw*1.8),H=Math.ceil(gh*1.8);
  const plot=buffer(W,H),pix=plot.createImageData(W,H),pixels=pix.data;
  const wave=new Float32Array(W*H*3);
- let a=band;
- if($('lowPass').getAttribute('aria-pressed')==='true'){
-  for(const axis of [0,1]){
-   const out=new Float32Array(a.length),n=axis?rows:cols,r=Math.max(1,Math.floor(n/(axis?58:101)));
-   for(let p=0;p<rows*cols;p++){
-    const j=axis?Math.floor(p/cols):p%cols;
-    for(let k=-r;k<=r;k++){
-     const q=p+(clamp(j+k,0,n-1)-j)*(axis?cols:1),weight=(r+1-Math.abs(k))/(r+1)**2;
-     for(let ch=1;ch<=4;ch++)out[p*5+ch]+=weight*a[q*5+ch]
-    }
-   }
-   a=out
-  }
- }
+ const a=scopeBand('lowPass');
  for(let i=0;i<a.length;i+=5)for(let ch=0;ch<3;ch++){
   const next=i/5%cols===cols-1?i:i+5,k=lum?4:ch+1;
   const x0=(parade?(ch+band[i])/3:band[i])*W,dx=W/cols/(parade?3:1);
@@ -1151,9 +1186,10 @@ function drawVector(){
  }
  const gain=+$('vectorGain').value,sz=Math.max(130,Math.ceil(rad*3)),half=sz/2;
  const plot=buffer(sz,sz),pix=plot.createImageData(sz,sz),weight=new Uint32Array(sz*sz);
- const a=reference.cloud;
- for(let i=0;i<a.length;i+=2){
-   const x=Math.round(half+a[i]*gain*sz),y=Math.round(half-a[i+1]*gain*sz);
+ const a=scopeBand('vectorLowPass');
+ for(let i=0;i<a.length;i+=5){
+   const r=a[i+1],g=a[i+2],b=a[i+3],l=.2126*r+.7152*g+.0722*b;
+   const x=Math.round(half+(b-l)*gain*sz/1.8556),y=Math.round(half-(r-l)*gain*sz/1.5748);
    if(x>=0&&y>=0&&x<sz&&y<sz)weight[x+y*sz]++
  }
  for(let y=0;y<sz;y++)for(let x=0;x<sz;x++){
@@ -1174,7 +1210,8 @@ function selectScope(which){
 function drawScopes(){
  if(!reference)return;
  const render={histogram:drawHistogram,waveform:drawWaveform,vector:drawVector};
- render[activeScope]()
+ render[activeScope]();
+ if(activeScope!=='waveform')drawSeparateWave()
 }
 function drawCurve(){
  if(tab!=='adjust'||!$('curvePanel').open)return;
@@ -1589,12 +1626,15 @@ function bindControls(){
   target=+$('target').value;loadPhoto(index,true);
   gallery.forEach((_,i)=>{if(i!==index)refreshThumb(i)})
  };
+ $('waveform').ondblclick=expandWaveform;
  $('histMode').onchange=drawHistogram;$('waveMode').onchange=drawWaveform;$('vectorGain').onchange=drawVector;
  const actions={
   open:()=>$('files').click(),openFolder:()=>$('folderFiles').click(),undo:()=>historyStep(true),redo:()=>historyStep(false),
   prev:()=>loadPhoto(index-1),next:()=>loadPhoto(index+1),
   revert:()=>resetPart(),sampler:()=>setPicker(!picking),move:()=>setPicker(false),
   lowPass:()=>{press($('lowPass'),$('lowPass').getAttribute('aria-pressed')!=='true');drawWaveform()},
+  expandWaveform,
+  vectorLowPass:()=>{press($('vectorLowPass'),$('vectorLowPass').getAttribute('aria-pressed')!=='true');drawVector()},
   skin:()=>{skin=!skin;press($('skin'),skin);drawVector()},
   clip:()=>{clipping=!clipping;press($('clip'),clipping);requestRender();toast(clipping?'Display clipping · highlights red · shadows blue':'Clipping overlay off')},
   grid:()=>press($('grid'),$('thirds').classList.toggle('visible')),

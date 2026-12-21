@@ -98,26 +98,26 @@ inline unsigned wavePixel(WAVE_DEVICE Bin *bins,WaveSpec s,int i) {
 }
 #undef WAVE_DEVICE
 #ifdef __METAL_VERSION__
-kernel void verticalPass(device const WaveSample *src [[buffer(0)]],device WaveRGB *dst [[buffer(1)]],
-                         constant WaveSpec &s [[buffer(2)]],uint i [[thread_position_in_grid]]) {
+kernel void verticalPass(device const WaveSample *src [[buffer(1)]],device WaveRGB *dst [[buffer(2)]],
+                         constant WaveSpec &s [[buffer(0)]],uint i [[thread_position_in_grid]]) {
     if(i<uint(s.cols*s.rows))dst[i]=vertical(src,s,i);
 }
-kernel void horizontalPass(device const WaveRGB *src [[buffer(0)]],device WaveRGB *dst [[buffer(1)]],
-                           constant WaveSpec &s [[buffer(2)]],uint i [[thread_position_in_grid]]) {
+kernel void horizontalPass(device const WaveRGB *src [[buffer(1)]],device WaveRGB *dst [[buffer(2)]],
+                           constant WaveSpec &s [[buffer(0)]],uint i [[thread_position_in_grid]]) {
     if(i<uint(s.cols*s.rows))dst[i]=horizontal(src,s,i);
 }
-kernel void tracePass(device const WaveRGB *src [[buffer(0)]],device Bin *dst [[buffer(1)]],
-                      constant WaveSpec &s [[buffer(2)]],uint i [[thread_position_in_grid]]) {
+kernel void tracePass(device const WaveRGB *src [[buffer(1)]],device Bin *dst [[buffer(2)]],
+                      constant WaveSpec &s [[buffer(0)]],uint i [[thread_position_in_grid]]) {
     if(i<uint(s.cols*s.rows))projectWave(src,dst,s,i);
 }
-kernel void resolvePass(device Bin *src [[buffer(0)]],device uint *dst [[buffer(1)]],
-                        constant WaveSpec &s [[buffer(2)]],uint i [[thread_position_in_grid]]) {
+kernel void resolvePass(device Bin *src [[buffer(1)]],device uint *dst [[buffer(2)]],
+                        constant WaveSpec &s [[buffer(0)]],uint i [[thread_position_in_grid]]) {
     if(i<uint(s.width*s.height))dst[i]=wavePixel(src,s,i);
 }
 #else
 #ifdef Q_OS_MACOS
 bool runWaveMetal(const Frame &frame,const WaveSpec &spec,QImage &out);
-bool runVectorMetal(const Frame &frame,bool scene,int gain,QImage &out);
+bool runVectorMetal(const Frame &frame,const WaveSpec &spec,int gain,QImage &out);
 bool runHistogramMetal(const Frame &frame,ScopeBins &out);
 #endif
 } // namespace origin

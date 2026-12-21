@@ -118,7 +118,34 @@ private slots:
         QVERIFY(label->isHidden() && radius->isEnabled());
     }
 
+    void waveformWindow() {
+        btn("scope1")->click();
+        auto *expand=btn("expandWaveform");
+        auto *plot=item<QLabel>("plot");
+        QTest::mouseClick(expand,Qt::LeftButton);
+        auto *large=item<QLabel>("waveformWindow");
+        QTRY_VERIFY(large->isVisible() && !large->pixmap().isNull());
+        QVERIFY(large->isWindow() && !large->isFullScreen() && !large->isMaximized());
+        const auto available=large->screen()->availableGeometry();
+        QVERIFY(large->width()<available.width() && large->height()<available.height());
+        qInfo()<<"Waveform window"<<large->geometry()<<"available"<<available;
+        auto dir=qEnvironmentVariable("ORIGIN_TEST_SHOTS");
+        if(!dir.isEmpty())QVERIFY(large->grab().save(dir+"/waveWindow.png"));
+        const auto initial=large->size();
+        QTest::mouseDClick(plot,Qt::LeftButton);
+        QCOMPARE(w->findChildren<QLabel *>("waveformWindow").size(),1);
+        QCOMPARE(large->size(),initial);
+        QTest::keyClick(large,Qt::Key_Escape);
+        QTRY_VERIFY(!w->findChild<QLabel *>("waveformWindow"));
+        QTest::mouseDClick(plot,Qt::LeftButton);
+        large=item<QLabel>("waveformWindow");
+        QVERIFY(large->isVisible() && !large->isFullScreen() && !large->isMaximized());
+        large->close();
+        btn("scope0")->click();
+    }
+
     void layoutAndHelp() {
+        btn("scope0")->click();
         auto *scope=item<Scopes>("scopes");
         QCOMPARE(scope->height(),qRound(.85*scope->width()));
         QCOMPARE(scope->width(),item<QLabel>("plot")->width());
@@ -143,15 +170,55 @@ private slots:
         QCOMPARE(scope->height(),qRound(.85*scope->width()));
         QVERIFY(btn("spectrum")->isVisible());
         snapshot("compact");
+        auto *heading=btn("localTone");
+        QVERIFY(!heading->icon().isNull());
+        const auto sectionWidth=heading->sizeHint().width();
+        heading->click();
+        QVERIFY(!heading->isChecked());
+        QCOMPARE(heading->sizeHint().width(),sectionWidth);
+        heading->click();
+        QVERIFY(heading->isChecked());
+        auto *expand=btn("expandWaveform");
+        auto *vectorFilter=btn("vectorLowPass");
+        QVERIFY(!expand->isVisible() && !vectorFilter->isVisible());
         btn("scope1")->click();
+        QVERIFY(expand->isVisible() && !expand->icon().isNull());
+        QVERIFY(!vectorFilter->isVisible());
+        auto labelsFit=[&](QComboBox *box) {
+            QStyleOptionComboBox option;
+            option.initFrom(box);
+            const auto area=box->style()->subControlRect(QStyle::CC_ComboBox,&option,QStyle::SC_ComboBoxEditField,box);
+            for(int i=0;i<box->count();++i)
+                QVERIFY2(area.width()>=box->fontMetrics().horizontalAdvance(box->itemText(i)),qPrintable(box->itemText(i)));
+        };
+        auto *mode=item<QComboBox>("waveformMode");
+        mode->setCurrentIndex(2);mode->activated(2);
+        QTest::qWait(30);
+        snapshot("waveCompact");
+        labelsFit(mode);
+        mode->setCurrentIndex(0);mode->activated(0);
         btn("scopeDomain0")->click();
         QCOMPARE(item<Segments>("scopeDomain")->index(),0);
         QCOMPARE(item<Segments>("curveDomain")->index(),0);
         btn("curveDomain1")->click();
         QCOMPARE(item<Segments>("scopeDomain")->index(),0);
         btn("scope2")->click();QVERIFY(btn("skin")->isVisible());
+        QVERIFY(!expand->isVisible() && !btn("lowPass")->isVisible());
+        QVERIFY(vectorFilter->isVisible() && vectorFilter->isChecked());
+        const auto *plot=item<QLabel>("plot");
+        auto filtered=plot->pixmap().toImage();
+        snapshot("vectorsCompact");
+        labelsFit(item<QComboBox>("vectorGain"));
+        vectorFilter->click();
+        QVERIFY(plot->pixmap().toImage()!=filtered);
+        QVERIFY(btn("lowPass")->isChecked());
+        btn("scope1")->click();btn("scope2")->click();
+        QVERIFY(!vectorFilter->isChecked());
+        vectorFilter->click();
+        QCOMPARE(plot->pixmap().toImage(),filtered);
         btn("skin")->click();QVERIFY(!btn("skin")->isChecked());
         btn("skin")->click();
+        item<QScrollArea>("controls")->verticalScrollBar()->setValue(0);
         w->resize(1440,950);
         btn("scopeDomain1")->click();btn("curveDomain0")->click();
     }
@@ -731,6 +798,26 @@ private slots:
         w=std::make_unique<Window>();w->restoreFolder();QVERIFY(w->empty());
     }
 
+    void vectorFilter() {
+        // Alternating chroma has a neutral local mean. Filtering the source
+        // grid creates that neutral bin. Blurring the trace would not.
+        Frame frame;
+        frame.sampleColumns=16;
+        for(int y=0;y<16;++y)for(int x=0;x<16;++x) {
+            const float r=(x+y)%2?.8f:.2f;
+            frame.samples.append({(x+.5f)/16,{.5f,.5f,r,0.f},{r,.5f,.5f,0.f}});
+        }
+        for(bool scene:{false,true}) {
+            const auto unfiltered=vectorImage(frame,101,scene,1,false);
+            const auto filtered=vectorImage(frame,101,scene,1,true);
+            QCOMPARE(qAlpha(unfiltered.pixel(50,50)),0);
+            QCOMPARE(qAlpha(filtered.pixel(50,50)),255);
+            QCOMPARE(vectorImage(frame,101,scene,1,false),unfiltered);
+        }
+        frame.samples.resize(1);frame.sampleColumns=1;
+        QCOMPARE(vectorImage(frame,101,false,1,true),vectorImage(frame,101,false,1,false));
+    }
+
     void waveParity() {
         Frame f;
         f.sampleColumns=200;
@@ -821,7 +908,7 @@ private slots:
         btn("scope1")->click();QVERIFY(btn("lowPass")->isChecked());
         QTest::qWait(100);snapshot("wave");
         auto *plot=item<QLabel>("plot");
-        QTest::mouseDClick(plot,Qt::LeftButton);
+        btn("expandWaveform")->click();
         auto *large=item<QLabel>("waveformWindow");
         QTRY_VERIFY(large->isVisible());
         large->resize(1230,880);QTest::qWait(80);
@@ -831,6 +918,17 @@ private slots:
         btn("lowPass")->click();
         QVERIFY(plot->pixmap().toImage()!=filtered);
         if(!dir.isEmpty())QVERIFY(large->grab().save(dir+"/unfiltered.png"));
+        const auto separate=large->pixmap().toImage();
+        btn("scope2")->click();
+        QVERIFY(btn("vectorLowPass")->isChecked());
+        snapshot("vectors");
+        const auto smooth=plot->pixmap().toImage();
+        btn("vectorLowPass")->click();
+        QVERIFY(smooth!=plot->pixmap().toImage());
+        snapshot("vectorsUnfiltered");
+        QCOMPARE(large->pixmap().toImage(),separate);
+        btn("vectorLowPass")->click();
+        btn("scope1")->click();QVERIFY(!btn("lowPass")->isChecked());
         large->close();
         btn("scope0")->click();
         auto *viewer=item<ImageView>("viewer");
