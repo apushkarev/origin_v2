@@ -71,9 +71,11 @@ private:
     Frame original,preview;
     std::optional<Edit> previewEdit;
     void finishPreview();
+    bool matchesView(const Frame &frame) const;
     struct RenderResult {Frame edited,reference;QImage thumbnail;};
     QFutureWatcher<RenderResult> watcher;
     bool rendering=false,dirty=false;
+    quint64 dragSerial=0,renderDrag=0;
     bool displayClip=false;
     SkinView skinView=SkinView::Off;
     QTimer viewportTimer;
@@ -113,7 +115,8 @@ private:
     void requestRender();
     void describeRaw();
     void inspect(QPoint pos);
-    void present();
+    void present() {present(preview);}
+    void present(const Frame &edited);
     void pick(bool active);
     void chooseFiles();
 #ifdef Q_OS_MACOS

@@ -911,6 +911,94 @@ private slots:
         QVERIFY(!QFile::exists(f.fileName()+".bak"));
     }
 
+    void densityPreview() {
+        QTemporaryDir dir;
+        const auto capture=qEnvironmentVariable("ORIGIN_DENSITY_DNG");
+        const auto file=dir.filePath(capture.isEmpty()?"density.dng":QFileInfo(capture).fileName());
+        if(capture.isEmpty()) {
+            QVERIFY(makeDng(file));
+        } else {
+            QVERIFY(QFile::link(capture,file));
+            if(QFile::exists(capture+".origin.json"))QVERIFY(QFile::copy(capture+".origin.json",file+".origin.json"));
+        }
+        w=std::make_unique<Window>();w->resize(1440,950);w->show();w->openFiles({file});
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        btn("filmTab")->click();
+        if(!btn("filmOn")->isChecked())btn("filmOn")->click();
+        btn("lookPreset")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        auto *slider=item<QSlider>("densityOffset");
+        auto *value=num("densityOffset");
+        const auto &frame=w->findChild<Inspector *>()->displayedFrame();
+        qInfo()<<"Density input"<<QFileInfo(file).fileName()<<item<QComboBox>("filmStock")->currentText()
+               <<item<QComboBox>("filmPaper")->currentText()<<item<QComboBox>("filmMode")->currentText()<<value->value();
+        QVERIFY(slider->isEnabled());
+        value->setValue(-1.);
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        const QImage low=frame.pixels;
+        value->setValue(1.);
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        const QImage high=frame.pixels;
+        QVERIFY(high!=low);
+        QVERIFY(frame.metalFilm || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"));
+
+        // Keep a newer edit pending as each worker completes. A drag must
+        // show intermediate frames, then settle on the last requested value.
+        slider->setSliderDown(true);
+        slider->setValue(100);
+        int frames=0,events=0;
+        auto prior=frame.pixels.cacheKey();
+        QElapsedTimer timer;timer.start();
+        while(timer.elapsed()<800) {
+            slider->setValue(101+events++%180);
+            QCoreApplication::processEvents();
+            if(auto key=frame.pixels.cacheKey();key!=prior) {prior=key;++frames;}
+            QThread::msleep(4);
+        }
+        slider->setValue(100);
+        slider->setSliderDown(false);
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        qInfo()<<"Density drag"<<events<<"changes,"<<frames<<"intermediate frames";
+        QCOMPARE(value->value(),-1.);
+        QCOMPARE(frame.pixels,low);
+        btn("undo")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(value->value(),1.);
+        QCOMPARE(frame.pixels,high);
+        QVERIFY2(frames>0,"Density preview starved while edits were arriving");
+
+        auto *mode=item<QComboBox>("filmMode");
+        auto choose=[](QComboBox *box,int i){box->setCurrentIndex(i);box->activated(i);};
+        auto verifyControls=[&](bool enabled){
+            QCOMPARE(slider->isEnabled(),enabled);
+            QCOMPARE(value->isEnabled(),enabled);
+            QCOMPARE(num("toneOffset")->isEnabled(),enabled);
+            QVERIFY(btn("help-densityOffset")->isEnabled());
+            QVERIFY(num("colorStrength")->isEnabled());
+            QCOMPARE(value->value(),1.);
+        };
+        choose(mode,1);
+        verifyControls(false);
+        btn("help-densityOffset")->click();
+        auto *popup=qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(popup);
+        QVERIFY(popup->findChild<QLabel *>("paragraph")->text().contains("Choose Normalized"));
+        popup->reject();
+        choose(mode,2);
+        verifyControls(true);
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(frame.pixels,high);
+        const Catalog catalog;
+        auto *stock=item<QComboBox>("filmStock"),*paper=item<QComboBox>("filmPaper");
+        choose(mode,0);
+        choose(stock,catalog.stocks.indexOf("kp400_2016"));
+        choose(paper,catalog.papers.indexOf("kodak_portra_endura"));
+        verifyControls(false);
+        choose(paper,catalog.papers.indexOf("kodak_2383"));
+        verifyControls(true);
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        w.reset();
+    }
+
     void filmWorkspace() {
         QTemporaryDir dir;
         const auto file=dir.filePath("film-test.dng");

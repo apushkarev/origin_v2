@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.10.1) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.10.2) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -104,7 +104,7 @@ Use **Enable film** between Post-conversion CAT and Film Simulation to turn the 
 | Look preset | Choose Stock default, Print absolute or Normalized. Adjust Shaper, Color, Tone scale, Density and Taper. |
 | Trims | Refine black, white and gamma overall or adjust red and blue relative to green. |
 
-**Density** offsets the normalized print response in stops before the color LUT. +1 EV doubles the curve’s output luminance and −1 EV halves it. The final image also passes through the LUT and display transform. Density applies in Normalized mode and in Stock default for pairs with normalization enabled. Print absolute ignores Density.
+**Density** offsets the normalized print response in stops before the color LUT. +1 EV doubles the curve’s output luminance and −1 EV halves it. The final image also passes through the LUT and display transform. Density applies in Normalized mode and in Stock default for pairs with normalization enabled. In Print absolute, or when a stock and paper pair defaults to it, Density and Tone scale are dimmed. Choose **Normalized** to use those controls again. Their values are preserved.
 
 Origin 0.10.1 ignores the former Symmetric, Exposure and Black out offsets in saved Look Presets. Other settings and the pair’s own calibration are preserved. Profile EV and Scene tone Exposure remain available under Adjust.
 
@@ -150,6 +150,8 @@ For analysis, Origin uses 4096 bins and a fixed whole-photo sample at one quarte
 Scene edits, framing and display target can change the levels. Pan, zoom, window size and manual Display curves leave them fixed. Display scopes, preview and rendered RGB exports include the result. The sidecar saves the mode. An active correction also records normalized endpoints in the export JSON. Pasting an edit recalculates them from the destination photo. Older edits open with Auto Curves off.
 
 ## Preview performance
+
+During a drag, the viewer and scopes show completed frames for the current adjustment even if the slider has already moved again. Origin renders the latest requested position next. Releasing the slider settles on the final value. Undo restores the entire drag in one step.
 
 On macOS, check **Info → Preview renderer** while viewing a RAW.
 

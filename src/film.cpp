@@ -12,7 +12,7 @@ namespace origin {
 namespace {
 #include "film_matrices.inc"
 
-const trichromate::Look &stock(const FilmSettings &film) {
+const trichromate::Look &loadLook(const FilmSettings &film) {
     static const auto catalog=jsonResource("film/manifest.json").object();
     static std::mutex lock;
     static std::map<QString,trichromate::Look> cache;
@@ -51,13 +51,18 @@ trichromate::Controls parameters(const FilmKey &key) {
 }
 } // namespace
 
+bool FilmSettings::normalizedTone() const {
+    // Stock default follows the film/print pair's packed OFX tone flag.
+    return mode==2 || (mode==0 && loadLook(*this).TONE[1]>.5f);
+}
+
 FilmKey::FilmKey(const Edit &edit,const Catalog &catalog):settings(edit.film) {
     for(const auto &id:filmSections)
         for(const auto &key:catalog.sections.value(id))values.insert(key,edit.values.value(key));
 }
 
 FilmPass::FilmPass(const FilmKey &key)
-    :look(stock(key.settings)),controls(parameters(key)),
+    :look(loadLook(key.settings)),controls(parameters(key)),
      renderer(look,controls,{key.values["printGamma"],key.values["printShadows"],key.values["printHighlights"]}),
      before(key.settings.before) {
     for(auto &curve:before)if(curve==Curve{{0,0},{1,1}})curve.clear();

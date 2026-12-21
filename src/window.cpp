@@ -263,7 +263,7 @@ Window::Window(bool gallery) {
         }
         if(index>=0) {present();requestRender();}
     });
-    connect(inspector,&Inspector::beginEdit,this,[this]{grouping=true;grouped=false;});
+    connect(inspector,&Inspector::beginEdit,this,[this]{++dragSerial;grouping=true;grouped=false;});
     connect(inspector,&Inspector::endEdit,this,[this]{grouping=grouped=false;});
     thumbTimer.setSingleShot(true);
     thumbTimer.setInterval(65);
@@ -273,8 +273,17 @@ Window::Window(bool gallery) {
     connect(strip->horizontalScrollBar(),&QScrollBar::rangeChanged,this,&Window::scheduleThumbnails);
     connect(&watcher,&QFutureWatcher<RenderResult>::finished,this,[this]{
         rendering=false;
-        if (dirty) {requestRender();return;}
         auto next=watcher.result();
+        if(dirty) {
+            // Pointer events can outpace the renderer for an entire drag.
+            // Show completed work from this gesture without committing it as
+            // the latest edit, thumbnail or reusable zoom tile.
+            if(grouping && renderDrag==dragSerial && next.edited.error.isEmpty() &&
+               !next.edited.screen.isNull() && matchesView(next.edited))
+                present(next.edited);
+            requestRender();
+            return;
+        }
         if(!next.edited.error.isEmpty()) {
             status->setText("Development failed");
             QMessageBox::warning(this,"Development failed",next.edited.error);return;
@@ -417,6 +426,7 @@ QWidget *Window::header() {
     connect(output,&QComboBox::currentIndexChanged,this,[this](int id){
         if(id==target)return;
         target=id;
+        renderDrag=0; // Never show an intermediate frame in the old output space.
         for(int n=0;n<photos.size();++n)queueThumbnail(n,false);
         if(index>=0 && photos[index].raw) {
             // Regrade through the normal worker. Changing the target inside
@@ -891,20 +901,23 @@ void Window::finishPreview() {
     emit rendered();
 }
 
+bool Window::matchesView(const Frame &f) const {
+    return f.monitor==skinView && (!photos[index].raw ||
+        (f.pixels.size()==view->fitPixels() && f.viewport==view->visiblePixels()));
+}
+
 void Window::requestRender() {
     viewportTimer.stop();
     if (rendering) {dirty=true;return;}
     dirty=false;
     const auto &p=photos[index];
+    const bool same=previewEdit && p.edit==*previewEdit;
+    if(same && matchesView(preview)) {finishPreview();return;}
     const auto fitSize=view->fitPixels();
     const auto visible=view->visiblePixels();
-    auto matches=[&](const Frame &f){
-        return f.monitor==skinView && (!p.raw || (f.pixels.size()==fitSize && f.viewport==visible));
-    };
-    const bool same=previewEdit && p.edit==*previewEdit;
-    if(same && matches(preview)) {finishPreview();return;}
     rendering=true;
-    // Immutable, implicitly shared inputs. Drop superseded frames on completion.
+    renderDrag=grouping?dragSerial:0;
+    // Each worker owns an immutable snapshot of its inputs.
     if(p.raw) {
         if(!visible.area.isEmpty() && visible.raster!=preview.viewport.raster)status->setText("Developing visible area…");
         watcher.setFuture(QtConcurrent::run([raw=p.raw,catalog=data,settings=p.edit,space=target,
@@ -937,10 +950,10 @@ void Window::requestRender() {
     }));
 }
 
-void Window::present() {
+void Window::present(const Frame &edited) {
     bool held=mouseHeld||keyHeld;
     compare->setText(held?"Original":"Compare");
-    const auto &frame=held || preview.pixels.isNull()?original:preview;
+    const auto &frame=held || edited.pixels.isNull()?original:edited;
     status->clear();
     if(clip->isChecked())status->setText(displayClip || frame.sensorMask.isNull()?"Display clipping":
         QString(photos[index].raw->linear?"File · %1 clipped":"Sensor · %1 clipped").arg(photos[index].raw->clipped));

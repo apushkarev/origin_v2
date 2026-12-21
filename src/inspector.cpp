@@ -458,12 +458,14 @@ void Inspector::setEdit(const Edit &e) {
         switches[id]->setChecked(on);
         bodies[id]->setEnabled(on);
     }
+    const bool normalized=e.film.enabled && e.film.normalizedTone();
     const bool legacy=e.toneFilter==ToneFilter::Legacy;
     legacyTone->setVisible(legacy);
     for (const auto &key:catalog.sections.value("planck")) controls[key]->setVisible(lamp.group=="Planckian");
     for (auto it=controls.cbegin();it!=controls.cend();++it) {
         const bool enabled=(!legacy || (!it.key().endsWith("Width") && !it.key().endsWith("Radius"))) &&
-            (it.key()!="cct" || !e.locked);
+            (it.key()!="cct" || !e.locked) &&
+            (normalized || (it.key()!="densityOffset" && it.key()!="toneOffset"));
         it.value()->updateValue(e.values[it.key()],enabled);
     }
     refreshCurve();
@@ -486,6 +488,11 @@ void Inspector::reset(QString key) {
 
 void Inspector::showHelp(QString key) {
     auto content=catalog.help[key].toObject();
+    if((key=="densityOffset" || key=="toneOffset") && !current.film.normalizedTone()) {
+        const auto reason=current.film.mode==0 ?
+            "This film and print pair defaults to Print absolute." : "Print absolute is selected.";
+        content["detail"]=QString("<b>%1</b> Choose Normalized under Tone mode to enable this control.").arg(reason);
+    }
     if(raw) {
         if(key=="profile")content["note"]="Matched to this camera’s RAW metadata. The Info panel lists the installed SSF Works revision.";
         if(key=="place")content["note"]="The gain is applied directly to balanced camera RGB before NN-B and the JzAzBz LUT. The original sensor clip mask stays fixed.";

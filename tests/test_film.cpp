@@ -57,6 +57,18 @@ static void checkLooks(const Catalog &catalog) {
     double peak=0,mean=0;
     for(auto &stock:catalog.stocks)for(auto &paper:catalog.papers) {
         e.film.stock=stock;e.film.paper=paper;e.film.mode=count++%3;
+        auto original=e.film;
+        for(int mode:{0,1,2}) {
+            original.mode=mode;
+            const auto response=[&](double d) {
+                auto grade=catalog.defaults;
+                grade.film.enabled=true;
+                grade.film.stock=stock;grade.film.paper=paper;grade.film.mode=mode;
+                grade.values["densityOffset"]=d;
+                return FilmPass(FilmKey(grade,catalog)).apply({.18,.18,.18}).y;
+            };
+            check(original.normalizedTone()==(response(1.)>response(-1.)),"Density availability and film response disagree");
+        }
         auto copy=catalog.defaults;
         restoreSettings({{"settings",e.json()}},catalog,copy,{});
         check(copy==e,"Film settings did not round-trip");

@@ -36,6 +36,7 @@ struct FilmSettings {
     QString stock="kg200_2016", paper="kodak_portra_endura";
     int mode=0; // OFX tone mode. 0 profile, 1 absolute, 2 normalized.
     std::array<Curve,4> before;
+    bool normalizedTone() const;
     bool operator==(const FilmSettings &) const = default;
 };
 inline const QStringList filmSections{"preCurve","printCurve","lookPreset","trims"};
