@@ -83,7 +83,7 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     setEdit(catalog.defaults);
 }
 
-void Inspector::resizeEvent(QResizeEvent *) {scopes->setFixedHeight(width());}
+void Inspector::resizeEvent(QResizeEvent *) {scopes->setFixedHeight(qRound(.85*width()));}
 void Inspector::describe(QString html) {info->setText(html);}
 void Inspector::inspect(QString text) {pixel->setText(text);}
 void Inspector::setPicking(bool active) {picker->setChecked(active);}
@@ -391,7 +391,7 @@ void Inspector::showHelp(QString key) {
             content["text"]="Estimate saturated channels before camera conversion. Press J to check the original clip mask.";
             content["options"]=QJsonObject{
                 {"Off","Use the recorded values."},
-                {"Conservative","Use surviving channels and the conversion white balance to lift missing channels toward neutral."},
+                {"Conservative","The default. Use surviving channels and the conversion white balance to lift missing channels toward neutral."},
                 {"Guided","Use color ratios from nearby unclipped pixels. Fall back to a neutral estimate when no usable neighbors remain."}};
             content["note"]="Both modes treat fully clipped pixels as neutral reflections. The original brightness, color and texture there are unknown. J still shows the recorded clipping.";
         }

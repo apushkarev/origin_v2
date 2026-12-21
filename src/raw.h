@@ -27,7 +27,7 @@ struct RawPhoto {
     QString cropSource;
     Framing framing=Framing::Camera;
     int orientation=0,iso=0,white=0;
-    double shutter=0,scale=0,normalizer=0;
+    double shutter=0,aperture=0,scale=0,normalizer=0;
     bool calibrated=false,linear=false,warpPending=false;
     Matrix cameraToXYZ{};
     Vec asShot{1,1,1};

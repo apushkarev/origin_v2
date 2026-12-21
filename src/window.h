@@ -5,6 +5,8 @@
 #include <optional>
 
 namespace origin {
+class PhotoCaption;
+class Thumbnail;
 class Window : public QMainWindow {
     Q_OBJECT
 public:
@@ -42,9 +44,10 @@ private:
         std::shared_ptr<RawPhoto> raw;
         Frame initial;
         int initialTarget=-1;
-        QPushButton *thumb=nullptr;
+        Thumbnail *thumb=nullptr;
         bool sample() const {return paths.size()==2;}
-        QImage load(int target) const;
+        quint64 thumbRequest=0;
+        bool refreshOffscreen=false;
     };
     const Catalog allLights;
     Catalog data=allLights;
@@ -67,14 +70,17 @@ private:
     Frame original,preview;
     std::optional<Edit> previewEdit;
     void finishPreview();
-    struct RenderResult {Frame edited,reference;};
+    struct RenderResult {Frame edited,reference;QImage thumbnail;};
     QFutureWatcher<RenderResult> watcher;
     bool rendering=false,dirty=false;
     bool displayClip=false;
     QTimer viewportTimer;
     Inspector *inspector;
     ImageView *view;
-    QLabel *name,*count,*status;
+    PhotoCaption *caption;
+    QLabel *status,*notification;
+    QPropertyAnimation *fade;
+    void notifyUser(const QString &message,int duration=3600);
     QScrollArea *strip;
     QHBoxLayout *thumbs;
     QWidget *film;
@@ -83,7 +89,15 @@ private:
     QWidget *header();
     QWidget *viewer();
     QWidget *filmstrip();
-    void addPhoto(Photo photo,const QImage &img);
+    QTimer thumbTimer;
+    QFutureWatcher<QImage> thumbWatcher;
+    int thumbIndex=-1;
+    quint64 thumbSerial=0,thumbTicket=0;
+    void queueThumbnail(int n,bool edited);
+    void scheduleThumbnails();
+    void refreshThumbnail();
+    void finishThumbnail();
+    void addPhoto(Photo photo,const QImage &img,bool placeholder);
     void importPhotos(const QStringList &paths,bool replace,bool silent=false);
     void loadDirectory(const QString &path,bool silent);
     void select(int n,bool preserve=false);

@@ -166,7 +166,7 @@ void cameraChanges(const Catalog &catalog) {
     e.lamp="P5000";run();
     e.values["rawTint"]=12;run();
     e.wb="Follow source";run();
-    for(auto mode:{"Conservative","Guided"}) {
+    for(auto mode:{"Off","Conservative","Guided"}) {
         e.recovery=mode;e.wb="As shot";run();
         e.wb="Sampled";e.sampled={{1.5,1,1.15}};run();
         e.wb="Follow source";run();

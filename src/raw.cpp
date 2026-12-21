@@ -306,7 +306,9 @@ std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root
         else fail("This DNG requires unsupported RAW image opcodes.");
     }
     r.decoder=QString::fromLatin1(LibRaw::version())+" · "+decoder.unpack_function_name();
-    r.iso=qRound(d.other.iso_speed);r.shutter=d.other.shutter;
+    if(d.other.iso_speed>0 && d.other.iso_speed<1.e8f)r.iso=qRound(d.other.iso_speed);
+    if(d.other.shutter>0 && std::isfinite(d.other.shutter))r.shutter=d.other.shutter;
+    if(d.other.aperture>0 && std::isfinite(d.other.aperture))r.aperture=d.other.aperture;
     // LibRaw applies its Stylus mosaic trim even to the full-width RGB
     // in DxO files. Restore only this exact trim. The pitch is checked below.
     const bool dxoTrim=stylus && r.linear && QByteArray(id.software).startsWith("DxO") &&
@@ -555,6 +557,6 @@ QJsonObject RawPhoto::metadata(const Edit &e) const {
         {"cfa",cfa()},{"geometryWarpPending",warpPending},{"clippingSource",linear?"file":"sensor"},{"black",four(black)},{"white",white},{"saturationLimits",four(limit)},
         {"asShot",triple(asShot)},{"gains",triple(gains(e))},{"illuminant",e.lamp},
         {"profileEvMode","visible-pre-profile"},{"scale",scale},{"m13Calibrated",calibrated},
-        {linear?"fileClipped":"sensorClipped",clipped},{"belowBlack",underBlack},{"libraw",decoder},{"iso",iso},{"shutter",shutter}};
+        {linear?"fileClipped":"sensorClipped",clipped},{"belowBlack",underBlack},{"libraw",decoder},{"iso",iso},{"shutter",shutter},{"aperture",aperture}};
 }
 } // namespace origin

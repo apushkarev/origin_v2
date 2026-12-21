@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.9.1) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.9.2) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -13,6 +13,10 @@ Origin reopens the last folder opened successfully. On first launch or if the fo
 3. **Fit** renders in linear light at the physical size of the photo in the viewer, including Retina scaling, up to the camera resolution. Zooming develops the visible region with a small margin. **100%** maps one source pixel to one physical display pixel. **50%** maps two source pixels across each display pixel. Pan to reuse the overlap. Open **Info** and move over the image to inspect camera RGB, calibration, profile revision and clipping. The Scene and Display scope switches are independent of the curve editor.
 4. **[Export](#export)** uses the entire selected crop at native resolution. Select several photos in the filmstrip to export them to a folder in one pass.
 5. Right-click a thumbnail and choose **Copy Edits**. Select the first destination, then Command-click additional photos or Shift-click a range. Right-click a selected thumbnail and choose **Paste Edits**. Each destination keeps its camera, calibration, framing and independent undo history. The current edit and framing persist across launches. Undo and redo history live only in the current session.
+
+The image toolbar shows the camera model, shutter speed, aperture and ISO when recorded. At narrow widths they move under the filename within the same bar. The scope panel uses 85% of the sidebar width as its height. Histogram and waveform keep their full width.
+
+Origin shows embedded previews while it develops the filmstrip. The active thumbnail follows the edited whole image even while zoomed or holding Compare. After a paste, each selected photo is developed from its own source. Visible photos update first. Large selections can take a little time to finish in the background.
 
 | Shortcut | Action |
 |---|---|
@@ -56,7 +60,7 @@ An image export also writes a record such as `DSC_5630-origin.tif.edits.json`. T
 
 ## Export
 
-Click **Export** for one photo. The button stays available during slider changes. Each export captures the current edit values even if a preview is still rendering. Command-click individual thumbnails or Shift-click a range to export a selection. Choose a folder for a batch. Origin takes the current edits and crop of each photo in filmstrip order. It adds `-origin` to each name and appends `-2`, `-3` and so on to avoid collisions. It reports any failures together. A zoomed view, clipping overlay, grid or held Compare button never changes the exported extent or settings.
+Click **Export** for one photo. The button stays available during slider changes. Each export captures the current edit values even if a preview is still rendering. Command-click individual thumbnails or Shift-click a range to export a selection. Choose a folder for a batch. Origin takes the current edits and crop of each photo in filmstrip order. It adds `-origin` to each name and appends `-2`, `-3` and so on to avoid collisions. It reports any failures together. After a successful save, the top bar shows **Exported** for about 3.6 seconds. The viewer stays in place. A zoomed view, clipping overlay, grid or held Compare button never changes the exported extent or settings.
 
 | Format | Choices |
 | --- | --- |
@@ -144,7 +148,7 @@ The [viewport and Metal study](research/preview/README.md) measures first zoom, 
 
 - Press **W** or the **Conversion Settings** pipette and click an evenly lit gray midtone. The picker averages a 5 × 5 patch of linear camera RGB before WB, recovery, the profile and creative edits. It rejects clipped donors and dark patches. **Sampled** stores gains `[G/R, 1, G/B]`. Changes to Scene light leave them fixed. Switch back to As shot and return to Sampled without picking again. Hover over Sampled or open Info to see the gains.
 - **Post-conversion CAT** independently adjusts warmth and tint in the developed scene. Sampling leaves its values and bypass state untouched. Reset CAT for a neutral view.
-- **Recovery** defaults to Off. Conservative estimates clipped channels from a surviving channel and the conversion white balance. Guided uses ratios from intact nearby pixels out to 32 pixels, falling back to the conservative estimate. Both preserve unmasked observations and the original clip mask. With either recovery mode, completely saturated pixels are treated as neutral reflections at the highest recorded WB-adjusted channel. This suppresses false color on specular highlights. True color, texture and peak brightness remain unknown. A colored emitter can appear white. These are estimates and can introduce color errors near edges. Use Compare and inspect at 100%. Rendered examples only simulate a highlight shoulder.
+- **Recovery** defaults to **Conservative** for new photos, conversion resets and command-line exports. Saved Off and Guided settings are preserved. Conservative estimates clipped channels from a surviving channel and the conversion white balance. Guided uses ratios from intact nearby pixels out to 32 pixels, falling back to the conservative estimate. Both preserve unmasked observations and the original clip mask. With either recovery mode, completely saturated pixels are treated as neutral reflections at the highest recorded WB-adjusted channel. This suppresses false color on specular highlights. True color, texture and peak brightness remain unknown. A colored emitter can appear white. These are estimates and can introduce color errors near edges. Use Compare and inspect at 100%. Rendered examples only simulate a highlight shoulder.
 - **Waveform** offers RGB, Luma and Parade in Scene or Display. Double-click the plot for a larger live view. **Low pass** starts enabled and filters the sampled image before interpolating scanlines and accumulating density. Switch it off to inspect fine extremes. The scope uses a shared Metal and CPU implementation. Set `ORIGIN_WAVEFORM_CPU=1` to force the CPU path. Scope processing never affects exports. Compare waveform levels only with matching input, grade and output transform.
 
 ## D3500 processing and calibration

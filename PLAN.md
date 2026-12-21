@@ -30,11 +30,11 @@ The initial GPU backend uses native Metal compute on macOS behind the Qt worker 
 
 | Region | Implementation reference |
 |---|---|
-| Header | Origin 2, Open, Undo, Redo, Out color space (sRGB or Display P3) and Export. Keep one editing workspace. |
-| Image header | Previous and next, filename, position, Linear DNG framing, hold-to-Compare, clipping and grid. Put numerical pixel information in Info. |
+| Header | Origin 2, Open, Undo, Redo, Out color space (sRGB or Display P3) and Export. Show export success for 3.6 seconds in the space between Redo and Out color space. Fade it out without changing the viewer size. |
+| Image header | Previous and next, filename, position, camera model, shutter speed, aperture, ISO, Linear DNG framing, hold-to-Compare, clipping and grid. Omit missing capture data. On narrow windows put the capture details under the filename inside the same bar. Put numerical pixel information in Info. |
 | Viewer | Fit to the physical image area with a small margin. At 100% map one image pixel to one device pixel. Support pan, wheel zoom about the pointer, double-click to toggle Fit and 100%. Preserve framing when comparing. |
 | Lower toolbar | Filmstrip and hand on the left. Center zoom out, Fit, 100% and zoom in. The filmstrip opens beneath the viewer with an outlined selection and an edit mark. |
-| Right sidebar | A fixed square scope area above Adjust and Info. Only the controls beneath the tabs scroll. Keep scope selection and the active tab when changing photos. |
+| Right sidebar | A fixed scope area above Adjust and Info, 85% as tall as the sidebar is wide. Only the controls beneath the tabs scroll. Keep scope selection and the active tab when changing photos. |
 | Adjust | Camera profile first. Then **Conversion Settings**, **Post-conversion CAT**, **Scene tone**, **Shadows & Highlights**, **Saturation**, **Frequency equalizer** and **Curves**, in that order. The first five open at startup. Frequency equalizer and Curves start closed. Place the WB pipette in Conversion Settings and the CAT bypass switch in Post-conversion CAT. Right-click an interior curve point to remove it. Collapsing a section preserves its effect. |
 | Info | Source and preview sizes, file and camera details, profile, selected light, balance mode, exposures and display path. Hover the RAW viewer for camera RGB before white balance and exposure. |
 
@@ -42,7 +42,7 @@ Use the mockup's charcoal surfaces, amber active state, muted uppercase collapsi
 
 **Compare** shows the full original while the mouse button or Y is held. The scopes follow it. Release, Escape, cancellation or window deactivation restores the edit, including after a release outside the button. Comparison changes neither history nor export. For rendered images the original is the loaded rendering. RAW comparison uses the initial development at the same display target. Use F for filmstrip, W for camera WB sampling, H for pan, J for clipping, G for grid, 0 for Fit, ± for zoom and the arrow keys to step through photos outside an active control.
 
-**Folder workflow.** One native macOS Open panel accepts a file, multiple files or a folder. Limit local import to ORF, NEF and DNG across Open, folders, file drops, Finder and the command line. Restore the last successfully opened folder at launch. Provide an empty drop area on first use and when the folder is unavailable. Keep bundled examples behind `--gallery`. Opening a directory shows just its supported photographs, with a single progress dialog across the batch. The strip uses embedded thumbnails. Command-click toggles a selection and Shift-click selects a range. The thumbnail menu opens after button release. Defer loading and pasting until the menu closes. Keep independent history for each destination. Command+0 fits, Command+1 selects 100% and Command+2 selects 50%. Use Ctrl for these shortcuts on Windows.
+**Folder workflow.** One native macOS Open panel accepts a file, multiple files or a folder. Limit local import to ORF, NEF and DNG across Open, folders, file drops, Finder and the command line. Restore the last successfully opened folder at launch. Provide an empty drop area on first use and when the folder is unavailable. Keep bundled examples behind `--gallery`. Opening a directory shows just its supported photographs, with a single progress dialog across the batch. Use embedded previews during import, then show the edited crop. Use the active whole-image render before overlays. Develop other sources individually in the background with their own WB, crop and Auto Curves analysis. Give visible edits priority and finish pasted selections beyond the visible strip. Discard results when the folder, edit or output target has changed. Command-click toggles a selection and Shift-click selects a range. The thumbnail menu opens after button release. Defer loading and pasting until the menu closes. Keep independent history for each destination. Command+0 fits, Command+1 selects 100% and Command+2 selects 50%. Use Ctrl for these shortcuts on Windows.
 
 **Olympus import.** Use the matching Stylus 1 or XZ-2 SSF for ORF and matching camera RGB DNG. Use the LibRaw matrix for other supported Olympus Bayer files without an SSF. Identify the active conversion in Info. When an SSF becomes available, carry over validated same-camera matrix edits in memory and save them on the next edit.
 
@@ -130,7 +130,7 @@ Record `profileEvMode = visible-pre-profile` with both values. Preserve the hist
 | Camera WB | As shot, Sampled after picking, Follow source | As shot |
 | Planckian CCT, Tint | 2200–10000 K in 10 K steps, −100…+100 by 1 | 5500 K, 0 |
 | Profile EV | −3…+3 EV by 0.1 | 0 |
-| Recovery | Off, Conservative, Guided | Off |
+| Recovery | Off, Conservative, Guided | Conservative |
 | Post-conversion CAT | 2500–10000 K in 10 K steps, tint −100…+100 by 1 | Enabled, 6000 K, 0 and identity |
 | Scene tone → Exposure | −4…+4 EV by 0.05 | 0 |
 | RGB contrast, Y contrast, Whites, Blacks | −100…+100 by 1 | 0 |
@@ -156,7 +156,7 @@ Convert linear AP1 to XYZ, adapt the selected white to the ACES white at equal Y
 
 ## O3 · Recover actual highlight loss
 
-The first implementation offers Off, Conservative and Guided. Conservative uses a neutral estimate, and Guided uses weighted nearby intact ratios with a neutral fallback. Both treat fully clipped cores as neutral specular highlights at the highest observed balanced channel. The input clipping mask remains intact. Keep Off as the default because strongly colored lights can lose their hue. Validate on more fixtures before expanding recovery.
+The first implementation offers Off, Conservative and Guided. Conservative uses a neutral estimate, and Guided uses weighted nearby intact ratios with a neutral fallback. Both treat fully clipped cores as neutral specular highlights at the highest observed balanced channel. The input clipping mask remains intact. Use Conservative by default and on reset. Keep saved settings and offer Off for strongly colored lights that can lose their hue. Validate on more fixtures before expanding recovery.
 
 Keep this in camera space using original evidence, upstream of the nonlinear profile. Use surviving channels and their noise levels. A balanced coordinate system may be used internally if gains are tracked and applied only once. Cache source masks independently of reconstruction. Recompute any WB-dependent fallback when the rendered neutral changes.
 
@@ -191,7 +191,7 @@ Keep this in camera space using original evidence, upstream of the nonlinear pro
 
 ### O4a · Live scopes and curves
 
-Use one square block at the top of the right sidebar with **Histogram / Waveform / Vectorscope**. Display one live trace at a time. Histogram and waveform expand to the available width. Center the circular vectorscope. Default to Histogram, RGB, Display. A dedicated **Scene / Display** switch selects the scope signal independently of the curve editor.
+Use a panel with a height of 85% of its width at the top of the right sidebar with **Histogram / Waveform / Vectorscope**. Display one live trace at a time. Histogram and waveform expand to the available width. Center the circular vectorscope. Default to Histogram, RGB, Display. A dedicated **Scene / Display** switch selects the scope signal independently of the curve editor.
 
 | View | Interaction and signal |
 |---|---|

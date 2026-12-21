@@ -72,7 +72,7 @@ button.wordmark:hover:not(:disabled){background:transparent}
 #workspace>*{min-width:0;min-height:0}
 #inspector,#strip{background:var(--panel)}
 .tabbar,.viewer-top{padding:0 var(--gutter);height:var(--subhead);border-bottom:1px solid var(--line)}
-#scopes{display:grid;width:100%;aspect-ratio:1;grid-template-rows:var(--subhead) minmax(0,1fr) 40px;border-bottom:1px solid var(--line);align-self:start}
+#scopes{display:grid;width:100%;aspect-ratio:100/85;grid-template-rows:var(--subhead) minmax(0,1fr) 40px;border-bottom:1px solid var(--line);align-self:start}
 .scope-tabs{margin-inline:var(--gutter);align-self:center}
 .scope-tabs button{flex:1;padding-inline:3px;font-size:12px;height:25px}
 .scope-tabs button[aria-pressed=true]{color:var(--accent)}
@@ -103,7 +103,7 @@ button.wordmark:hover:not(:disabled){background:transparent}
 #thirds.visible{display:block;background-image:linear-gradient(to right,transparent calc(100% - 1px),#ffffff70 1px),linear-gradient(to bottom,transparent calc(100% - 1px),#ffffff70 1px);background-size:33.33333% 33.33333%;pointer-events:none}
 #drop{position:absolute;inset:12px;align-items:center;justify-content:center;background:#18191be6;border:1px dashed var(--accent);font-size:17px;pointer-events:none}
 #stage.dropping #drop{display:flex}
-#message{position:absolute;bottom:15px;background:#292a2df5;border:1px solid #52545b;color:#eee;padding:7px 14px;box-shadow:0 3px 12px #0004;font-size:12px;border-radius:6px;pointer-events:none;opacity:0;transition:opacity .18s;max-width:90%;text-align:center}
+#message{flex:1;min-width:0;text-align:center;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:12px;color:var(--accent);pointer-events:none;opacity:0;transition:opacity .3s}
 #message.on{opacity:1}
 .viewer-foot{display:grid;align-items:center;grid-template-columns:1fr auto 1fr;border-top:1px solid #292a2e}
 .zoom button{font-size:11.5px;height:24px;padding:0 7px}
@@ -112,9 +112,8 @@ button.wordmark:hover:not(:disabled){background:transparent}
 #thumbs{display:flex;gap:7px;align-items:stretch;height:calc(100% - 22px);flex:1;overflow:auto hidden;scrollbar-width:none}
 #thumbs::-webkit-scrollbar{display:none}
 .thumb{height:100%;aspect-ratio:1.34;position:relative;flex:none;padding:3px;border-radius:5px}
-.thumb img{width:100%;height:100%;object-fit:cover;display:block;border-radius:2px;opacity:.83;pointer-events:none}
+.thumb img{width:100%;height:100%;object-fit:contain;display:block;border-radius:2px;pointer-events:none}
 .thumb[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--accent)}
-.thumb:hover img,.thumb[aria-pressed="true"] img{opacity:1}
 .thumb.modified:after{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 1px #16161880;position:absolute;bottom:8px;right:8px}
 #inspector{grid-area:adjust;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto var(--subhead) minmax(0,1fr)}
 .tabbar{gap:clamp(9px,1.2vw,22px);padding-right:11px}
@@ -331,6 +330,7 @@ dialog small{color:var(--dim);font-size:11px}
    <button class="icon" id="undo" data-icon="undo" title="Undo (⌘Z)"></button>
    <button class="icon" id="redo" data-icon="redo" title="Redo (⇧⌘Z)"></button>
   </div>
+  <output id="message" role="status"></output>
   <div class="line rightside">
    <label class="display-target line" title="Out color space">
     <i data-svg="monitor"></i><span>Out color space</span><div class="pick">
@@ -360,7 +360,6 @@ dialog small{color:var(--dim);font-size:11px}
      <div id="thirds"></div>
     </div>
     <div id="drop">Add JPEG, PNG or WebP previews</div>
-    <output id="message" role="status"></output>
    </div>
    <div class="viewer-foot">
     <div class="line">
@@ -429,7 +428,7 @@ dialog small{color:var(--dim);font-size:11px}
         <span class="spacer"></span><button id="spectrum" title="View illuminant spectrum"></button>
        </div>
        <div id="placement"></div>
-       <div class="row"><button class="setting" data-help="recovery" id="name-recovery">Recovery</button><div class="pick box"><select id="recovery" aria-labelledby="name-recovery"><option>Off</option><option>Conservative</option><option>Guided</option></select></div></div>
+       <div class="row"><button class="setting" data-help="recovery" id="name-recovery">Recovery</button><div class="pick box"><select id="recovery" aria-labelledby="name-recovery"><option>Off</option><option selected>Conservative</option><option>Guided</option></select></div></div>
       </div>
      </details>
      <details open id="catPanel">
@@ -496,9 +495,9 @@ const setText=(id,text)=>{$(id).textContent=text};
 const sign=(v,d=0)=>(v>0?'+':'')+Number(v).toFixed(d);
 const safe=s=>String(s).replace(/[<>&"']/g,c=>'&#'+c.charCodeAt(0)+';');
 let messageTimer;
-function toast(text){
+function toast(text,duration=2250){
  clearTimeout(messageTimer);setText('message',text);$('message').classList.add('on');
- messageTimer=setTimeout(()=>$('message').classList.remove('on'),2250);
+ messageTimer=setTimeout(()=>$('message').classList.remove('on'),duration);
 }
 const families=['Planckian','Fluorescent','Blue Bump LED','Special LED','D50','Measured daylight'];
 const lights=Object.fromEntries(DATA.lights.map(l=>[l.id,l]));
@@ -520,7 +519,7 @@ const sliderSpecs={
 const fields=Object.values(sliderSpecs).flat(), named=Object.fromEntries(fields.map(a=>[a[0],a]));
 const defaults=Object.fromEntries(fields.map(([key,,,,,val])=>[key,val]));
 function identityCurve(){return [[0,0],[1,1]]}
-function fresh(){return {...defaults,autoCurve:'off',lamp:'Sun-50',profile:'Nikon Z f',recovery:'Off',wbMode:'shot',sampledGains:null,
+function fresh(){return {...defaults,autoCurve:'off',lamp:'Sun-50',profile:'Nikon Z f',recovery:'Conservative',wbMode:'shot',sampledGains:null,
  locked:false,catOn:true,scene:Array.from({length:4},identityCurve),display:Array.from({length:4},identityCurve)}}
 const resetKeys={raw:['lamp','wbMode','sampledGains','locked','cct','rawTint','place','recovery'],cat:['catOn','temp','tint'],...Object.fromEntries(["tone","shadow","highlight","saturation","equalizer"].map(k=>[k,sliderSpecs[k].map(a=>a[0])]))};
 resetKeys.localTone=[...resetKeys.shadow,...resetKeys.highlight];
@@ -550,16 +549,16 @@ function resetPart(section){
  });
  setPicker(false);
 }
-function activeLight(){
- const a=lights[s.lamp];
+function activeLight(edit=s){
+ const a=lights[edit.lamp];
  if(a.group!=='Planckian')return a;
  const choices=byGroup.Planckian;
- const hi=choices.findIndex(l=>l.cct>=s.cct);
+ const hi=choices.findIndex(l=>l.cct>=edit.cct);
  if(hi<=0)return choices[hi===0?0:choices.length-1];
  const l=choices[hi-1],r=choices[hi];
- const w=(1/s.cct-1/l.cct)/(1/r.cct-1/l.cct);
+ const w=(1/edit.cct-1/l.cct)/(1/r.cct-1/l.cct);
  const mix=k=>l[k].map((v,i)=>v+(r[k][i]-v)*w);
- return {group:'Planckian',cct:s.cct,id:'P'+s.cct,duv:0,xyz:mix('xyz'),power:mix('power')};
+ return {group:'Planckian',cct:edit.cct,id:'P'+edit.cct,duv:0,xyz:mix('xyz'),power:mix('power')};
 }
 function setLamp(id){
  if(s.locked)return;
@@ -697,8 +696,8 @@ function white(k,duv){
  const U=u+nu*duv,V=v+nv*duv;
  return [1.5*U/V,1,(4-U-10*V)/(2*V)]
 }
-function balanceMatrix(){
- const light=activeLight(),ref=lights['Sun-50'];
+function balanceMatrix(s){
+ const light=activeLight(s),ref=lights['Sun-50'];
  let m=s.wbMode==='source'?adapt(light.xyz,ref.xyz):diagonal(s.wbMode==='sampled'?s.sampledGains:[1,1,1]);
  if(light.group==='Planckian'&&s.rawTint)m=mul(adapt(white(5000,s.rawTint*.00025),white(5000,0)),m);
  if(s.catOn&&(s.temp!==6000||s.tint!==0))
@@ -723,7 +722,7 @@ function curveAt(points,x){
 }
 const scenePos=x=>clamp((Math.log2(Math.max(0.000703125,x)/.18)+8)/12);
 // The browser reference analyzes the whole encoded example before manual curves.
-function autoLevels(scene,weights){
+function autoLevels(s,scene,weights){
  if(s.autoCurve==='off')return null;
  const colors=s.autoCurve==='dark-light',N=4096,size=scene.length/4;
  const totals=Array.from({length:3},()=>new Float64Array(N)),count=new Uint32Array(N);
@@ -753,7 +752,7 @@ function autoLevels(scene,weights){
  for(let c=0;c<3;c++)if(white[c]-black[c]<.01){black[c]=0;white[c]=1}
  return {black,white}
 }
-function curveTables(key,levels=null){
+function curveTables(s,key,levels=null){
  const [master,...channels]=s[key];
  return channels.map((channel,c)=>{
   const lut=new Float32Array(8193);
@@ -769,7 +768,7 @@ function curveTables(key,levels=null){
   return lut;
  })
 }
-function toneTable(){
+function toneTable(s){
  const logY=new Float32Array(16385);
  const lut=new Float32Array(16385),power=2**(s.contrast/100);
  const smooth=(a,b,x)=>{const z=clamp((x-a)/(b-a));return z*z*(3-2*z)};
@@ -795,7 +794,7 @@ function requestRender(){
  frameRequest=requestAnimationFrame(()=>{frameRequest=0;if(loaded)renderImage()})
 }
 // Same log-luminance pyramid and band widths as the native editor.
-function frequencyGains(data,m,weights){
+function frequencyGains(s,data,m,weights,pxW,pxH){
  const levels=sliderSpecs.equalizer.map(([id])=>s[id]*.008);
  if(!levels.some(Boolean))return null;
  const scales=[.05,.1,.5,1,2,4],input=new Float32Array(pxW*pxH);
@@ -841,8 +840,8 @@ function frequencyGains(data,m,weights){
 }
 // Match the RAW mask controls on the mockup's already-rendered pixels.
 const toneCache={source:null,key:'',bases:new Map()};
-function guidedBase(ev,r){
- const w=pxW,h=pxH,area=(2*r+1)**2;
+function guidedBase(ev,r,w,h){
+ const area=(2*r+1)**2;
  function box(p){
   const temp=new Float64Array(p.length),out=new Float64Array(p.length);
   for(let y=0;y<h;++y){
@@ -874,9 +873,9 @@ function guidedBase(ev,r){
  for(let i=0;i<ev.length;i++)out[i]=slope[i]*ev[i]+offset[i];
  return out
 }
-function toneGains(data,matrix,weights,logY){
+function toneGains(s,data,matrix,weights,logY,pxW,pxH,c){
  if(!s.shadowAmount&&!s.highlightAmount)return null;
- const c=toneCache,key=JSON.stringify([matrix,weights,s.place,s.recovery,s.ev,s.contrast,s.pivot]);
+ const key=JSON.stringify([matrix,weights,s.place,s.recovery,s.ev,s.contrast,s.pivot]);
  if(data!==c.source||c.key!==key){
   c.source=data;c.key=key;c.bases.clear();
   c.ev=new Float32Array(pxW*pxH);
@@ -892,7 +891,7 @@ function toneGains(data,matrix,weights,logY){
   const id=r;
   if(!c.bases.has(id)){
    if(c.bases.size>=4)c.bases.delete(c.bases.keys().next().value);
-   c.bases.set(id,guidedBase(c.ev,r))
+   c.bases.set(id,guidedBase(c.ev,r,pxW,pxH))
   }
   return c.bases.get(id)
  }
@@ -906,12 +905,12 @@ function toneGains(data,matrix,weights,logY){
  }
  return gain
 }
-function renderImage(){
- const data=input.data,dst=out.data,scene=scenePixels;
- const [mr,mg,mb]=curveTables('scene'),{scale,logY}=toneTable();
- const matrix=balanceMatrix(),[a,b,c,d,e,f,g,h,i]=matrix;
+function gradePixels(s,input,out,scene,cache){
+ const data=input.data,dst=out.data,pxW=input.width,pxH=input.height;
+ const [mr,mg,mb]=curveTables(s,'scene'),{scale,logY}=toneTable(s);
+ const matrix=balanceMatrix(s),[a,b,c,d,e,f,g,h,i]=matrix;
  const weights=target?[.22897,.69174,.07929]:[.2126,.7152,.0722],[yr,yg,yb]=weights;
- const local=frequencyGains(data,matrix,weights),tone=toneGains(data,matrix,weights,logY);
+ const local=frequencyGains(s,data,matrix,weights,pxW,pxH),tone=toneGains(s,data,matrix,weights,logY,pxW,pxH,cache);
  const sub=s.subSat*.01,add=s.addSat*.01;
  function density(v,peak){return sub<0?v+(peak-v)*(-sub):v>0?v*(v/peak)**sub:v}
  for(let n=0;n<data.length;n+=4){
@@ -931,12 +930,37 @@ function renderImage(){
   scene[n+1]=mg[Math.max(0,Math.min(8192,Math.round(G*gain*2730.66667)))];
   scene[n+2]=mb[Math.max(0,Math.min(8192,Math.round(B*gain*2730.66667)))];
  }
- const tables=curveTables('display',autoLevels(scene,weights));
+ const tables=curveTables(s,'display',autoLevels(s,scene,weights));
  for(let n=0;n<data.length;n+=4){
   for(let c=0;c<3;c++)dst[n+c]=255*tables[c][Math.min(8192,Math.round(scene[n+c]*8192))];
   dst[n+3]=data[n+3];
  }
+}
+// Render a whole-photo thumbnail before clipping, grid or Compare overlays.
+// For a paste, analyze each destination on its own small canvas.
+function updateThumb(i,source,applyGrade){
+ const canvas=document.createElement('canvas'),ratio=Math.min(212/source.width,156/source.height);
+ const w=canvas.width=Math.max(1,Math.round(source.width*ratio)),h=canvas.height=Math.max(1,Math.round(source.height*ratio));
+ const c=canvas.getContext('2d',{colorSpace:target?'display-p3':'srgb'});
+ c.drawImage(source,0,0,w,h);
+ if(applyGrade){
+   const pixels=c.getImageData(0,0,w,h,{colorSpace:c.getContextAttributes?.().colorSpace||'srgb'});
+   gradePixels(gallery[i].settings,pixels,pixels,new Float32Array(w*h*4),{bases:new Map()});
+   c.putImageData(pixels,0,0)
+ }
+ $('thumbs').children[i].firstElementChild.src=canvas.toDataURL();
+}
+async function refreshThumb(i){
+ const photo=gallery[i],space=target,img=new Image();
+ img.src=photo.src[space];
+ try{await img.decode()}catch{return}
+ if(i!==index&&gallery[i]===photo&&target===space)updateThumb(i,img,true)
+}
+function renderImage(){
+ const dst=out.data;
+ gradePixels(s,input,out,scenePixels,toneCache);
  ctx.putImageData(out,0,0);
+ updateThumb(index,ctx.canvas,false);
  computeScopes();
  if(clipping){
   const mask=ctx.createImageData(pxW,pxH),m=mask.data;m.set(dst);
@@ -1201,6 +1225,7 @@ function pasteEdits(){
   if(before===JSON.stringify(copy))continue;
   g.past.push(before);if(g.past.length>60)g.past.shift();
   g.future=[];g.settings=copy;
+  if(i!==index)refreshThumb(i);
   $('thumbs').children[i].classList.toggle('modified',JSON.stringify(copy)!==JSON.stringify(fresh()))
  }
  s=gallery[index].settings;curveIndex=null;sync()
@@ -1210,7 +1235,7 @@ function addPhoto(photo){
  const item={...photo,settings:fresh(),past:[],future:[]};
  gallery.push(item);
  const a=document.createElement('button');a.className='thumb';a.setAttribute('aria-label',photo.title);a.title=photo.name;
- const img=document.createElement('img');img.src=photo.src[0];img.alt='';a.append(img);
+ const img=document.createElement('img');img.src=photo.src[target];img.alt='';a.append(img);
  a.onclick=e=>{
    if(e.shiftKey){
     multi.clear();for(let j=Math.min(k,anchor);j<=Math.max(k,anchor);j++)multi.add(j);
@@ -1231,7 +1256,8 @@ function addPhoto(photo){
   menu.style.left=Math.min(e.clientX,innerWidth-menu.offsetWidth-6)+'px';
   menu.style.top=Math.min(e.clientY,innerHeight-menu.offsetHeight-6)+'px'
  };
- $('thumbs').append(a)
+ $('thumbs').append(a);
+ if(k!==index)refreshThumb(k)
 }
 function selectThumbnail(){
  const rail=$('thumbs');
@@ -1381,7 +1407,7 @@ function showSpectrum(){
 }
 function download(blob,suffix){
  const a=document.createElement('a'),uri=URL.createObjectURL(blob);
- a.href=uri;a.download=gallery[index].name.replace(/\.[^.]+$/,'')+suffix;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(uri),60000)
+ a.href=uri;a.download=gallery[index].name.replace(/\.[^.]+$/,'')+suffix;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(uri),60000);toast('Exported '+a.download,3300)
 }
 function showExport(){
  if(!loaded)return;
@@ -1559,7 +1585,10 @@ function bindControls(){
   setPicker(false);change(()=>s[id]=v);
   if(id==='profile')toast(v+' · profile choice saved to recipe');
  };
- $('target').onchange=()=>{target=+$('target').value;loadPhoto(index,true)};
+ $('target').onchange=()=>{
+  target=+$('target').value;loadPhoto(index,true);
+  gallery.forEach((_,i)=>{if(i!==index)refreshThumb(i)})
+ };
  $('histMode').onchange=drawHistogram;$('waveMode').onchange=drawWaveform;$('vectorGain').onchange=drawVector;
  const actions={
   open:()=>$('files').click(),openFolder:()=>$('folderFiles').click(),undo:()=>historyStep(true),redo:()=>historyStep(false),
@@ -1628,7 +1657,7 @@ function bindControls(){
 }
 function boot(images){
  initSliders();bindControls();images.forEach(addPhoto);
- Object.assign(gallery[0].settings,{temp:6250,tint:3,recovery:'Conservative',ev:.3,contrast:8,highlightAmount:-.19,shadowAmount:.18,whites:5,blacks:-6});
+ Object.assign(gallery[0].settings,{temp:6250,tint:3,ev:.3,contrast:8,highlightAmount:-.19,shadowAmount:.18,whites:5,blacks:-6});
  updateButtons('domain',domain);updateButtons('curve',curveSpace);updateButtons('channel',channel);press($('skin'),skin);setPicker(false);
  press($('film'),true);selectScope(activeScope);selectTab('adjust');loadPhoto(0);
  const sizeWatch=new ResizeObserver(()=>{fitFrame();drawScopes();drawCurve();stripEdges()});

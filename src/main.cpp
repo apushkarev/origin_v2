@@ -45,7 +45,7 @@ int develop(const QCommandLineParser &parser) {
         const auto wb=parser.value("wb");
         if(wb!="shot" && wb!="source")origin::fail("Choose shot or source for --wb.");
         e.wb=wb=="source"?"Follow source":"As shot";
-        e.recovery=parser.value("recovery");
+        if(parser.isSet("recovery"))e.recovery=parser.value("recovery");
         for(auto opt:{"profile-ev","exposure"}) {
             const QString key=QString(opt)=="exposure"?"ev":"place";
             auto s=catalog.sliders[key];
@@ -72,7 +72,7 @@ int main(int argc,char **argv) {
     parser.addVersionOption();
     parser.addOption({"snapshot","Save a window capture and exit.","png"});
     parser.addOption({"crop","Linear DNG framing for export (camera, full, 3:2, 4:3).","mode","camera"});
-    parser.addOption({"recovery","Off, Conservative or Guided for export.","mode","Off"});
+    parser.addOption({"recovery","Off, Conservative (default) or Guided for export.","mode"});
     parser.addOption({"tiff","Develop one RAW to TIFF and print JSON diagnostics.","file"});
     parser.addOption({"export","Export one RAW as TIFF, JPEG, JXL, PNG or conversion-only DNG.","file"});
     parser.addOption({"cpu-export","Force CPU export."});
