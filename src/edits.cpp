@@ -72,7 +72,13 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
     next.recovery=obj["recovery"].toString();
     check(next.recovery=="Off" || next.recovery=="Conservative" || next.recovery=="Guided");
     check(obj["catOn"].isBool() && obj["locked"].isBool());
-    next.cat=obj["catOn"].toBool();next.locked=obj["locked"].toBool();
+    next.locked=obj["locked"].toBool();
+    next.bypassed.clear();
+    for(const auto &id:gradingSections) {
+        const auto on=obj.value(id+"On");
+        check(on.isUndefined() || on.isBool());
+        if(!on.toBool(true))next.bypassed.insert(id);
+    }
     // The six finer bands have a new definition. Don't reinterpret any
     // earlier coefficients, including keys shared across scale changes.
     const bool currentEq=obj["eqVersion"].toInt()==3;

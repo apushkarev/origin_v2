@@ -66,6 +66,28 @@ Catalog::Catalog() {
         for (auto &curve : set) curve = {{0, 0}, {1, 1}};
 }
 
+void Catalog::resetGrade(Edit &edit,const QString &section) const {
+    edit.bypassed.remove(section);
+    auto resetSliders=[&](const QString &group) {
+        for(const auto &key:sections.value(group))edit.values[key]=defaults.values[key];
+    };
+    if(section=="localTone") {
+        edit.toneFilter=defaults.toneFilter;
+        resetSliders("shadow");
+        resetSliders("highlight");
+    } else if(section=="autoCurve")edit.autoCurve=AutoCurve::Off;
+    else if(section=="curves")edit.curves=defaults.curves;
+    else resetSliders(section);
+}
+
+// Resolve once before building CPU operators, Metal uniforms and analysis keys.
+// History, sidecars and recipes always retain the original edit.
+Edit Catalog::effective(const Edit &stored) const {
+    Edit applied=stored;
+    for(const auto &id:stored.bypassed)resetGrade(applied,id);
+    return applied;
+}
+
 Light Catalog::light(const Edit &edit) const {
     Light lamp = lights.value(edit.lamp);
     if (lamp.group != "Planckian") return lamp;
@@ -98,7 +120,8 @@ bool Edit::setNeutral(double r,double g,double b) {
 
 QJsonObject Edit::json() const {
     QJsonObject result{{"profile", camera}, {"lamp", lamp}, {"recovery", recovery}, {"locked", locked},
-                       {"wbMode", wb=="Follow source" ? "source" : wb=="Sampled" ? "sampled" : "shot"}, {"catOn", cat}};
+                       {"wbMode", wb=="Follow source" ? "source" : wb=="Sampled" ? "sampled" : "shot"}};
+    for(const auto &id:gradingSections)result[id+"On"]=!bypassed.contains(id);
     if(sampled)result["sampledGains"]=QJsonArray{(*sampled)[0],1.,(*sampled)[2]};
     result["eqVersion"]=3;
     result["autoCurve"]=autoCurve==AutoCurve::PerChannel?"per-channel":
@@ -179,7 +202,7 @@ static QMatrix4x4 balance(const Catalog &data, const Edit &edit, int target) {
     const auto &v=edit.values;
     if (lamp.group=="Planckian" && v["rawTint"]!=0)
         matrix=adapt(white(5000,v["rawTint"]*.00025),white(5000,0))*matrix;
-    if (edit.cat && (v["temp"]!=6000 || v["tint"]!=0)) {
+    if (v["temp"]!=6000 || v["tint"]!=0) {
         const double duv=data.color["whiteDuv"].toDouble();
         matrix=adapt(white(v["temp"],duv+v["tint"]*.00025),white(6000,duv))*matrix;
     }
@@ -250,7 +273,8 @@ static QVector<float> toneTable(const Edit &edit) {
     return gain;
 }
 
-Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int target, bool original) {
+Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, int target, bool original) {
+    const auto edit=catalog.effective(stored);
     if (source.isNull()) return {};
     const auto input=source.convertToFormat(QImage::Format_ARGB32);
     Frame result;

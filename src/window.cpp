@@ -783,7 +783,8 @@ void Window::sync() {
     p.thumb->setProperty("edited",p.edit!=p.base);p.thumb->update();
     inspector->setEdit(p.edit);
     if(p.raw) {describeRaw();requestRender();return;}
-    const auto &v=p.edit.values;
+    const auto edit=data.effective(p.edit);
+    const auto &v=edit.values;
     inspector->describe(QString("<b>%1</b><p>%2<br>%3 × %4 &nbsp;·&nbsp; %5<br>%6 × %7 preview</p>"
         "<p><b>Conversion Settings</b><br>%8<br>%9 &nbsp;·&nbsp; %10<br>Profile EV &nbsp;%11<br>Exposure &nbsp;%12 EV</p>"
         "<p><b>%13</b><br>%14</p><p style='color:#babdc5'>Bundled examples use rendered pixels. The profile selection is saved in the recipe. "
@@ -799,7 +800,8 @@ void Window::sync() {
 void Window::describeRaw() {
     const auto &p=photos[index];
     const auto &r=*p.raw;
-    auto gains=r.gains(p.edit);
+    const auto edit=data.effective(p.edit);
+    auto gains=r.gains(edit);
     const auto &f=preview.pixels.isNull()?original:preview;
     const bool zoomed=!f.viewport.area.isEmpty();
     const bool metal=f.metal && (!zoomed || f.detail.metal);
@@ -809,11 +811,11 @@ void Window::describeRaw() {
         renderer=camera?"Metal · camera, scene and display":"Metal · scene and display";
         const auto &visible=zoomed?f.detail:f;
         renderer+=visible.metalSensor?"<br>Reconstruction · Metal":"<br>Reconstruction · CPU";
-        LocalTone local(p.edit.values,p.edit.toneFilter);
-        if(local.enabled() || Equalizer(p.edit.values).enabled) {
+        LocalTone local(edit.values,edit.toneFilter);
+        if(local.enabled() || Equalizer(edit.values).enabled) {
             renderer+=visible.metalSpatial?"<br>Spatial filters · Metal":"<br>Spatial filters · CPU";
         }
-        if(p.edit.autoCurve!=AutoCurve::Off)
+        if(edit.autoCurve!=AutoCurve::Off)
             renderer+=f.metalAuto?"<br>Auto Curves · Metal + CPU":"<br>Auto Curves · CPU";
     }
     inspector->describe(QString("<b>%27 &nbsp; · &nbsp; %1</b><p>%2<br>%3 &nbsp; · &nbsp; %4<br>"
@@ -832,7 +834,7 @@ void Window::describeRaw() {
         .arg(r.black[0]).arg(r.white).arg(r.limit[0]).arg(r.clipped).arg(r.underBlack)
         .arg(r.profile->revision,p.edit.lamp,p.edit.wb).arg(gains.x,0,'f',4).arg(gains.z,0,'f',4)
         .arg(r.scale,0,'f',6).arg(r.calibrated?"M13 measured · DSC_9435":"Provisional scale · no chart measurement")
-        .arg(p.edit.values["place"],0,'f',2).arg(p.edit.values["ev"],0,'f',2)
+        .arg(edit.values["place"],0,'f',2).arg(edit.values["ev"],0,'f',2)
         .arg(f.extensionFraction*100,0,'f',2).arg(f.pixels.width()).arg(f.pixels.height()).arg(output->currentText())
         .arg(p.edit.camera.toHtmlEscaped(),r.linear?"RGB · "+r.cropSource:r.cfa(),r.matrixOnly()?r.profile->id:"SSF Works · NN-B + JzAzBz",
              r.linear?"J shows clipping in the exported RGB data. The original sensor mask is unavailable.":
@@ -1228,7 +1230,7 @@ void saveExample(const QString &source,const QString &name,const Edit &edit,cons
     if(image.isNull())fail(reader.errorString());
     image.setColorSpace(targetSpace(target));
     auto result=render(image,catalog,edit,target);
-    if(edit.autoCurve!=AutoCurve::Off)record["autoLevels"]=result.levels.json();
+    if(catalog.effective(edit).autoCurve!=AutoCurve::Off)record["autoLevels"]=result.levels.json();
     QSaveFile out(file);
     if(!out.open(QIODevice::WriteOnly) || !result.pixels.save(&out,"PNG") || !out.commit())
         fail("Could not write PNG output.");

@@ -30,7 +30,9 @@ private:
     Scopes *scopes;
     QComboBox *camera,*family,*mode,*recovery;
     LightGrid *swatches;
-    QPushButton *lock,*spectrum,*bypass,*picker;
+    QPushButton *lock,*spectrum,*picker;
+    QMap<QString,QPushButton *> switches;
+    QMap<QString,QWidget *> bodies;
     QMap<QString, SliderRow *> controls;
     Segments *space,*channel;
     QPushButton *legacyTone;
@@ -42,6 +44,7 @@ private:
     void addSliders(QVBoxLayout *v,QString section);
     void conversion();
     void localTone();
+    void autoCurves();
     void curves();
     void refreshCurve();
     void showHelp(QString key);

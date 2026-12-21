@@ -223,6 +223,43 @@ private slots:
         btn("scopeDomain1")->click();btn("curveDomain0")->click();
     }
 
+    void gradingSwitches() {
+        auto *inspector=w->findChild<Inspector *>();
+        auto *scroll=item<QScrollArea>("controls")->verticalScrollBar();
+        QVERIFY(!w->findChild<QPushButton *>("conversionOn"));
+        QVERIFY(btn("autoCurve")->isChecked() && !btn("curves")->isChecked());
+        for(const auto &id:gradingSections) {
+            auto *toggle=btn(id+"On");
+            const auto panel=id=="cat"?QString("adaptation"):id;
+            auto *body=item<QWidget>(panel+"Body");
+            QVERIFY(toggle->isChecked() && body->isEnabled());
+            const bool open=btn(panel)->isChecked();
+            toggle->click();
+            QVERIFY(!toggle->isChecked() && !body->isEnabled());
+            QCOMPARE(btn(panel)->isChecked(),open);
+            btn("undo")->click();QVERIFY(body->isEnabled());
+            btn("redo")->click();QVERIFY(!body->isEnabled());
+            toggle->click();QVERIFY(body->isEnabled());
+        }
+        btn("curves")->click();
+        btn("autoDarkLight")->click();
+        QTRY_VERIFY(w->ready());
+        const auto graded=inspector->displayedFrame().pixels;
+        btn("autoCurveOn")->click();QTRY_VERIFY(w->ready());
+        QVERIFY(!btn("autoDarkLight")->isEnabled() && btn("autoDarkLight")->isChecked());
+        QVERIFY(item<CurveEditor>("curve")->isEnabled());
+        QVERIFY(inspector->displayedFrame().pixels!=graded);
+        scroll->setValue(scroll->maximum());
+        snapshot("gradingSections");
+        btn("autoCurveOn")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(inspector->displayedFrame().pixels,graded);
+        btn("curvesOn")->click();
+        QVERIFY(btn("autoDarkLight")->isEnabled() && !item<CurveEditor>("curve")->isEnabled());
+        btn("curvesOn")->click();btn("curves")->click();
+        btn("reset-autoCurve")->click();QVERIFY(!btn("autoDarkLight")->isChecked());
+        scroll->setValue(0);QTRY_VERIFY(w->ready());
+    }
+
     void adjustments() {
         auto *family=item<QComboBox>("family");
         auto *grid=item<LightGrid>("swatches");
@@ -427,6 +464,7 @@ private slots:
         QCOMPARE(num("subSat")->value(),0.);
         QCOMPARE(num("eq016")->value(),-27.);
         num("subSat")->setValue(12);num("addSat")->setValue(-5);
+        btn("saturationOn")->click();QVERIFY(!num("subSat")->isEnabled());
         auto menu=[&](int n) {
             btn("thumb"+QString::number(n))->customContextMenuRequested({30,12});
             return qobject_cast<QMenu *>(QApplication::activePopupWidget());
@@ -441,7 +479,9 @@ private slots:
         QVERIFY(paste->actions().last()->text().contains("2 Photos"));
         paste->actions().last()->trigger();paste->close();
         QTRY_COMPARE(num("ev")->value(),1.25);
+        QVERIFY(!btn("saturationOn")->isChecked() && !num("subSat")->isEnabled());
         btn("undo")->click();QCOMPARE(num("ev")->value(),0.);
+        QVERIFY(btn("saturationOn")->isChecked());
         btn("thumb3")->click();QCOMPARE(num("ev")->value(),1.25);
         QTest::mouseClick(btn("thumb1"),Qt::LeftButton,Qt::ShiftModifier);
         QVERIFY(btn("thumb2")->isChecked() && !btn("thumb0")->isChecked());
@@ -459,8 +499,10 @@ private slots:
         QCOMPARE(item<QLabel>("count")->text(),"01 / 4");
         QCOMPARE(num("subSat")->value(),12.);
         QCOMPARE(num("addSat")->value(),-5.);
+        QVERIFY(!btn("saturationOn")->isChecked() && !num("addSat")->isEnabled());
         btn("thumb1")->click();QCOMPARE(num("ev")->value(),0.);
         btn("thumb3")->click();QCOMPARE(num("ev")->value(),1.25);
+        QVERIFY(!btn("saturationOn")->isChecked());
         QCOMPARE(num("eq005")->value(),17.);
         QCOMPARE(num("eq016")->value(),-27.);QCOMPARE(num("eq03")->value(),23.);
         QCOMPARE(num("eq055")->value(),-15.);
@@ -505,6 +547,10 @@ private slots:
         num("ev")->setValue(1.25);QTRY_VERIFY(w->ready());
         const auto edited=center(0);
         QVERIFY(edited!=first && matchesViewer(edited));
+        btn("toneOn")->click();QTRY_VERIFY(w->ready());
+        QVERIFY(matchesViewer(first));QCOMPARE(center(0),first);
+        QCOMPARE(num("ev")->value(),1.25);
+        btn("toneOn")->click();QTRY_VERIFY(w->ready());QCOMPARE(center(0),edited);
         QTest::mousePress(btn("compare"),Qt::LeftButton);
         QCOMPARE(center(0),edited);
         QTest::mouseRelease(btn("compare"),Qt::LeftButton);
@@ -1133,6 +1179,12 @@ private slots:
         const auto levels=measured();
         QVERIFY(!levels.isEmpty());
         snapshot("autoCurves");
+        btn("autoCurveOn")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QVERIFY(colors->isChecked() && !colors->isEnabled());
+        QVERIFY(!backend().contains("Auto Curves"));
+        QCOMPARE(view->grab().toImage(),original);
+        btn("autoCurveOn")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(measured(),levels);
         // Switch away and back before the worker commits the first edit.
         stretch->click();colors->click();
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);

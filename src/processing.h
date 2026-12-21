@@ -5,6 +5,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QMap>
+#include <QSet>
 #include <QVector3D>
 #include <array>
 #include <optional>
@@ -28,6 +29,8 @@ struct SliderSpec {
 };
 
 using Curve = QList<QPointF>;
+// These IDs also name the persisted switches. "catOn" predates section bypass.
+inline const QStringList gradingSections{"cat","tone","localTone","saturation","equalizer","autoCurve","curves"};
 struct Edit {
     QMap<QString, double> values;
     QString camera = "Nikon Z f", lamp = "Sun-50", wb = "As shot", recovery = "Conservative";
@@ -36,7 +39,8 @@ struct Edit {
     bool setNeutral(double r,double g,double b);
     AutoCurve autoCurve = AutoCurve::Off;
     ToneFilter toneFilter = ToneFilter::Guarded;
-    bool locked = false, cat = true;
+    bool locked = false;
+    QSet<QString> bypassed;
     std::array<std::array<Curve, 4>, 2> curves;
     bool operator==(const Edit &) const = default;
     QJsonObject json() const;
@@ -51,6 +55,8 @@ struct Catalog {
     QJsonObject help, color;
     Edit defaults;
     Light light(const Edit &edit) const;
+    void resetGrade(Edit &edit,const QString &section) const;
+    Edit effective(const Edit &stored) const;
 };
 
 QByteArray resource(const QString &name);

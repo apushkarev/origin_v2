@@ -59,6 +59,21 @@ void verify() {
         check(report["width"]==size.width() && report["height"]==size.height(),"Wrong export extent");
         return report;
     };
+    // Compare the full 16-bit strips, including Metal when available.
+    const auto saved=e;
+    e.values["subSat"]=42;
+    e.curves[0][0]={{0,0},{.38,.46},{1,1}};
+    for(const auto &id:gradingSections)e.bypassed.insert(id);
+    const auto muted=run("bypassed.tif");
+    check(!muted.contains("autoLevels") && muted["settings"].toObject()==e.json(),
+          "Disabled Auto Curves analyzed or export forgot the edit");
+    e=raw.defaults(c);
+    e.values["place"]=saved.values["place"];
+    run("conversion.tif");
+    const int bytes=size.width()*size.height()*6;
+    check(read(temp.filePath("bypassed.tif")).right(bytes)==read(temp.filePath("conversion.tif")).right(bytes),
+          "Disabled section affected exported pixels");
+    e=saved;
     auto rgb=run("rgb.tif");
     check(rgb["autoLevels"].toObject()==cpu.levels.json(),"Auto endpoint changed");
     const auto packed=read(temp.filePath("rgb.tif")).right(size.width()*size.height()*6);

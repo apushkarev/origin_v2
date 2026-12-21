@@ -186,9 +186,9 @@ details[open]>summary:before{transform:rotate(90deg)}
 #autoMethods{display:flex;gap:4px;margin:5px 0 8px;background:transparent;padding:0}
 #autoMethods button{flex:1;min-width:0;padding:0 2px;font-size:11px;background:#292b2f}
 #autoMethods button[aria-pressed="true"]{color:var(--accent);background:#423528}
-#curvePanel summary .segments{margin-left:auto}
-#curvePanel[open] .reset{margin-left:3px}
-#curvePanel:not([open]) .segments{display:none}
+#curvePanel .segments{display:flex;margin-bottom:6px}
+#curvePanel .segments button{flex:1}
+.group[inert]{opacity:.48}
 .channels{justify-content:space-between;margin-bottom:11px}
 .channels button{height:25px;font-size:11.5px;flex:1}
 .channels button[aria-pressed=true]{background:#343539}
@@ -437,7 +437,7 @@ dialog small{color:var(--dim);font-size:11px}
       </div>
      </details>
      <details open id="catPanel">
-      <summary><span class="section-name">Post-conversion CAT</span><button class="icon section-help" data-help="adaptation" data-icon="help" title="About Post-conversion CAT"></button><button class="icon reset" data-reset="cat" title="Reset CAT" data-icon="reset"></button><button id="enableCAT" role="switch" class="switch" aria-label="Apply post-conversion CAT"></button></summary>
+      <summary><span class="section-name">Post-conversion CAT</span><button class="icon section-help" data-help="adaptation" data-icon="help" title="About Post-conversion CAT"></button><button class="icon reset" data-reset="cat" title="Reset CAT" data-icon="reset"></button></summary>
       <div class="group" id="cat"></div>
      </details>
      <details open id="tonePanel">
@@ -461,16 +461,18 @@ dialog small{color:var(--dim);font-size:11px}
       <summary><span class="section-name">Frequency equalizer</span><button class="icon section-help" data-help="equalizer" data-icon="help" title="About Frequency equalizer"></button><button class="icon reset" data-reset="equalizer" title="Reset Frequency equalizer" data-icon="reset"></button></summary>
       <div class="group" id="equalizer"></div>
      </details>
-     <details id="curvePanel">
-      <summary><span class="section-name">Curves</span><button class="icon section-help" data-help="curves" data-icon="help" title="About Curves"></button>
-       <span class="segments small" role="group" aria-label="Curve reference"><button data-curve="scene">Scene</button><button data-curve="display">Display</button></span>
-       <button class="icon reset" data-icon="reset" data-reset="curves" title="Reset current curve"></button>
-      </summary>
+     <details open id="autoCurvePanel">
+      <summary><span class="section-name">Auto curves</span><button class="icon section-help" data-help="autoCurve" data-icon="help" title="About Auto Curves"></button><button class="icon reset" data-reset="autoCurve" title="Reset Auto Curves" data-icon="reset"></button></summary>
       <div class="group">
-       <button class="setting" data-help="autoCurve">Auto curves</button>
        <div id="autoMethods" class="segments" role="group" aria-label="Display auto curves">
         <button data-auto="per-channel">Per Channel Contrast</button><button data-auto="dark-light">Find Dark/Light Colors</button>
        </div>
+      </div>
+     </details>
+     <details id="curvePanel">
+      <summary><span class="section-name">Curves</span><button class="icon section-help" data-help="curves" data-icon="help" title="About Curves"></button><button class="icon reset" data-icon="reset" data-reset="curves" title="Reset current curve"></button></summary>
+      <div class="group">
+       <div class="segments" role="group" aria-label="Curve reference"><button data-curve="scene">Scene</button><button data-curve="display">Display</button></div>
        <div class="channels line" role="group" aria-label="Curve channel"><button data-channel="0">RGB</button><button data-channel="1">Red</button><button data-channel="2">Green</button><button data-channel="3">Blue</button></div>
        <canvas id="curve" aria-label="Tone curve editor"></canvas>
       </div>
@@ -524,10 +526,19 @@ const sliderSpecs={
 const fields=Object.values(sliderSpecs).flat(), named=Object.fromEntries(fields.map(a=>[a[0],a]));
 const defaults=Object.fromEntries(fields.map(([key,,,,,val])=>[key,val]));
 function identityCurve(){return [[0,0],[1,1]]}
-function fresh(){return {...defaults,autoCurve:'off',lamp:'Sun-50',profile:'Nikon Z f',recovery:'Conservative',wbMode:'shot',sampledGains:null,
- locked:false,catOn:true,scene:Array.from({length:4},identityCurve),display:Array.from({length:4},identityCurve)}}
-const resetKeys={raw:['lamp','wbMode','sampledGains','locked','cct','rawTint','place','recovery'],cat:['catOn','temp','tint'],...Object.fromEntries(["tone","shadow","highlight","saturation","equalizer"].map(k=>[k,sliderSpecs[k].map(a=>a[0])]))};
+const gradingSections=['cat','tone','localTone','saturation','equalizer','autoCurve','curves'];
+const gradeDefaults=Object.fromEntries(gradingSections.map(id=>[id+'On',true]));
+function fresh(){return {...defaults,...gradeDefaults,autoCurve:'off',lamp:'Sun-50',profile:'Nikon Z f',recovery:'Conservative',wbMode:'shot',sampledGains:null,
+ locked:false,scene:Array.from({length:4},identityCurve),display:Array.from({length:4},identityCurve)}}
+const resetKeys={raw:['lamp','wbMode','sampledGains','locked','cct','rawTint','place','recovery'],cat:['temp','tint'],autoCurve:['autoCurve'],curves:['scene','display'],...Object.fromEntries(["tone","shadow","highlight","saturation","equalizer"].map(k=>[k,sliderSpecs[k].map(a=>a[0])]))};
 resetKeys.localTone=[...resetKeys.shadow,...resetKeys.highlight];
+function effectiveGrade(edit){
+ const disabled=gradingSections.filter(id=>edit[id+'On']===false);
+ if(!disabled.length)return edit;
+ const base=fresh(),applied={...edit};
+ for(const id of disabled)for(const key of resetKeys[id])applied[key]=base[key];
+ return applied
+}
 let gallery=[],index=0,s,tab='adjust',target=0,domain='display',channel=0,curveSpace='scene';
 let picking=false,clipping=false,skin=true,zoom=0,panX=0,panY=0;
 let curveIndex=null,loaded=false,frameRequest=0,revision=0;
@@ -549,7 +560,10 @@ function resetPart(section){
  change(()=>{
    const base=fresh();
    if(section==='curves'){s[curveSpace][channel]=identityCurve();curveIndex=null}
-   else if(section)resetKeys[section].forEach(k=>s[k]=base[k]);
+   else if(section){
+    resetKeys[section].forEach(k=>s[k]=base[k]);
+    if(gradingSections.includes(section))s[section+'On']=true;
+   }
    else{s=gallery[index].settings={...base,profile:s.profile};curveIndex=null}
  });
  setPicker(false);
@@ -663,7 +677,11 @@ function sync(){
  for(const k of ['profile','recovery','wbMode'])$(k).value=s[k];
  swatches();fields.forEach(a=>setSlider(a[0]));
  icon($('lock'),s.locked?'lock':'unlock',s.locked?'Unlock scene light':'Lock scene light');press($('lock'),s.locked);
- $('enableCAT').setAttribute('aria-checked',s.catOn);
+ for(const id of gradingSections){
+  const toggle=$(id+'On'),on=s[id+'On'];
+  toggle.setAttribute('aria-checked',on);
+  toggle.closest('details').querySelector('.group').inert=!on;
+ }
  updateHistory();showInfo();requestRender();
 }
 function updateButtons(key,selected){
@@ -910,7 +928,8 @@ function toneGains(s,data,matrix,weights,logY,pxW,pxH,c){
  }
  return gain
 }
-function gradePixels(s,input,out,scene,cache){
+function gradePixels(edit,input,out,scene,cache){
+ const s=effectiveGrade(edit);
  const data=input.data,dst=out.data,pxW=input.width,pxH=input.height;
  const [mr,mg,mb]=curveTables(s,'scene'),{scale,logY}=toneTable(s);
  const matrix=balanceMatrix(s),[a,b,c,d,e,f,g,h,i]=matrix;
@@ -1151,9 +1170,16 @@ function drawWaveTrace(el){
   }
  }
  const gain=.46/(1+4.5*rows*cols*(parade?3:1)/(W*H));
+ const inks=[[255,74,43],[87,245,111],[38,122,255]],light=[0,0,0];
  for(let i=0,j=0;i<wave.length;i+=3,j+=4){
-  const glow=.2*(1-Math.exp(-gain*Math.max(wave[i],wave[i+1],wave[i+2])));
-  for(let k=0;k<3;k++)pixels[j+k]=255*(1-(1-glow)*Math.exp(-wave[i+k]*gain));
+  for(let k=0;k<3;k++)light[k]=1-Math.exp(-wave[i+k]*gain);
+  const base=Math.min(light[0],light[1],light[2]),peak=Math.max(light[0],light[1],light[2]);
+  const gray=base+.2*base*(1-base),high=peak+.2*peak*(1-peak);
+  for(let c=0;c<3;c++){
+   let residual=1;
+   if(!lum&&peak>base)for(let k=0;k<3;k++)residual*=1-inks[k][c]/255*((light[k]-base)/(peak-base));
+   pixels[j+c]=255*(gray+(high-gray)*(1-residual));
+  }
   pixels[j+3]=255
  }
  plot.putImageData(pix,0,0);c.fillStyle='black';c.fillRect(0,0,w,h);
@@ -1473,7 +1499,7 @@ function showExport(){
 
 // Each help entry uses the same key as its control. Ranges come from sliderSpecs.
 const settingHelp={
- autoCurve:{"title": "Auto curves", "text": "Choose one correction. Click it again to switch off. Both analyze the whole image in the selected display space before your manual Display curve.", "options": {"Per Channel Contrast": "Set the black and white points of each RGB channel independently, trimming 0.1% from each end. This can change the color balance.", "Find Dark/Light Colors": "Average the RGB values of the darkest and lightest 0.1% of pixels by display brightness. Use those two colors as black and white."}, "note": "Changing the scene edit recalculates the automatic correction. Your manual curve points stay in place."},
+ autoCurve:{"title": "Auto curves", "text": "Choose one correction. Click it again to switch off. Both analyze the whole image in the selected display space before your manual Display curve.", "options": {"Per Channel Contrast": "Set the black and white points of each RGB channel independently, trimming 0.1% from each end. This can change the color balance.", "Find Dark/Light Colors": "Average the RGB values of the darkest and lightest 0.1% of pixels by display brightness. Use those two colors as black and white."}, "note": "The switch bypasses Auto Curves and remembers your mode. Manual curves remain independent. Enabling it recalculates the correction for the current image."},
  profile:{
   text:'Choose the camera that captured the image. Its profile describes how the sensor responds to color under different lights.',
   note:"This preview saves your selection in the recipe. It uses an already rendered photograph, so switching profiles leaves the pixels unchanged."
@@ -1554,7 +1580,7 @@ const settingHelp={
   title:'Curves',
   text:'Click the graph to add a point. Drag it up to brighten that input tone or down to darken it. Choose RGB for all channels or Red, Green or Blue for one channel.',
   options:{Scene:'Adjust tones before the display transform.',Display:'Adjust the rendered image for the selected display.'},
-  note:'Right-click an interior point to remove it. Reset clears only the current curve and channel.'
+  note:'Right-click an interior point to remove it. Reset clears only the current curve and channel. The switch bypasses all Scene and Display curves together and keeps your points.'
  }
 };
 function settingRange(key){
@@ -1605,6 +1631,15 @@ function bindControls(){
  });
  all('[data-svg]').forEach(el=>el.innerHTML=svg(el.dataset.svg));
  const buttons=(key,fn)=>all('button[data-'+key+']').forEach(el=>el.onclick=e=>{e.preventDefault();fn(el.dataset[key])});
+ for(const id of gradingSections){
+  const header=document.querySelector('summary [data-reset="'+id+'"]').parentElement;
+  const toggle=document.createElement('button');
+  toggle.id=id+'On';toggle.className='switch';toggle.setAttribute('role','switch');
+  toggle.title='Enable '+header.querySelector('.section-name').textContent;
+  toggle.setAttribute('aria-label',toggle.title);
+  toggle.onclick=e=>{e.preventDefault();change(()=>s[toggle.id]=!s[toggle.id])};
+  header.append(toggle);
+ }
  bindSettingHelp();
  buttons('tab',selectTab);buttons('reset',resetPart);
  buttons('auto',mode=>change(()=>{s.autoCurve=mode===s.autoCurve?'off':mode}));
@@ -1638,7 +1673,7 @@ function bindControls(){
   skin:()=>{skin=!skin;press($('skin'),skin);drawVector()},
   clip:()=>{clipping=!clipping;press($('clip'),clipping);requestRender();toast(clipping?'Display clipping · highlights red · shadows blue':'Clipping overlay off')},
   grid:()=>press($('grid'),$('thirds').classList.toggle('visible')),
-  enableCAT:()=>change(()=>s.catOn=!s.catOn),lock:()=>change(()=>s.locked=!s.locked),
+  lock:()=>change(()=>s.locked=!s.locked),
   spectrum:showSpectrum,export:showExport,close:()=>$('modal').close(),
   fit:()=>setZoom(0),actual:()=>setZoom(zoom===1?0:1),
   minus:()=>setZoom($('frame').clientWidth/pxW/1.25),plus:()=>setZoom($('frame').clientWidth/pxW*1.25),
@@ -1659,7 +1694,7 @@ function bindControls(){
  }});
  on('thumbs','scroll',stripEdges);
  on('thumbs','wheel',e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){$('thumbs').scrollLeft+=e.deltaY;e.preventDefault()}});
- for(const id of ['curvePanel','equalizerPanel','localTonePanel'])on(id,'toggle',()=>{
+ for(const id of ['autoCurvePanel','curvePanel','equalizerPanel','localTonePanel'])on(id,'toggle',()=>{
   const panel=$(id),controls=$('controls');
   if(!panel.open||tab!=='adjust')return;
   const bottom=panel.offsetTop+panel.offsetHeight;

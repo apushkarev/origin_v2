@@ -337,7 +337,7 @@
         "Scene": "Adjust tones before the display transform.",
         "Display": "Adjust the rendered image for the selected display."
       },
-      "note": "Drag black right along the bottom or white left along the top to increase contrast. Move vertically along the sides to change output levels. Right-click an interior point to remove it."
+      "note": "Drag black right along the bottom or white left along the top to increase contrast. Move vertically along the sides to change output levels. Right-click an interior point to remove it. The switch bypasses all Scene and Display curves together and keeps your points."
     },
     "saturation": {
       "title": "Saturation",
@@ -433,7 +433,7 @@
         "Per Channel Contrast": "Set the black and white points of each RGB channel independently, trimming 0.1% from each end. This can change the color balance.",
         "Find Dark/Light Colors": "Average the RGB values of the darkest and lightest 0.1% of pixels by display brightness. Use those two colors as black and white."
       },
-      "note": "Changing the scene edit recalculates the automatic correction. Your manual curve points stay in place."
+      "note": "The switch bypasses Auto Curves and remembers your mode. Manual curves remain independent. Enabling it recalculates the correction for the current image."
     }
   }
 }

@@ -331,7 +331,8 @@ void CurveEditor::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::Antialiasing);
     QRectF r=QRectF(rect()).adjusted(11,11,-11,-11);
     auto pos=[&](QPointF pt){return QPointF(r.x()+pt.x()*r.width(),r.bottom()-pt.y()*r.height());};
-    grid(p,r,8);drawHist(p,r,frame,!space,channel?channel-1:3,.48);
+    grid(p,r,8);drawHist(p,r,frame,!space,channel?channel-1:3,isEnabled()?.48:.22);
+    if(!isEnabled())p.setOpacity(.45);
     p.setPen(QPen(QColor("#797b81"),1,Qt::DashLine));p.drawLine(r.bottomLeft(),r.topRight());
     QPainterPath path;
     for (int i=0;i<=400;++i) {

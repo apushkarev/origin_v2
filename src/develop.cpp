@@ -121,7 +121,7 @@ struct Output {
     bool active[2][3]{};
     Output(const Edit &e,const Catalog &data,int t):edit(e),tone(e.values,e.toneFilter),
         equalizer(e.values),localTone(e.values,e.toneFilter),target(t) {
-        if(e.cat && (e.values["temp"]!=6000 || e.values["tint"]!=0)) {
+        if(e.values["temp"]!=6000 || e.values["tint"]!=0) {
             double duv=data.color["whiteDuv"].toDouble();
             correction=adapt(ap1xyz,white(data,e.values["temp"],duv+e.values["tint"]*.00025),white(data,6000,duv));
         }
@@ -494,7 +494,8 @@ Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool f
     return renderFit(edit,catalog,target,full?native:QSize((native.width()+3)/4,(native.height()+3)/4),mode);
 }
 
-Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSize raster,RenderMode mode) const {
+Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,QSize raster,RenderMode mode) const {
+    const auto edit=catalog.effective(stored);
     Output output(edit,catalog,target);
     Frame frame;
     output.levels=autoLevels(edit,catalog,target,mode==RenderMode::Preview?&frame.metalAuto:nullptr);
@@ -539,7 +540,8 @@ Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSi
 // Reuse overlap in output coordinates. Only the missing strips and their
 // filter support need camera conversion. Neither a clip overlay nor a scope
 // is ever baked into these pixels.
-void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int target,Viewport view) const {
+void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int target,Viewport view) const {
+    const auto edit=catalog.effective(stored);
     frame.newPixels=0;
     if(view==frame.viewport)return;
     if(view.area.isEmpty()) {frame.detail={};frame.viewport={};return;}
@@ -620,9 +622,10 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
 
 // Use full-width strips in native coordinates. Both processors use the same
 // border support and EQ phase as a 100% view, independent of its position.
-QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &edit,const Catalog &catalog,
+QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const Catalog &catalog,
                                   int target,const ExportOptions &options) const {
     options.validate();
+    const auto edit=catalog.effective(stored);
     if(QFileInfo(dest)==QFileInfo(path) || QFileInfo(dest).isSymLink())
         fail("Choose a different path to protect the source.");
     const bool xyz=options.format==FileFormat::Dng;
@@ -637,7 +640,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &edit,const Cat
     report["source"]=QFileInfo(path).fileName();
     report["framing"]=int(framing);
     report["target"]=xyz?"XYZ D50":target?"Display P3":"sRGB";
-    report["settings"]=edit.json();
+    report["settings"]=stored.json();
     const CameraTransform convert(*this,edit,catalog,xyz);
     Output output(edit,catalog,target);
     bool gpu=options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU");
@@ -652,7 +655,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &edit,const Cat
     if(recipe) {
         QJsonObject settings{{"format","origin-raw-1"},{"source",report["source"]},{"target",report["target"]},
           {"raw",metadata(edit)},{"illuminant",edit.lamp},{"profileEvMode","visible-pre-profile"},
-          {"settings",edit.json()},{"display","OpenDRT-1.1.0-Standard-100"},{"framing",int(framing)}};
+          {"settings",stored.json()},{"display","OpenDRT-1.1.0-Standard-100"},{"framing",int(framing)}};
         if(edit.autoCurve!=AutoCurve::Off)settings["autoLevels"]=output.levels.json();
         const auto bytes=QJsonDocument(settings).toJson();
         QSaveFile out(dest);
@@ -739,7 +742,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &edit,const Cat
         report["sourceSettings"]=report.take("settings");
         auto applied=defaults(catalog);
         applied.lamp=edit.lamp;applied.wb=edit.wb;applied.sampled=edit.sampled;
-        applied.recovery=edit.recovery;applied.cat=false;
+        applied.recovery=edit.recovery;applied.bypassed.insert("cat");
         for(auto key:{"place","rawTint","cct"})applied.values[key]=edit.values[key];
         report["settings"]=applied.json();
         encodeDng(dest,size(),linear,report);

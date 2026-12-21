@@ -1,5 +1,6 @@
 #include "raw.h"
 #include "scopes.h"
+#include "wave_kernel.h"
 #include "edits.h"
 #include <QCoreApplication>
 #include <QtEndian>
@@ -126,7 +127,7 @@ void signedInputs(const Catalog &catalog) {
     e.values["ev"]=-1.35;e.values["subSat"]=-24;e.values["addSat"]=-16;
     e.toneFilter=ToneFilter::Legacy;
     e.values["shadowAmount"]=.4;e.values["highlightAmount"]=-.6;
-    e.cat=false;
+    e.bypassed.insert("cat");
     render(1);
     if(!qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU")) {
         qputenv("ORIGIN_PREVIEW_CPU","1");
@@ -173,6 +174,21 @@ void cameraChanges(const Catalog &catalog) {
     }
     e=raw.defaults(catalog);
     check(run()==initial,"Changing camera inputs left stale pixels");
+}
+
+void waveformColors() {
+    WaveSpec spec{1,1,1,1,0,0,0,1};
+    const unsigned expected[]={0xff4a2b,0x57f56f,0x267aff};
+    for(int k=0;k<3;++k) {
+        Bin hits[3]{};
+        hits[k]=4096*32;
+        check((wavePixel(hits,spec,0)&0xffffff)==expected[k],"Unexpected waveform channel color");
+    }
+    Bin coincident[]={1300,1300,1300};
+    const auto gray=wavePixel(coincident,spec,0);
+    spec.mode=1;
+    check(qRed(gray)==qGreen(gray) && qGreen(gray)==qBlue(gray) && gray==wavePixel(coincident,spec,0),
+          "Tinted luma or neutral overlap");
 }
 
 void scopes(const Frame &gpu) {
@@ -236,6 +252,57 @@ void verify(const RawPhoto &raw,Edit e,const Catalog &catalog,QSize raster,int t
     check(view.detail.pixels.isNull(),"Stale zoom on Fit");
 }
 
+void bypass(const RawPhoto &raw,const Catalog &c,Edit grade) {
+    // Keep a non-default conversion throughout, then add every grading stage.
+    grade.values["place"]=.4;
+    grade.values["subSat"]=25;grade.values["addSat"]=-9;
+    grade.curves[1][0]={{0,0},{.57,.69},{1,1}};
+    grade.autoCurve=AutoCurve::DarkLight;
+    auto base=raw.defaults(c);
+    base.values["place"]=.4;
+    const auto saved=grade;
+    for(const auto &id:gradingSections)grade.bypassed.insert(id);
+    check(c.effective(grade)==base,"Bypass leaked into conversion");
+    auto restored=base;
+    restoreSettings({{"settings",grade.json()}},c,restored,{});
+    check(grade==restored,"Lost bypass or disabled values");
+    auto legacy=grade.json();
+    for(const auto &id:gradingSections)if(id!="cat")legacy.remove(id+"On");
+    restoreSettings({{"settings",legacy}},c,restored,{});
+    check(restored.bypassed==QSet<QString>{"cat"},"Old sidecar muted new sections");
+    legacy["toneOn"]=0;
+    bool rejected=false;
+    try {restoreSettings({{"settings",legacy}},c,restored,{});}catch(const std::exception &){rejected=true;}
+    check(rejected,"Malformed section flag accepted");
+
+    const auto reference=raw.render(base,c,0,true);
+    for(auto mode:{RenderMode::Reference,RenderMode::Preview}) {
+        auto expected=raw.render(base,c,0,true,mode);
+        auto actual=raw.render(grade,c,0,true,mode);
+        check(actual.pixels==expected.pixels && actual.levels.json()==expected.levels.json(),
+              "Bypassed preview differs from conversion");
+        check(!actual.metalAuto && !actual.metalSpatial,"Bypassed filter still ran");
+        const QRect part(11,27,145,167);
+        raw.refine(actual,grade,c,0,{raw.size(),part});
+        check(difference(actual.detail.pixels,reference.pixels.copy(part))<=1,"Zoom applied disabled grade");
+    }
+    const auto demo=reference.pixels.scaled(128,80);
+    const auto plain=render(demo,c,base,0).pixels;
+    check(render(demo,c,grade,0).pixels==plain,"Gallery applied disabled grade");
+    for(const auto &id:gradingSections) {
+        auto one=grade;
+        one.bypassed.remove(id);
+        check(render(demo,c,one,0).pixels!=plain,"Re-enabling a single section had no effect");
+        auto active=c.effective(one);
+        check((active.autoCurve!=AutoCurve::Off)==(id=="autoCurve"),"Coupled Auto Curves");
+        check((active.curves!=base.curves)==(id=="curves"),"Coupled manual curves");
+        check((active.values["ev"]!=0)==(id=="tone"),"Coupled Scene Tone");
+        check((active.values["shadowAmount"]!=0)==(id=="localTone"),"Coupled local tone");
+    }
+    grade.bypassed.clear();
+    check(grade==saved,"Bypass changed stored settings");
+}
+
 void integration(const Catalog &c) {
     QTemporaryDir temp;
     RawPhoto raw;
@@ -263,6 +330,7 @@ void integration(const Catalog &c) {
     e.values["shadowRadius"]=3;e.values["highlightRadius"]=1.5;
     e.values["temp"]=5850;e.values["ev"]=.3;
     e.curves[0][1]={{0,0},{.5,.58},{1,1}};
+    bypass(raw,c,e);
     // Reuse the same AP1 raster as amount, width and the guide change.
     // Each reference is independently calculated from the original sensor.
     auto filter=e;
@@ -315,6 +383,6 @@ void integration(const Catalog &c) {
 
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    try {Catalog c;endpoints(c);signedInputs(c);cameraChanges(c);integration(c);}
+    try {Catalog c;waveformColors();endpoints(c);signedInputs(c);cameraChanges(c);integration(c);}
     catch(const std::exception &e) {fprintf(stderr,"%s\n",e.what());return 1;}
 }

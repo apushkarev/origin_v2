@@ -28,9 +28,15 @@ The [spatial pass](../../src/spatial.mm) reads the camera pass's linear AP1 buff
 - The six EQ controls use 0.05%, 0.1%, 0.16%, 0.3%, 0.55% and 1% of the full raster's long edge. A log-luminance pyramid splits each octave into two weighted contributions. Padded strips use the full image's grid alignment so a pan preserves the spatial phase.
 - Each immutable AP1 region of at most 8,388,608 pixels can retain its guide, two filtered bases and pyramid levels. Amount and Tonal Width can reuse the bases. Changes to the guide invalidate them. Large regions use temporary buffers.
 
+## Grading switches
+
+[Catalog::effective](../../src/processing.cpp) resolves disabled sections to their identity settings on a copy of the stored edit. The overview, visible tile, filmstrip and export renderers use the same operation before constructing transforms or comparing analysis keys. Disabling Shadows & Highlights turns off both local zones and the older fixed-zone variant. Disabling Curves removes manual Scene and Display points from the render. Auto Curves can still analyze that image. Disabling Auto Curves skips the whole-photo analysis. Export recipes retain each value and switch.
+
 ## Stage 4 · Scopes and automatic display levels
 
 The [scope implementation](../../src/waveform.mm) reads the overview's shared Metal sample buffer. One histogram calculation counts and merges RGB and luma for Scene and Display. The vectorscope records hit counts and the last sample in raster order to keep overlaps deterministic. The waveform reads the same allocation. In 0.9.3 the waveform and vectorscope use the same separable tent filter on the sampled RGB grid, with independent switches. Filtering precedes waveform interpolation or vectorscope chroma projection. The histogram reads the original grid. Qt draws the scales and labels. Each scope retains a CPU path.
+
+The shared [waveform kernel](../../src/wave_kernel.h) colors the resolved density after filtering and binning. It keeps the common RGB component gray and mixes the remaining channel contributions with a screen blend. The single Coral & blue + palette uses `#FF4A2B`, `#57F56F` and `#267AFF` in overlay and Parade. Luma keeps the original gray response. The palette has no effect on the measured values, image rendering or other scopes.
 
 [Auto Curves](../../src/develop.cpp) uses the entire crop, independent of pan and zoom. Its analysis grid is native through 2048 px on the long edge, otherwise one quarter of each dimension. [Metal](../../src/analysis_kernel.h) applies the grade and OpenDRT, builds eight partial 4096-bin histograms per channel or for luma, then finds both 0.1% tails. Four extra bins around each cutoff protect against rounding near the boundary.
 

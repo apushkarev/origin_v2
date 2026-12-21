@@ -89,9 +89,27 @@ inline unsigned wavePixel(WAVE_DEVICE Bin *bins,WaveSpec s,int i) {
         float hits=readBin(bins+3*i+c)/4096.f;
         light[c]=1.f-exp(-s.gain*hits);
     }
-    // Additive RGB traces with a small neutral component in dense lines.
-    float glow=.20f*max(light[0],max(light[1],light[2]));
+    const float peak=max(light[0],max(light[1],light[2]));
+    const float base=min(light[0],min(light[1],light[2]));
+    float glow=.20f*peak;
     unsigned out=0xff000000u;
+    // Tint only the channel differences. Shared density stays neutral and
+    // Luma retains the original response. Positions and bins never change.
+    if(peak>base && s.mode!=1) {
+        const unsigned ink[3]={0xff4a2bu,0x57f56fu,0x267affu};
+        float gray=base+.20f*base*(1-base);
+        float high=peak+glow*(1-peak);
+        for(int c=0;c<3;++c) {
+            int shift=16-c*8;
+            float residual=1.f;
+            for(int k=0;k<3;++k) {
+                float color=float((ink[k]>>shift)&255u)/255.f;
+                residual*=1.f-color*((light[k]-base)/(peak-base));
+            }
+            out|=unsigned(255*(gray+(high-gray)*(1.f-residual))+.5f)<<shift;
+        }
+        return out;
+    }
     for(int c=0;c<3;++c)
         out|=unsigned(255*(light[c]+glow*(1-light[c]))+.5f)<<(16-8*c);
     return out;

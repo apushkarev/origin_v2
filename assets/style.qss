@@ -13,6 +13,7 @@ QLabel#filename, QLabel#zoneHeading { font-weight: 600; }
 QPushButton[autoCurve=true] { background: #2d2f33; border-color: #404249; font-size: 11px; padding: 0 1px; }
 QPushButton[autoCurve=true]:hover { border-color: #858891; }
 QPushButton[autoCurve=true]:checked { background: #382f24; border-color: #af8452; color: #f3be73; }
+QPushButton[autoCurve=true]:checked:disabled { background: #323237; border-color: #616269; color: #a2a4ac; }
 QPushButton#lowPass, QPushButton#vectorLowPass { font-size: 11px; padding: 0 5px; }
 QPushButton#legacyTone { color: #f3be73; font-size: 11px; }
 QLabel#displayPath, QLabel#inputTypes { color: #aeb0b8; }
@@ -43,6 +44,8 @@ QPushButton[tab=true]:checked { color: #f3be73; background: transparent; border-
 QPushButton[sectionTitle=true] { text-align: left; padding: 0; font-size: 11px; letter-spacing: 0.75px; font-weight: 600; color: #bfc1c9; background: transparent; }
 QPushButton[label=true] { text-align: left; padding: 0; color: #e6e7ea; }
 QPushButton[label=true]:hover, QPushButton[sectionTitle=true]:hover, QPushButton#spectrum:hover { color: #f3be73; background: transparent; }
+QPushButton[label=true]:disabled, QLabel#zoneHeading:disabled, QPushButton[segment=true]:disabled { color: #85878e; }
+QPushButton[segment=true]:checked:disabled { color: #a2a4ac; background: #303136; }
 QPushButton#spectrum { font: 10px "Menlo", monospace; padding: 0 1px; }
 QComboBox { background: #2d2f33; border: 1px solid #404249; padding: 0 22px 0 9px; border-radius: 5px; }
 QComboBox:hover { border-color: #676971; }

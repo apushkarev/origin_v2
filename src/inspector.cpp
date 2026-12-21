@@ -13,9 +13,10 @@ QScrollArea *scrollPane(QWidget *w) {
 }
 class Switch : public QPushButton {
 public:
-    Switch() {
-        setObjectName("catOn");setCheckable(true);
-        setAccessibleName("Enable post-conversion CAT");setToolTip(accessibleName());
+    Switch(const QString &id,const QString &title) {
+        setObjectName(id+"On");setCheckable(true);
+        setAccessibleName("Enable "+title);
+        setToolTip("Toggle "+title+" without losing its settings");
         setFixedSize(28,18);setCursor(Qt::PointingHandCursor);
     }
 protected:
@@ -78,6 +79,7 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     localTone();
     addSliders(section("saturation"),"saturation");
     addSliders(section("equalizer",false),"equalizer");
+    autoCurves();
     curves();
     stack->addStretch();
     setEdit(catalog.defaults);
@@ -125,7 +127,7 @@ QVBoxLayout *Inspector::section(QString key,bool open) {
     connect(expand,&QPushButton::toggled,body,&QWidget::setVisible);
     expand->setChecked(open);
     body->setVisible(open);
-    if (key=="curves" || key=="equalizer" || key=="localTone") connect(expand,&QPushButton::toggled,this,[this,head](bool expanded){
+    if (key=="autoCurve" || key=="curves" || key=="equalizer" || key=="localTone") connect(expand,&QPushButton::toggled,this,[this,head](bool expanded){
         if (!expanded) return;
         QTimer::singleShot(0,this,[this,head]{
             auto *area=findChild<QScrollArea *>("controls");
@@ -144,10 +146,19 @@ QVBoxLayout *Inspector::section(QString key,bool open) {
         picker->setFixedWidth(23);picker->setCheckable(true);
         connect(picker,&QPushButton::clicked,this,&Inspector::pickRequested);
         h->insertWidget(h->count()-1,picker);
-    } else if (key=="adaptation") {
-        bypass=new Switch;
-        connect(bypass,&QPushButton::clicked,this,[this](bool on){auto e=current;e.cat=on;emit edited(e);});
-        h->addWidget(bypass);
+    } else {
+        const auto id=key=="adaptation"?QString("cat"):key;
+        Q_ASSERT(gradingSections.contains(id));
+        auto *toggle=new Switch(id,title);
+        switches.insert(id,toggle);
+        bodies.insert(id,body);
+        connect(toggle,&QPushButton::clicked,this,[this,id](bool on){
+            auto e=current;
+            if(on)e.bypassed.remove(id);
+            else e.bypassed.insert(id);
+            emit edited(e);
+        });
+        h->addWidget(toggle);
     }
     stack->addWidget(head);
     stack->addWidget(body);
@@ -264,13 +275,8 @@ void Inspector::localTone() {
     }
 }
 
-void Inspector::curves() {
-    auto *v=section("curves",false);
-    auto *autoTitle=button("help-autoCurve","Auto curves",{},"About Auto Curves");
-    autoTitle->setProperty("label",true);
-    autoTitle->setCursor(Qt::WhatsThisCursor);
-    connect(autoTitle,&QPushButton::clicked,this,[this]{showHelp("autoCurve");});
-    v->addWidget(autoTitle);
+void Inspector::autoCurves() {
+    auto *v=section("autoCurve");
     auto *options=row(nullptr,0,5);
     auto option=[&](QString id,QString text,QString tip,AutoCurve mode) {
         auto *b=button(id,text,{},tip+" Click again to switch off.");
@@ -289,9 +295,10 @@ void Inspector::curves() {
     perChannel=option("autoPerChannel","Per Channel Contrast","Stretch each RGB channel independently.",AutoCurve::PerChannel);
     darkLight=option("autoDarkLight","Find Dark/Light Colors","Use the average colors of the darkest and brightest regions.",AutoCurve::DarkLight);
     v->addLayout(options);
-    auto *divider=panel("divider");
-    divider->setFixedHeight(1);
-    v->addSpacing(3);v->addWidget(divider);v->addSpacing(3);
+}
+
+void Inspector::curves() {
+    auto *v=section("curves",false);
     space=new Segments("curveDomain",{"Scene","Display"});
     channel=new Segments("channel",{"RGB","Red","Green","Blue"});
     v->addWidget(space);v->addWidget(channel);
@@ -333,14 +340,18 @@ void Inspector::setEdit(const Edit &e) {
     lock->setChecked(e.locked);lock->setIcon(glyph(e.locked?"lock":"unlock"));
     spectrum->setText(lamp.id=="Honeycomb-4690"?"4690 K  ·  SPD":
         QString("%1 K  ·  %2%3").arg(qRound(lamp.cct)).arg(lamp.duv>=0?"+":"").arg(lamp.duv,0,'f',4));
-    recovery->setCurrentText(e.recovery);bypass->setChecked(e.cat);
+    recovery->setCurrentText(e.recovery);
+    for(const auto &id:gradingSections) {
+        const bool on=!e.bypassed.contains(id);
+        switches[id]->setChecked(on);
+        bodies[id]->setEnabled(on);
+    }
     const bool legacy=e.toneFilter==ToneFilter::Legacy;
     legacyTone->setVisible(legacy);
     for (const auto &key:catalog.sections.value("planck")) controls[key]->setVisible(lamp.group=="Planckian");
     for (auto it=controls.cbegin();it!=controls.cend();++it) {
         const bool enabled=(!legacy || (!it.key().endsWith("Width") && !it.key().endsWith("Radius"))) &&
-            (it.key()!="cct" || !e.locked) &&
-            (e.cat || (it.key()!="temp" && it.key()!="tint"));
+            (it.key()!="cct" || !e.locked);
         it.value()->updateValue(e.values[it.key()],enabled);
     }
     refreshCurve();
@@ -349,20 +360,13 @@ void Inspector::setEdit(const Edit &e) {
 void Inspector::reset(QString key) {
     const auto &base=defaults;
     auto e=current;
-    if (key=="curves") e.curves[space->index()][channel->index()]=base.curves[0][0];
-    else {
-        QStringList sections;
-        if (key=="conversion") {
-            e.locked=false;e.lamp=base.lamp;e.recovery=base.recovery;e.wb=base.wb;e.sampled.reset();
-            sections={"planck","placement"};
-        } else if (key=="adaptation") {e.cat=true;sections={"cat"};}
-        else if (key=="localTone") {
-            e.toneFilter=base.toneFilter;
-            sections={"shadow","highlight"};
-        } else sections={key};
-        for(const auto &section:sections)
+    if (key=="curves") {
+        e.curves[space->index()][channel->index()]=base.curves[0][0];
+    } else if(key=="conversion") {
+        e.locked=false;e.lamp=base.lamp;e.recovery=base.recovery;e.wb=base.wb;e.sampled.reset();
+        for(const auto &section:{"planck","placement"})
             for(const auto &id:catalog.sections.value(section)) e.values[id]=base.values[id];
-    }
+    } else catalog.resetGrade(e,key=="adaptation"?"cat":key);
     emit edited(e);
 }
 
