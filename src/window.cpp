@@ -245,6 +245,24 @@ Window::Window(bool gallery) {
     resize(QSize(1440,950).boundedTo(screen()->availableGeometry().size()-QSize(20,50)));
     connect(inspector,&Inspector::edited,this,&Window::edit);
     connect(inspector,&Inspector::pickRequested,this,&Window::pick);
+    connect(clip,&QPushButton::toggled,this,[this](bool on){
+        if(on)inspector->stopSkinMonitor();
+    });
+    connect(inspector,&Inspector::skinChanged,this,[this](SkinView mode){
+        if(mode==skinView)return;
+        skinView=mode;
+        if(mode!=SkinView::Off) {
+            displayClip=false;
+            clip->setChecked(false);
+        } else {
+            // The unmarked pixels are always available, even at 100% zoom.
+            for(auto *f:{&original,&preview}) {
+                f->monitor=SkinView::Off;
+                f->skin={};f->detail.skin={};
+            }
+        }
+        if(index>=0) {present();requestRender();}
+    });
     connect(inspector,&Inspector::beginEdit,this,[this]{grouping=true;grouped=false;});
     connect(inspector,&Inspector::endEdit,this,[this]{grouping=grouped=false;});
     thumbTimer.setSingleShot(true);
@@ -859,6 +877,7 @@ void Window::finishPreview() {
     if(p.raw) {
         if(p.initialTarget!=target) {
             p.initial=original;
+            p.initial.monitor=SkinView::Off;p.initial.skin={};
             p.initial.detail={};p.initial.viewport={};
             p.initialTarget=target;
             input=original.pixels;
@@ -878,7 +897,7 @@ void Window::requestRender() {
     const auto fitSize=view->fitPixels();
     const auto visible=view->visiblePixels();
     auto matches=[&](const Frame &f){
-        return !p.raw || (f.pixels.size()==fitSize && f.viewport==visible);
+        return f.monitor==skinView && (!p.raw || (f.pixels.size()==fitSize && f.viewport==visible));
     };
     const bool same=previewEdit && p.edit==*previewEdit;
     if(same && matches(preview)) {finishPreview();return;}
@@ -887,11 +906,12 @@ void Window::requestRender() {
     if(p.raw) {
         if(!visible.area.isEmpty() && visible.raster!=preview.viewport.raster)status->setText("Developing visible area…");
         watcher.setFuture(QtConcurrent::run([raw=p.raw,catalog=data,settings=p.edit,space=target,
-                                            fitSize,visible,base=original,reuse=same?preview:Frame{}]{
+                                            fitSize,visible,monitor=skinView,base=original,reuse=same?preview:Frame{}]{
             RenderResult result;
             try {
                 auto update=[&](Frame f,const Edit &grade){
-                    if(f.pixels.size()!=fitSize)f=raw->renderFit(grade,catalog,space,fitSize,RenderMode::Preview);
+                    if(f.pixels.size()!=fitSize || f.monitor!=monitor)
+                        f=raw->renderFit(grade,catalog,space,fitSize,RenderMode::Preview,monitor);
                     raw->refine(f,grade,catalog,space,visible);
                     return f;
                 };
@@ -905,9 +925,11 @@ void Window::requestRender() {
         }));
         return;
     }
-    watcher.setFuture(QtConcurrent::run([source=input,catalog=data,settings=p.edit,space=target]{
+    watcher.setFuture(QtConcurrent::run([source=input,catalog=data,settings=p.edit,space=target,
+                                         monitor=skinView,updateBase=original.monitor!=skinView]{
         RenderResult result;
-        result.edited=origin::render(source,catalog,settings,space);
+        if(updateBase)result.reference=origin::render(source,catalog,catalog.defaults,space,true,monitor);
+        result.edited=origin::render(source,catalog,settings,space,false,monitor);
         result.thumbnail=Thumbnail::prepare(result.edited.screen);
         return result;
     }));
@@ -920,7 +942,9 @@ void Window::present() {
     status->clear();
     if(clip->isChecked())status->setText(displayClip || frame.sensorMask.isNull()?"Display clipping":
         QString(photos[index].raw->linear?"File · %1 clipped":"Sensor · %1 clipped").arg(photos[index].raw->clipped));
-    auto overlay=[this](const Rendered &image){
+    if(skinView!=SkinView::Off)status->setText("Skin hues  ·  Yellow on guide  ·  Red or green shift");
+    auto overlay=[this,&frame](const Rendered &image){
+        if(skinView!=SkinView::Off && frame.monitor==skinView && !image.skin.isNull())return image.skin;
         if(!clip->isChecked() || image.screen.isNull())return image.screen;
         if(displayClip || image.sensorMask.isNull())return clippingOverlay(image);
         if(!photos[index].raw->clipped)return image.screen;
@@ -1005,6 +1029,7 @@ void Window::keyPressEvent(QKeyEvent *e) {
         clip->setChecked(displayClip);present();return;
     }
     if(e->key()==Qt::Key_Escape) {
+        inspector->stopSkinMonitor();
         keyHeld=mouseHeld=false;compare->setDown(false);pick(false);present();return;
     }
     if(e->key()==Qt::Key_Y) {

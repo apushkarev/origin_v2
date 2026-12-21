@@ -46,7 +46,7 @@ struct RawPhoto {
     Frame render(const Edit &edit,const Catalog &catalog,int target,bool full,
                  RenderMode mode=RenderMode::Reference) const;
     Frame renderFit(const Edit &,const Catalog &,int target,QSize raster,
-                    RenderMode mode=RenderMode::Reference) const;
+                    RenderMode mode=RenderMode::Reference,SkinView monitor=SkinView::Off) const;
     // Update only the missing part of this grade's zoomed view.
     void refine(Frame &,const Edit &,const Catalog &,int target,Viewport) const;
     QJsonObject exportImage(const QString &output,const Edit &,const Catalog &,int target,const ExportOptions &) const;

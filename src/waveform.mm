@@ -7,7 +7,7 @@
 namespace origin {
 namespace {
 struct ScopeProgram {
-    id<MTLLibrary> lib=metal::shaders({":/src/wave_kernel.h",":/src/scope_kernel.h"});
+    id<MTLLibrary> lib=metal::shaders({":/src/wave_kernel.h",":/src/skin_kernel.h",":/src/scope_kernel.h"});
     metal::Pipeline vertical=metal::kernel(lib,@"verticalPass"),horizontal=metal::kernel(lib,@"horizontalPass");
     metal::Pipeline trace=metal::kernel(lib,@"tracePass"),resolve=metal::kernel(lib,@"resolvePass");
     metal::Pipeline count=metal::kernel(lib,@"distribution"),sum=metal::kernel(lib,@"mergeDistribution");
@@ -50,7 +50,7 @@ bool runWaveMetal(const Frame &frame,const WaveSpec &s,QImage &out) {
 bool runHistogramMetal(const Frame &f,ScopeBins &out) {
     @autoreleasepool {
         const auto &gpu=scopeProgram();
-        const ScopeParams params{int(f.scopeValues().size()),0,0};
+        const ScopeParams params{int(f.scopeValues().size()),0,0,0,0};
         auto shards=metal::allocate(16*sizeof(out)),result=metal::allocate(sizeof(out),true);
         metal::Batch batch(@"Origin · scene and display histograms");
         batch.clear(shards);
@@ -62,10 +62,10 @@ bool runHistogramMetal(const Frame &f,ScopeBins &out) {
     }
 }
 
-bool runVectorMetal(const Frame &f,const WaveSpec &spec,int gain,QImage &out) {
+bool runVectorMetal(const Frame &f,const WaveSpec &spec,int gain,QImage &out,bool isolate) {
     @autoreleasepool {
         const auto &gpu=scopeProgram();
-        const ScopeParams params{int(f.scopeValues().size()),out.width(),gain};
+        const ScopeParams params{int(f.scopeValues().size()),out.width(),gain,isolate,spec.scene};
         auto bins=metal::allocate(2*out.sizeInBytes()),result=metal::allocate(out.sizeInBytes(),true);
         metal::Batch batch(@"Origin · vectorscope");
         batch.clear(bins);

@@ -1,4 +1,5 @@
 #include "processing.h"
+#include "skin_kernel.h"
 #include "scene.h"
 
 #include <QColorSpace>
@@ -273,7 +274,7 @@ static QVector<float> toneTable(const Edit &edit) {
     return gain;
 }
 
-Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, int target, bool original) {
+Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, int target, bool original,SkinView monitor) {
     const auto edit=catalog.effective(stored);
     if (source.isNull()) return {};
     const auto input=source.convertToFormat(QImage::Format_ARGB32);
@@ -372,6 +373,17 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
                 row[x]=qRgba(qRound(out.x*255),qRound(out.y*255),qRound(out.z*255),qAlpha(row[x]));
                 result.samples[i].display={float(out.x),float(out.y),float(out.z),float(weights.dot(out))};
             }
+        }
+    }
+    // Gallery frames have one scope sample per pixel, including Compare.
+    result.monitor=monitor;
+    if(monitor!=SkinView::Off) {
+        result.skin=QImage(input.size(),QImage::Format_RGB32);
+        auto *dst=reinterpret_cast<QRgb *>(result.skin.bits());
+        if(dst)for(const auto &sample:std::as_const(result.samples)) {
+            const auto &v=monitor==SkinView::Scene?sample.scene:sample.display;
+            const auto &d=sample.display;
+            *dst++=skinPixel(v[0],v[1],v[2],skinY(d[0],d[1],d[2]),monitor==SkinView::Scene);
         }
     }
     result.screen=forCanvas(result.pixels);

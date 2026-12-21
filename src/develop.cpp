@@ -1,4 +1,5 @@
 #include "raw.h"
+#include "skin_kernel.h"
 #include "preview.h"
 #include "edits.h"
 #include "display.h"
@@ -109,6 +110,12 @@ float stops(double value) {
     return std::clamp(float((std::log2(std::max(value,.000703125)/.18)+8)/12),0.f,1.f);
 }
 
+QRgb monitorPixel(SkinView mode,Vec ap1,Vec rgb) {
+    const auto y=skinY(rgb.x,rgb.y,rgb.z);
+    if(mode==SkinView::Scene)return skinPixel(stops(ap1.x),stops(ap1.y),stops(ap1.z),y,true);
+    return skinPixel(rgb.x,rgb.y,rgb.z,y,false);
+}
+
 struct Output {
     const Edit &edit;
     SceneTone tone;
@@ -131,7 +138,7 @@ struct Output {
     }
     std::vector<float> detail(const SceneBuffer &scene) const;
     bool preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
-                 QImage &image,QPoint dest,int sx=0,int sy=0,Frame *overview=nullptr) const;
+                 Rendered &image,SkinView monitor,QPoint dest,int sx=0,int sy=0,Frame *overview=nullptr) const;
     Vec scene(ScenePixel clean,float local=1) const {
         Vec v=correction*clean.rgb();
         v=tone.apply(v,ap1xyz.b,local);
@@ -351,7 +358,7 @@ struct SceneBuffer {
     }
 };
 bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
-                     QImage &image,QPoint dest,int sx,int sy,Frame *overview) const {
+                     Rendered &image,SkinView monitor,QPoint dest,int sx,int sy,Frame *overview) const {
 #ifdef Q_OS_MACOS
     std::vector<float> gains;
     std::shared_ptr<MetalInput> gpuGains;
@@ -363,8 +370,8 @@ bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
         metalSpatial=bool(gpuGains);
     }
     const PreviewPass pass{scene.clean,gains,gpuGains,scene.width,area,edit,tone,correction,levels,
-                           target,sx,sy,overview};
-    return renderMetal(scene.metal,pass,image,dest);
+                           target,sx,sy,overview,monitor,&image.skin};
+    return renderMetal(scene.metal,pass,image.pixels,dest);
 #else
     return false;
 #endif
@@ -494,7 +501,7 @@ Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool f
     return renderFit(edit,catalog,target,full?native:QSize((native.width()+3)/4,(native.height()+3)/4),mode);
 }
 
-Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,QSize raster,RenderMode mode) const {
+Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,QSize raster,RenderMode mode,SkinView monitor) const {
     const auto edit=catalog.effective(stored);
     Output output(edit,catalog,target);
     Frame frame;
@@ -503,6 +510,11 @@ Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,Q
     const int w=clean->width,h=clean->height;
     frame.levels=output.levels;
     frame.extensionFraction=clean->extended;frame.sensorMask=clean->mask;
+    frame.monitor=monitor;
+    if(monitor!=SkinView::Off) {
+        frame.skin=QImage(w,h,QImage::Format_RGB32);
+        if(frame.skin.isNull())fail("Could not allocate skin monitor preview.");
+    }
     frame.pixels=QImage(w,h,QImage::Format_ARGB32);
     if(frame.pixels.isNull())fail("Could not allocate RAW preview.");
     frame.pixels.setColorSpace(targetSpace(target));
@@ -510,14 +522,15 @@ Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,Q
     const int cols=(w+sx-1)/sx;
     frame.sampleColumns=cols;
     frame.metal=mode==RenderMode::Preview &&
-        output.preview(*clean,frame.metalSpatial,frame.pixels.rect(),frame.pixels,{},sx,sy,&frame);
+        output.preview(*clean,frame.metalSpatial,frame.pixels.rect(),frame,monitor,{},sx,sy,&frame);
     if(clean->metalCamera && !frame.metal)
-        return renderFit(edit,catalog,target,raster,RenderMode::Reference);
+        return renderFit(edit,catalog,target,raster,RenderMode::Reference,monitor);
     frame.metalCamera=clean->metalCamera;
     frame.metalSensor=clean->metalSensor;
     const auto gains=frame.metal?std::vector<float>{}:output.detail(*clean);
     if(!frame.metal)frame.samples.resize(cols*((h+sy-1)/sy));
     auto *trace=frame.samples.data();
+    auto *overlay=reinterpret_cast<QRgb *>(frame.skin.bits());
     auto *start=frame.pixels.bits();const auto pitch=frame.pixels.bytesPerLine();
     if(!frame.metal)rows(h,[&](int y){
         auto *line=reinterpret_cast<QRgb *>(start+y*pitch);
@@ -525,6 +538,7 @@ Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,Q
             const auto ap1=output.scene(clean->clean[y*w+x],gains.empty()?1:gains[y*w+x]);
             const auto rgb=output.display(ap1);
             line[x]=qRgb(qRound(255*rgb.x),qRound(255*rgb.y),qRound(255*rgb.z));
+            if(overlay)overlay[y*w+x]=monitorPixel(monitor,ap1,rgb);
             if(y%sy==0 && x%sx==0) {
                 const auto luma=target?Vec{.22897,.69174,.07929}:Vec{.2126,.7152,.0722};
                 trace[(y/sy)*cols+x/sx]={(x+.5f)/w,
@@ -555,6 +569,10 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
     const int pad=std::max(output.localTone.padding(length),3*(stride-1));
     Rendered tile;
     tile.pixels=QImage(view.area.size(),QImage::Format_ARGB32);
+    if(frame.monitor!=SkinView::Off) {
+        tile.skin=QImage(view.area.size(),QImage::Format_RGB32);
+        if(tile.skin.isNull())fail("Could not allocate skin monitor tile.");
+    }
     tile.sensorMask=QImage(view.area.size(),QImage::Format_Grayscale8);
     if(tile.pixels.isNull() || tile.sensorMask.isNull())fail("Could not allocate zoom tile.");
     tile.pixels.setColorSpace(targetSpace(target));
@@ -569,12 +587,14 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
         const auto offset=old.area.topLeft()-view.area.topLeft();
         QPainter(&tile.pixels).drawImage(offset,frame.detail.pixels);
         QPainter(&tile.sensorMask).drawImage(offset,frame.detail.sensorMask);
+        if(!tile.skin.isNull())QPainter(&tile.skin).drawImage(offset,frame.detail.skin);
         missing-=overlap;
         tile.metal=tile.metal && frame.detail.metal;
         tile.metalCamera=tile.metalCamera && frame.detail.metalCamera;
         tile.metalSensor=tile.metalSensor && frame.detail.metalSensor;
         tile.metalSpatial=tile.metalSpatial && frame.detail.metalSpatial;
     }
+    auto *overlay=reinterpret_cast<QRgb *>(tile.skin.bits());
     auto *dst=tile.pixels.bits(),*mask=tile.sensorMask.bits();
     const auto pitch=tile.pixels.bytesPerLine(),maskPitch=tile.sensorMask.bytesPerLine();
     for(const QRect &part:missing) {
@@ -589,7 +609,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
         const auto src=part.translated(-halo.topLeft());
         const auto dest=part.topLeft()-view.area.topLeft();
         bool filtered=false;
-        if(tile.metal && output.preview(*clean,filtered,src,tile.pixels,dest)) {
+        if(tile.metal && output.preview(*clean,filtered,src,tile,frame.monitor,dest)) {
             tile.metalSpatial=tile.metalSpatial && filtered;
             for(int y=0;y<part.height();++y)
                 std::memcpy(tile.sensorMask.scanLine(dest.y()+y)+dest.x(),
@@ -611,6 +631,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
                 auto ap1=output.scene(clean->clean[i],gains.empty()?1:gains[i]);
                 auto rgb=output.display(ap1);
                 line[j]=qRgb(qRound(rgb.x*255),qRound(rgb.y*255),qRound(rgb.z*255));
+                if(overlay)overlay[row*view.area.width()+j]=monitorPixel(frame.monitor,ap1,rgb);
                 bits[j]=sourceMask[x-halo.x()];
             }
         });

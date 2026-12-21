@@ -1,5 +1,6 @@
 #include "scopes.h"
 #include "wave_kernel.h"
+#include "skin_kernel.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -60,7 +61,7 @@ ScopeBins histogramBins(const Frame &frame,bool *accelerated) {
     return result;
 }
 
-QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool lowPass,bool *accelerated) {
+QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool lowPass,bool *accelerated,bool isolate) {
     if(accelerated)*accelerated=false;
     if(side<=0)return {};
     QImage cloud(side,side,QImage::Format_ARGB32);
@@ -71,7 +72,7 @@ QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool lowPass,
     const int cols=grid?frame.sampleColumns:count;
     const WaveSpec spec{cols,count/cols,side,side,scene,0,lowPass && grid,1.f};
 #ifdef Q_OS_MACOS
-    if(frame.scope && !qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU") && runVectorMetal(frame,spec,gain,cloud)) {
+    if(frame.scope && !qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU") && runVectorMetal(frame,spec,gain,cloud,isolate)) {
         if(accelerated)*accelerated=true;
         return cloud;
     }
@@ -79,12 +80,18 @@ QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool lowPass,
     cloud.fill(Qt::transparent);
     for(const auto &sample:scopeGrid(frame,spec)) {
         const auto &c=sample.v;
-        const float y=std::fma(.2126f,c[0],std::fma(.7152f,c[1],.0722f*c[2]));
+        const float y=skinY(c[0],c[1],c[2]);
         const float u=(c[2]-y)*gain/1.8556f,w=(c[0]-y)*gain/1.5748f;
         float sat=std::hypot(u,w);
         if (sat>=.5) continue;
         auto bin=[side](float n){return std::clamp(int(n*side),0,side-1);};
         auto &px=reinterpret_cast<QRgb *>(cloud.scanLine(bin(.5f-w)))[bin(.5f+u)];
+        if(isolate) {
+            const auto ink=skinInk(u/gain,w/gain,scene);
+            const int density=int(85*ink.weight+.5f);
+            if(density)px=qRgba(skinByte(ink.r),skinByte(ink.g),skinByte(ink.b),std::min(255,density+qAlpha(px)));
+            continue;
+        }
         auto tone=[](float n){return std::clamp(int(n),0,255);};
         float norm=1/(sat+.05f);
         px=qRgba(tone(200+285*w*norm),tone(206-(94*w+54*u)*norm),tone(210+276*u*norm),std::min(255,85+qAlpha(px)));
@@ -157,7 +164,7 @@ void waveform(QPainter &p,QSize size,const Frame &frame,bool scene,int mode,bool
         }
     }
 }
-void vectorPlot(QPainter &p,QSize size,const Frame &frame,bool scene,int gain,bool skin,bool lowPass) {
+void vectorPlot(QPainter &p,QSize size,const Frame &frame,bool scene,int gain,bool skin,bool lowPass,bool isolate) {
     const QPointF center(size.width()*.5,size.height()*.5);
     const double radius=.42*std::min(size.width(),size.height());
     if (radius<10) return;
@@ -183,8 +190,17 @@ void vectorPlot(QPainter &p,QSize size,const Frame &frame,bool scene,int gain,bo
         p.setPen(QPen(QColor("#edb77c"),1,Qt::DashLine));
         p.drawLine(QPointF(.17,.3)*radius,QPointF(-.5,-.866)*radius);
     }
+    if(isolate) {
+        // Hue key at the rim. The trace itself stays at the measured angle.
+        for(int degree=99;degree<141;degree++) {
+            const double a=(degree+.5)*std::numbers::pi/180;
+            const auto ink=skinInk(std::cos(a),std::sin(a),scene);
+            p.setPen(QPen(QColor::fromRgbF(ink.r,ink.g,ink.b,ink.weight),3));
+            p.drawArc(QRectF(-radius,-radius,radius*2,radius*2),degree*16,17);
+        }
+    }
     const int side=int(3*radius);
-    const QImage cloud=vectorImage(frame,side,scene,gain,lowPass);
+    const QImage cloud=vectorImage(frame,side,scene,gain,lowPass,nullptr,isolate);
     p.setCompositionMode(QPainter::CompositionMode_Screen);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     p.drawImage(QRectF(-radius,-radius,2*radius,2*radius),cloud);
@@ -204,7 +220,7 @@ Scopes::Scopes() {
     plot->installEventFilter(this);
     plot->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Ignored);
     v->addWidget(plot,1);
-    auto *bar=row(nullptr,10,3);
+    auto *bar=row(nullptr,7,2);
     histogram=combo("histogramMode",{"RGB","Luma","Red","Green","Blue"},true);
     wave=combo("waveformMode",{"RGB","Luma","Parade"},true);
     wave->setFixedWidth(74);
@@ -223,22 +239,38 @@ Scopes::Scopes() {
     connect(expand,&QPushButton::clicked,this,&Scopes::enlarge);
     skin=button("skin",{},"skin","Skin tone guide");
     skin->setCheckable(true);skin->setChecked(true);
+    monitor=button("skinMonitor","Skin",{},
+        "Isolate hues near the skin-tone line in the image and vectorscope.\n"
+        "Yellow follows the line. Red and green show the direction of the shift.\n"
+        "Other hues turn gray in the viewer. Low pass affects only the scope.");
+    monitor->setAccessibleName("Skin hue monitor");
+    monitor->setCheckable(true);
     magnify=combo("vectorGain",{"1×","2×","4×"},true);
     magnify->setCurrentIndex(1);
-    magnify->setFixedWidth(53);
+    magnify->setFixedWidth(47);
     bar->addWidget(histogram);
     bar->addWidget(wave);bar->addWidget(lowPass);bar->addWidget(expand);
-    bar->addWidget(skin);bar->addWidget(magnify);bar->addWidget(vectorLowPass);
+    bar->addWidget(skin);bar->addWidget(monitor);bar->addWidget(magnify);bar->addWidget(vectorLowPass);
     bar->addStretch();
     domain=new Segments("scopeDomain",{"Scene","Display"},1);
+    domain->setMinimumWidth(106);
     bar->addWidget(domain);
     v->addSpacing(6);v->addLayout(bar);v->addSpacing(6);
-    connect(types,&Segments::selected,this,&Scopes::redraw);
+    connect(types,&Segments::selected,this,[this]{if(types->index()!=2)stopSkinMonitor();redraw();});
+    connect(monitor,&QPushButton::toggled,this,[this](bool on){
+        emit skinChanged(!on?SkinView::Off:domain->index()?SkinView::Display:SkinView::Scene);
+        redraw();
+    });
+    connect(domain,&Segments::selected,this,[this]{
+        if(monitor->isChecked())emit skinChanged(domain->index()?SkinView::Display:SkinView::Scene);
+    });
     connect(domain,&Segments::selected,this,&Scopes::redraw);
     connect(skin,&QPushButton::clicked,this,&Scopes::redraw);
     for (auto *box:{histogram,wave,magnify}) connect(box,&QComboBox::activated,this,&Scopes::redraw);
     redraw();
 }
+
+void Scopes::stopSkinMonitor() {monitor->setChecked(false);}
 
 void Scopes::enlarge() {
     if(!large) {
@@ -275,6 +307,7 @@ void Scopes::redraw() {
     vectorLowPass->setVisible(type==2);
     plot->setToolTip(type==1?"Double-click for a larger live waveform":QString());
     histogram->setVisible(type==0);wave->setVisible(type==1);
+    monitor->setVisible(type==2);
     skin->setVisible(type==2);magnify->setVisible(type==2);
     const QSize size=plot->size();
     if (size.width()<60 || size.height()<60) return;
@@ -294,7 +327,7 @@ void Scopes::redraw() {
             label(p,{x,r.bottom()+10},QString::number(scene?i*3-8:std::min(255,i*64)));
         }
     } else if (type==1) waveform(p,size,frame,scene,wave->currentIndex(),lowPass->isChecked());
-    else vectorPlot(p,size,frame,scene,1<<magnify->currentIndex(),skin->isChecked(),vectorLowPass->isChecked());
+    else vectorPlot(p,size,frame,scene,1<<magnify->currentIndex(),skin->isChecked(),vectorLowPass->isChecked(),monitor->isChecked());
     p.end();plot->setPixmap(img);
     if(large && large->isVisible()) {
         QPixmap image(large->size()*large->devicePixelRatioF());

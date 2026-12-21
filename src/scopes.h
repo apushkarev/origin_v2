@@ -3,13 +3,16 @@
 
 namespace origin {
 ScopeBins histogramBins(const Frame &frame,bool *accelerated=nullptr);
-QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool lowPass,bool *accelerated=nullptr);
+QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool lowPass,bool *accelerated=nullptr,bool isolate=false);
 QImage waveImage(const Frame &frame,QSize size,bool scene,int mode,bool lowPass,bool *accelerated=nullptr);
 class Scopes : public QWidget {
     Q_OBJECT
 public:
     Scopes();
     void setFrame(const Frame &frame);
+    void stopSkinMonitor();
+signals:
+    void skinChanged(SkinView mode);
 protected:
     void resizeEvent(QResizeEvent *) override;
     bool eventFilter(QObject *,QEvent *) override;
@@ -17,7 +20,7 @@ private:
     Frame frame;
     Segments *types, *domain;
     QComboBox *histogram,*wave,*magnify;
-    QPushButton *skin,*lowPass,*vectorLowPass,*expand;
+    QPushButton *skin,*monitor,*lowPass,*vectorLowPass,*expand;
     QPointer<QLabel> large;
     void enlarge();
     QLabel *plot;

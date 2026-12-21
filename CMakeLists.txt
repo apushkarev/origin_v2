@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.9.4 LANGUAGES CXX)
+project(Origin VERSION 0.9.5 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -28,7 +28,7 @@ if(APPLE)
     set_source_files_properties(src/waveform.mm src/preview.mm src/spatial.mm src/sensor.mm src/openpanel.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     set_property(TARGET origin_ui PROPERTY OBJCXX_STANDARD 20)
     target_link_libraries(origin_ui PRIVATE "-framework Metal" "-framework Foundation" "-framework AppKit")
-    qt_add_resources(origin_ui shaders PREFIX "/" BASE . FILES src/wave_kernel.h)
+    qt_add_resources(origin_ui shaders PREFIX "/" BASE . FILES src/wave_kernel.h src/skin_kernel.h)
     qt_add_resources(origin_ui preview_shaders PREFIX "/" BASE . FILES src/preview_kernel.h src/drt_kernel.h src/camera_kernel.h
         src/spatial_kernel.h src/sensor_kernel.h src/analysis_kernel.h src/scope_kernel.h)
 endif()

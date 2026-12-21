@@ -10,12 +10,14 @@ public:
     void source(const Edit &defaults,bool raw);
     void inspect(QString text);
     void setPicking(bool active);
+    void stopSkinMonitor() {scopes->stopSkinMonitor();}
     void display(const Frame &frame, int target);
     const Frame &displayedFrame() const {return frame;}
     void describe(QString html);
 signals:
     void edited(Edit value);
     void pickRequested(bool enabled);
+    void skinChanged(SkinView mode);
     void beginEdit();
     void endEdit();
 protected:

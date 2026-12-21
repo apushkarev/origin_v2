@@ -48,6 +48,8 @@ struct PreviewPass {
     // Only the whole-photo pass writes scope samples.
     int sx,sy;
     Frame *overview;
+    SkinView monitor=SkinView::Off;
+    QImage *skin=nullptr;
 };
 
 // Quantize straight from floating point into packed RGB at the requested depth.

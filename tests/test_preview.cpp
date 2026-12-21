@@ -1,6 +1,7 @@
 #include "raw.h"
 #include "scopes.h"
 #include "wave_kernel.h"
+#include "skin_kernel.h"
 #include "edits.h"
 #include <QCoreApplication>
 #include <QtEndian>
@@ -176,6 +177,33 @@ void cameraChanges(const Catalog &catalog) {
     check(run()==initial,"Changing camera inputs left stale pixels");
 }
 
+void skinAngles() {
+    // Walk the positive guide, towards both primary targets and its inverse.
+    for(bool scene:{true,false})for(int offset:{-60,-13,0,13,60,180}) {
+        const double angle=(120-offset)*std::acos(-1.)/180;
+        const float u=.095*std::cos(angle),v=.095*std::sin(angle);
+        const float r=.5f+1.5748f*v,b=.5f+1.8556f*u,g=(.5f-.2126f*r-.0722f*b)/.7152f;
+        const auto pixel=skinPixel(r,g,b,.5f,scene);
+        if(std::abs(offset)>21)check(qRed(pixel)==qBlue(pixel) && qGreen(pixel)==qRed(pixel),"Unrelated hue marked");
+        else if(offset==0)check(qRed(pixel)>150 && qGreen(pixel)>150 && qBlue(pixel)<20,"Guide is not yellow");
+        else if(offset>0)check(qRed(pixel)>150 && qGreen(pixel)<25,"Red shift reversed");
+        else check(qGreen(pixel)>150 && qRed(pixel)<25,"Green shift reversed");
+        Frame frame;
+        frame.sampleColumns=1;
+        frame.samples.append({.5f,{r,g,b,.5f},{r,g,b,.5f}});
+        for(int gain:{1,2,4}) {
+            auto cloud=vectorImage(frame,101,scene,gain,false,nullptr,true);
+            int x=int((.5f+u*gain)*101),y=int((.5f-v*gain)*101);
+            const auto dot=cloud.pixel(x,y);
+            check(bool(qAlpha(dot))==(std::abs(offset)<=21),"Monitor moved or lost a sample");
+            if(qAlpha(dot))check(std::abs(qRed(pixel)-.68*qRed(dot))<1 &&
+                                  std::abs(qGreen(pixel)-.68*qGreen(dot))<1,"Scope and viewer disagree");
+        }
+    }
+    check(skinPixel(.2f,.2f,.2f,.2f,false)==qRgb(51,51,51),"Neutral changed");
+    check(skinInk(-.003f,.005f,true).weight==0,"Neutral noise detected as skin");
+}
+
 void waveformColors() {
     WaveSpec spec{1,1,1,1,0,0,0,1};
     const unsigned expected[]={0xff4a2b,0x57f56f,0x267aff};
@@ -210,6 +238,14 @@ void scopes(const Frame &gpu) {
         check(difference(wave,referenceWave)<=1,"Mapped waveform disagreement");
     }
     for(bool scene:{false,true})for(int gain:{1,2,4})for(bool filtered:{false,true}) {
+        auto isolated=vectorImage(gpu,281,scene,gain,filtered,&metal,true);
+        check(metal || !required,"Missing Metal skin vectorscope");
+        qputenv("ORIGIN_SCOPES_CPU","1");
+        auto referenceSkin=vectorImage(gpu,281,scene,gain,filtered,nullptr,true);
+        qunsetenv("ORIGIN_SCOPES_CPU");
+        check(difference(isolated,referenceSkin)<=1,"Skin vectorscope color disagreement");
+        for(int y=0;y<isolated.height();++y)for(int x=0;x<isolated.width();++x)
+            check(qAlpha(isolated.pixel(x,y))==qAlpha(referenceSkin.pixel(x,y)),"Skin trace coverage disagreement");
         auto cloud=vectorImage(gpu,281,scene,gain,filtered,&metal);
         check(metal || !required,"Missing vectorscope shader");
         qputenv("ORIGIN_SCOPES_CPU","1");
@@ -303,6 +339,28 @@ void bypass(const RawPhoto &raw,const Catalog &c,Edit grade) {
     check(grade==saved,"Bypass changed stored settings");
 }
 
+void skinPreview(const RawPhoto &raw,Edit e,const Catalog &c) {
+    e.autoCurve=AutoCurve::PerChannel;
+    e.curves[1][2]={{0,0},{.4,.47},{1,1}};
+    for(int target:{0,1}) {
+        const auto clean=raw.render(e,c,target,true,RenderMode::Preview);
+        check(clean.skin.isNull(),"Unexpected skin buffer");
+        for(auto mode:{SkinView::Scene,SkinView::Display}) {
+            auto gpu=raw.renderFit(e,c,target,raw.size(),RenderMode::Preview,mode);
+            const auto cpu=raw.renderFit(e,c,target,raw.size(),RenderMode::Reference,mode);
+            check(gpu.metal || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"Skin view fell back to CPU");
+            check(clean.pixels==gpu.pixels && clean.screen==gpu.screen &&
+                  clean.levels.json()==gpu.levels.json(),"Skin monitoring changed the grade");
+            check(gpu.skin!=gpu.pixels && gpu.skin.size()==gpu.pixels.size(),"Missing skin view");
+            check(difference(cpu.skin,gpu.skin)<=4,"CPU and Metal skin view mismatch");
+            for(QRect part:{QRect(58,12,255,132),QRect(79,18,255,132)}) {
+                raw.refine(gpu,e,c,target,{raw.size(),part});
+                check(difference(gpu.detail.skin,gpu.skin.copy(part))<=1,"Skin monitor changed across zoom or pan");
+            }
+        }
+    }
+}
+
 void integration(const Catalog &c) {
     QTemporaryDir temp;
     RawPhoto raw;
@@ -331,6 +389,7 @@ void integration(const Catalog &c) {
     e.values["temp"]=5850;e.values["ev"]=.3;
     e.curves[0][1]={{0,0},{.5,.58},{1,1}};
     bypass(raw,c,e);
+    skinPreview(raw,e,c);
     // Reuse the same AP1 raster as amount, width and the guide change.
     // Each reference is independently calculated from the original sensor.
     auto filter=e;
@@ -383,6 +442,6 @@ void integration(const Catalog &c) {
 
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    try {Catalog c;waveformColors();endpoints(c);signedInputs(c);cameraChanges(c);integration(c);}
+    try {Catalog c;skinAngles();waveformColors();endpoints(c);signedInputs(c);cameraChanges(c);integration(c);}
     catch(const std::exception &e) {fprintf(stderr,"%s\n",e.what());return 1;}
 }

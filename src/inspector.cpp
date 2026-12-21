@@ -33,6 +33,7 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     setObjectName("inspector");
     auto *root=column(this);
     scopes=new Scopes;
+    connect(scopes,&Scopes::skinChanged,this,&Inspector::skinChanged);
     root->addWidget(scopes);
     auto *tabs=panel("tabs");
     tabs->setFixedHeight(46);
@@ -105,7 +106,7 @@ void Inspector::display(const Frame &f,int t) {
     if (t!=target) {target=t;setEdit(current);}
     if(frame.pixels.cacheKey()==f.pixels.cacheKey())return;
     frame=f;
-    frame.detail={}; // scopes always use the whole photograph
+    frame.skin={};frame.detail={}; // scopes always use the underlying whole photograph
     scopes->setFrame(frame);refreshCurve();
 }
 
@@ -226,6 +227,9 @@ void Inspector::conversion() {
     lock->setCheckable(true);lock->setFixedWidth(18);lock->setIconSize({15,15});
     connect(lock,&QPushButton::clicked,this,[this](bool on){auto e=current;e.locked=on;emit edited(e);});
     mode=combo("wbMode",{"As shot","Follow source"},true);
+    // Let the flat picker give up its style's extra space on compact sidebars.
+    mode->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
+    mode->setMinimumWidth(94);
     connect(mode,&QComboBox::textActivated,this,[this](QString id){
         auto e=current;e.wb=id;emit edited(e);
     });

@@ -71,17 +71,12 @@ struct Device {
     } tables[2];
     int nextTable=0;
     id<MTLBuffer> transfer=nil;
-    id<MTLBuffer> gains=nil,curves=nil,pixels=nil,unused=nil,invalid=nil;
+    id<MTLBuffer> gains=nil,curves=nil,pixels=nil,skin=nil,unused=nil,invalid=nil;
 
     Device() {
         if(!queue)return;
-        QFile drt(":/src/drt_kernel.h"),shader(":/src/preview_kernel.h");
-        if(!drt.open(QIODevice::ReadOnly) || !shader.open(QIODevice::ReadOnly)) {
-            qWarning()<<"Missing Metal preview resources. Using CPU.";
-            return;
-        }
-        QByteArray code=drt.readAll()+'\n'+shader.readAll();
-        pipeline=compile(code,@"previewPass");
+        auto library=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/preview_kernel.h"});
+        pipeline=metal::kernel(library,@"previewPass");
         QFile source(":/src/camera_kernel.h");
         if(pipeline && source.open(QIODevice::ReadOnly))camera=compile(source.readAll(),@"cameraPass");
     }
@@ -193,6 +188,7 @@ struct Device {
         PreviewUniforms p{};
         std::vector<PreviewSegment> segments;
         configure(job,p,segments);
+        p.monitor=int(job.monitor);
         const size_t bytes=size_t(p.width)*p.height*sizeof(QRgb);
         const size_t curveBytes=segments.size()*sizeof(PreviewSegment);
         const bool reused=bool(cache);
@@ -215,6 +211,7 @@ struct Device {
         }
         if(!reserve(gains,job.gains.size_bytes()) || !reserve(curves,curveBytes) ||
            !reserve(pixels,bytes) || !reserve(unused,0) ||
+           (p.monitor && !reserve(skin,bytes)) ||
            !reserve(invalid,sizeof(unsigned)))return false;
         if(!job.gains.empty())std::memcpy(gains.contents,job.gains.data(),job.gains.size_bytes());
         if(curveBytes)std::memcpy(curves.contents,segments.data(),curveBytes);
@@ -231,6 +228,7 @@ struct Device {
         [encoder setBuffer:pixels offset:0 atIndex:4];
         [encoder setBuffer:scope?scope->buffer->rgb:unused offset:0 atIndex:5];
         [encoder setBuffer:invalid offset:0 atIndex:6];
+        [encoder setBuffer:p.monitor?skin:unused offset:0 atIndex:7];
         const auto threads=std::min(pipeline.threadExecutionWidth*8,pipeline.maxTotalThreadsPerThreadgroup);
         const auto groups=(size_t(p.width)*p.height+threads-1)/threads;
         [encoder dispatchThreadgroups:MTLSizeMake(groups,1,1) threadsPerThreadgroup:MTLSizeMake(threads,1,1)];
@@ -243,7 +241,12 @@ struct Device {
             return false;
         }
         if(*static_cast<const unsigned *>(invalid.contents))return false;
-        // Publish both destinations only after the complete dispatch succeeded.
+        // Publish all destinations only after the complete dispatch succeeded.
+        if(p.monitor) {
+            const auto *overlay=static_cast<const QRgb *>(skin.contents);
+            for(int y=0;y<p.height;y++)
+                std::memcpy(job.skin->scanLine(dest.y()+y)+4*dest.x(),overlay+y*p.width,4*p.width);
+        }
         const auto *src=static_cast<const QRgb *>(pixels.contents);
         for(int y=0;y<p.height;y++)
             std::memcpy(image.scanLine(dest.y()+y)+4*dest.x(),src+y*p.width,4*p.width);
@@ -273,7 +276,7 @@ MetalPixels cameraToLinear(const MetalPixels &input,const std::shared_ptr<const 
 
 bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,int bits,uchar *dst) {
     @autoreleasepool {
-        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/preview_kernel.h"});
+        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/preview_kernel.h"});
         static auto rgb=metal::kernel(lib,@"exportRGB");
         if(!cache || !rgb)return false;
         PreviewUniforms p{};
@@ -296,7 +299,7 @@ bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pas
 bool autoCandidates(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,
                     std::vector<unsigned> &indices) {
     @autoreleasepool {
-        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/preview_kernel.h",":/src/analysis_kernel.h"});
+        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/preview_kernel.h",":/src/analysis_kernel.h"});
         static auto rank=metal::kernel(lib,@"rankCodes"),sum=metal::kernel(lib,@"sumCodes"),
                     cut=metal::kernel(lib,@"cutoffs"),select=metal::kernel(lib,@"candidates");
         if(!rank || !sum || !cut || !select)return false;

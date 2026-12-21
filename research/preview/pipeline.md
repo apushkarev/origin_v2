@@ -28,6 +28,12 @@ The [spatial pass](../../src/spatial.mm) reads the camera pass's linear AP1 buff
 - The six EQ controls use 0.05%, 0.1%, 0.16%, 0.3%, 0.55% and 1% of the full raster's long edge. A log-luminance pyramid splits each octave into two weighted contributions. Padded strips use the full image's grid alignment so a pan preserves the spatial phase.
 - Each immutable AP1 region of at most 8,388,608 pixels can retain its guide, two filtered bases and pyramid levels. Amount and Tonal Width can reuse the bases. Changes to the guide invalidate them. Large regions use temporary buffers.
 
+## Skin hue monitor
+
+The [shared CPU and Metal classifier](../../src/skin_kernel.h) projects Cb and Cr onto the positive guide ray (−0.5, 0.8660254) and its perpendicular. Their ratio gives the signed tangent of the hue offset. The center stays yellow within 3°. Shifts reach full red or green at 13°. A smooth mask fades from 14° to zero at 21°. A second ramp suppresses near-neutrals using distance along the guide from 0.019 to 0.052 in Display, with half those thresholds for the narrower stop-encoded Scene signal. These are visual defaults. The mask selects hues without identifying people or judging whether a complexion needs correction.
+
+The monitor reads the same stop-encoded scene or rendered display channels used for scope samples. With Skin on, the preview worker writes a separate RGB surface for the fit image and each visible tile. Display brightness carries image texture in both modes. Pan reuses overlapping diagnostic pixels. The vectorscope classifies its grid after optional low-pass filtering and before magnification, retaining measured coordinates and weighting density by mask coverage. The rim shows the direction of each shift. Histograms, waveform, filmstrip, pickers, saved settings and exports keep their original sources.
+
 ## Grading switches
 
 [Catalog::effective](../../src/processing.cpp) resolves disabled sections to their identity settings on a copy of the stored edit. The overview, visible tile, filmstrip and export renderers use the same operation before constructing transforms or comparing analysis keys. Disabling Shadows & Highlights turns off both local zones and the older fixed-zone variant. Disabling Curves removes manual Scene and Display points from the render. Auto Curves can still analyze that image. Disabling Auto Curves skips the whole-photo analysis. Export recipes retain each value and switch.

@@ -74,6 +74,7 @@ private:
     QFutureWatcher<RenderResult> watcher;
     bool rendering=false,dirty=false;
     bool displayClip=false;
+    SkinView skinView=SkinView::Off;
     QTimer viewportTimer;
     Inspector *inspector;
     ImageView *view;

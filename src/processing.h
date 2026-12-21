@@ -85,11 +85,14 @@ struct Viewport {
     QRect area;    // visible portion and a narrow pan margin in raster coordinates
     bool operator==(const Viewport &) const = default;
 };
+enum class SkinView { Off, Display, Scene };
 struct Rendered {
     bool metal=false,metalCamera=false,metalSpatial=false,metalSensor=false;
+    QImage skin; // optional inspection overlay, separate from output and thumbnails
     QImage pixels,screen,sensorMask; // output codes, color-managed window pixels, clipping
 };
 struct Frame : Rendered {
+    SkinView monitor=SkinView::Off;
     bool metalAuto=false;
     Rendered detail;
     Viewport viewport;
@@ -105,7 +108,7 @@ struct Frame : Rendered {
     double extensionFraction=0;
     QString error;
 };
-Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int target, bool original = false);
+Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int target, bool original = false,SkinView monitor=SkinView::Off);
 QImage clippingOverlay(const Rendered &frame);
 bool pickNeutral(const QImage &image,QPoint position,Edit &edit);
 

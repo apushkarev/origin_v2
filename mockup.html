@@ -79,8 +79,6 @@ button.wordmark:hover:not(:disabled){background:transparent}
 .graph{display:flex;justify-content:center;min-width:0;min-height:0;background:var(--graph)}
 .graph canvas{display:block;width:100%;height:100%;min-width:0}
 .graph #vector{width:auto;aspect-ratio:1}
-.scope-tools{padding-inline:10px;gap:3px}
-.scope-tools .small button{padding-inline:6px}
 .scope-tools #expandWaveform .ico{width:18px;height:18px}
 .scope-tools .pick,.lampRow .pick{font-size:11.5px}
 .scope-tools select{field-sizing:content}
@@ -99,7 +97,7 @@ button.wordmark:hover:not(:disabled){background:transparent}
 #frame{position:absolute;isolation:isolate;box-shadow:0 2px 12px #0003;cursor:grab;overflow:hidden}
 #frame.moving{cursor:grabbing}
 #frame.sampling{cursor:crosshair}
-#photo,#original,#thirds{position:absolute;inset:0;width:100%;height:100%}
+#photo,#original,#skinLayer,#thirds{position:absolute;inset:0;width:100%;height:100%}
 #original,#thirds,#drop,.comparing #photo{display:none}
 .comparing #original{display:block}
 #thirds.visible{display:block;background-image:linear-gradient(to right,transparent calc(100% - 1px),#ffffff70 1px),linear-gradient(to bottom,transparent calc(100% - 1px),#ffffff70 1px);background-size:33.33333% 33.33333%;pointer-events:none}
@@ -196,7 +194,10 @@ details[open]>summary:before{transform:rotate(90deg)}
 #curve{width:100%;display:block;aspect-ratio:1.15;background:var(--graph);border-radius:4px;touch-action:none;cursor:crosshair}
 #sampler{margin-left:auto;width:23px;padding:3px}
 #sampler+.reset{margin-left:0}
-#lowPass,#vectorLowPass{font-size:11px;padding:3px 5px}
+#skinLayer{pointer-events:none}
+.scope-tools{padding-inline:7px;gap:2px}
+.scope-tools .small button{font-size:11px;padding-inline:3px}
+#skinMonitor,#lowPass,#vectorLowPass{font-size:11px;padding:3px 5px}
 #edits{position:fixed;z-index:99;padding:6px;min-width:168px;border:1px solid #494a51;background:var(--bar);border-radius:8px;box-shadow:0 6px 24px #0007}
 #edits button{display:block;width:100%;text-align:left;padding:7px}
 #infoPanel{padding:var(--gutter);user-select:text}
@@ -360,6 +361,7 @@ dialog small{color:var(--dim);font-size:11px}
     <div id="frame">
      <canvas id="photo" aria-label="Developed image"></canvas>
      <canvas id="original" aria-label="Unadjusted image"></canvas>
+     <canvas id="skinLayer" hidden aria-label="Skin hue monitor"></canvas>
      <div id="thirds"></div>
     </div>
     <div id="drop">Add JPEG, PNG or WebP previews</div>
@@ -402,6 +404,7 @@ dialog small{color:var(--dim);font-size:11px}
      <button id="expandWaveform" data-options="waveform" class="icon" data-icon="expand" title="Open waveform in a separate window" hidden></button>
      <div class="line" data-options="vector" hidden>
       <button id="skin" class="icon" data-icon="skin" title="Skin tone guide"></button>
+      <button id="skinMonitor" aria-pressed="false" aria-label="Skin hue monitor" title="Yellow follows the guide. Red and green show the direction of the shift. Other hues appear gray.">Skin</button>
       <div class="pick"><select id="vectorGain" aria-label="Vectorscope magnification"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select></div>
      </div>
      <button id="vectorLowPass" data-options="vector" hidden aria-pressed="true">Low pass</button>
@@ -540,7 +543,7 @@ function effectiveGrade(edit){
  return applied
 }
 let gallery=[],index=0,s,tab='adjust',target=0,domain='display',channel=0,curveSpace='scene';
-let picking=false,clipping=false,skin=true,zoom=0,panX=0,panY=0;
+let picking=false,clipping=false,skin=true,monitor=false,zoom=0,panX=0,panY=0;
 let curveIndex=null,loaded=false,frameRequest=0,revision=0;
 function mark(){
  const g=gallery[index]; const now=JSON.stringify(s);
@@ -1051,6 +1054,37 @@ function grid(c,x,y,w,h,xx=4,yy=4){
  for(let n=0;n<=xx;n++)line(c,x+n*w/xx,y,x+n*w/xx,y+h,'#ffffff13');
  for(let n=0;n<=yy;n++)line(c,x,y+n*h/yy,x+w,y+n*h/yy,'#ffffff13')
 }
+// Measure hue on the same axis as the vectorscope, before magnification.
+function skinInk(cb,cr,scene,ink){
+ const ramp=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
+ const along=.8660254*cr-.5*cb,chroma=scene?2*along:along;
+ if(chroma<=.019)return 0;
+ const tangent=(.8660254*cb+.5*cr)/along,d=Math.abs(tangent);
+ const weight=ramp(.019,.052,chroma)*(1-ramp(.249328,.383864,d));
+ const tilt=ramp(.052408,.230868,d),red=tangent>0?tilt:0,green=tangent<0?tilt:0;
+ ink[0]=1-.92*green;ink[1]=.91-.82*red+.09*green;ink[2]=.045+.15*green;
+ return weight
+}
+function showSkin(data,scene,original){
+ const canvas=$('skinLayer');
+ if(canvas.width!==pxW||canvas.height!==pxH){canvas.width=pxW;canvas.height=pxH}
+ const c=canvas.getContext('2d'),layer=c.createImageData(pxW,pxH),dst=layer.data,ink=[0,0,0];
+ const value=i=>scene?scenePos(original?decode[data[i]]:scenePixels[i]):data[i]/255;
+ for(let i=0;i<data.length;i+=4){
+  const r=value(i),g=value(i+1),b=value(i+2),l=.2126*r+.7152*g+.0722*b;
+  const y=(.2126*data[i]+.7152*data[i+1]+.0722*data[i+2])/255;
+  const w=skinInk((b-l)/1.8556,(r-l)/1.5748,scene,ink);
+  for(let k=0;k<3;k++)dst[i+k]=255*(y*(1-w)+w*(.36+.64*y)*ink[k]);
+  dst[i+3]=255
+ }
+ c.putImageData(layer,0,0);canvas.hidden=false
+}
+function setSkin(on){
+ monitor=on;press($('skinMonitor'),on);
+ if(on&&clipping){clipping=false;press($('clip'),false);requestRender()}
+ if(!on)$('skinLayer').hidden=true;
+ if(loaded)computeScopes()
+}
 function computeScopes(){
  if(!loaded)return;
  const makeHist=()=>Array.from({length:4},()=>new Uint32Array(256));
@@ -1058,6 +1092,7 @@ function computeScopes(){
  const original=compareHolds.size>0,data=(original?input:out).data;
  const scene=domain==='scene',stride=Math.max(1,Math.round(Math.sqrt(pxW*pxH/145000)));
  const columns=Math.ceil(pxW/stride),count=columns*Math.ceil(pxH/stride);
+ if(monitor)showSkin(data,scene,original);
  const band=new Float32Array(count*5);
  let j=0;
  for(let y=0;y<pxH;y+=stride)for(let x=0;x<pxW;x+=stride){
@@ -1210,17 +1245,31 @@ function drawVector(){
  if(skin){
    c.setLineDash([4,2]);line(c,cx+.17*rad,cy+.30*rad,cx-.5*rad,cy-.866*rad,'#edb77c',1);c.setLineDash([])
  }
+ const ink=[0,0,0];
+ if(monitor)for(let d=99;d<141;d++){
+  const a=(d+.5)*Math.PI/180,alpha=skinInk(Math.cos(a),Math.sin(a),reference.scene,ink);
+  c.beginPath();c.arc(cx,cy,rad,-(d+1.07)*Math.PI/180,-d*Math.PI/180);
+  c.strokeStyle='rgba('+ink.map(x=>Math.round(255*x)).join(',')+','+alpha+')';c.lineWidth=3;c.stroke()
+ }
  const gain=+$('vectorGain').value,sz=Math.max(130,Math.ceil(rad*3)),half=sz/2;
  const plot=buffer(sz,sz),pix=plot.createImageData(sz,sz),weight=new Uint32Array(sz*sz);
  const a=scopeBand('vectorLowPass');
  for(let i=0;i<a.length;i+=5){
    const r=a[i+1],g=a[i+2],b=a[i+3],l=.2126*r+.7152*g+.0722*b;
    const x=Math.round(half+(b-l)*gain*sz/1.8556),y=Math.round(half-(r-l)*gain*sz/1.5748);
-   if(x>=0&&y>=0&&x<sz&&y<sz)weight[x+y*sz]++
+   if(x<0||y<0||x>=sz||y>=sz)continue;
+   const bin=x+y*sz;
+   if(monitor){
+    const density=Math.round(85*skinInk((b-l)/1.8556,(r-l)/1.5748,reference.scene,ink));
+    if(!density)continue;
+    weight[bin]+=density;
+    for(let k=0;k<3;k++)pix.data[4*bin+k]=255*ink[k];
+   }else weight[bin]++
  }
  for(let y=0;y<sz;y++)for(let x=0;x<sz;x++){
   const i=x+y*sz,density=weight[i];if(!density)continue;
   const u=(x-half)/half,v=(half-y)/half,r=Math.hypot(u,v);if(r>1)continue;
+  if(monitor){pix.data[4*i+3]=Math.min(255,density);continue}
   const sat=1/(.1+r),alpha=Math.min(1,.17+.2*Math.log1p(density));
   const j=i*4,m=pix.data;
   m[j]=200+sat*285*v;m[j+1]=206-sat*(94*v+54*u);m[j+2]=210+sat*276*u;m[j+3]=alpha*255;
@@ -1229,6 +1278,7 @@ function drawVector(){
 }
 function selectScope(which){
  activeScope=which;updateButtons('scope',which);
+ if(monitor&&which!=='vector')setSkin(false);
  all('.graph canvas').forEach(el=>el.hidden=el.id!==which);
  all('[data-options]').forEach(el=>el.hidden=el.dataset.options!==which);
  drawScopes()
@@ -1670,8 +1720,9 @@ function bindControls(){
   lowPass:()=>{press($('lowPass'),$('lowPass').getAttribute('aria-pressed')!=='true');drawWaveform()},
   expandWaveform,
   vectorLowPass:()=>{press($('vectorLowPass'),$('vectorLowPass').getAttribute('aria-pressed')!=='true');drawVector()},
+  skinMonitor:()=>setSkin(!monitor),
   skin:()=>{skin=!skin;press($('skin'),skin);drawVector()},
-  clip:()=>{clipping=!clipping;press($('clip'),clipping);requestRender();toast(clipping?'Display clipping · highlights red · shadows blue':'Clipping overlay off')},
+  clip:()=>{if(monitor)setSkin(false);clipping=!clipping;press($('clip'),clipping);requestRender();toast(clipping?'Display clipping · highlights red · shadows blue':'Clipping overlay off')},
   grid:()=>press($('grid'),$('thirds').classList.toggle('visible')),
   lock:()=>change(()=>s.locked=!s.locked),
   spectrum:showSpectrum,export:showExport,close:()=>$('modal').close(),
@@ -1721,7 +1772,7 @@ function bindControls(){
    if(k==='z'||k==='o'){e.preventDefault();if(k==='o')e.shiftKey?actions.openFolder():actions.open();else historyStep(!e.shiftKey)}
    return
   }
-  if(k==='escape'){$('edits').hidden=true;setPicker(false);setCompare();return}
+  if(k==='escape'){if(monitor)setSkin(false);$('edits').hidden=true;setPicker(false);setCompare();return}
   if(k==='y'||(e.target===$('compare')&&(k===' '||k==='enter'))){
    e.preventDefault();if(!e.repeat)setCompare(k,true);return
   }

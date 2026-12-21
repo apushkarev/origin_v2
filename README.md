@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.9.4) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.9.5) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -159,6 +159,15 @@ The [viewport and Metal study](research/preview/README.md) measures first zoom, 
 - **Recovery** defaults to **Conservative** for new photos, conversion resets and command-line exports. Saved Off and Guided settings are preserved. Conservative estimates clipped channels from a surviving channel and the conversion white balance. Guided uses ratios from intact nearby pixels out to 32 pixels, falling back to the conservative estimate. Both preserve unmasked observations and the original clip mask. With either recovery mode, completely saturated pixels are treated as neutral reflections at the highest recorded WB-adjusted channel. This suppresses false color on specular highlights. True color, texture and peak brightness remain unknown. A colored emitter can appear white. These are estimates and can introduce color errors near edges. Use Compare and inspect at 100%. Rendered examples only simulate a highlight shoulder.
 - **Waveform** offers RGB, Luma and Parade in Scene or Display. RGB and Parade use the fixed Coral & blue + colors in both windows. Equal RGB density and Luma remain neutral. Click the two outward arrows beside **Low pass** or double-click the plot to open a separate live window. It starts centered at up to 70% of the available width and height, capped at 1040 × 680. Resize it freely. Escape closes it. **Low pass** starts enabled and filters the sampled image before interpolating scanlines and accumulating density. Switch it off to inspect fine extremes. The scope uses a shared Metal and CPU implementation. Set `ORIGIN_WAVEFORM_CPU=1` to force the CPU path. Scope processing never affects exports. Compare waveform levels only with matching input, grade and output transform.
 - **Vectorscope** has its own **Low pass** switch, enabled by default. It applies the same two-pass filter to the Scene or Display samples before plotting chroma. Switch it off to see fine color variation and noise. Magnification, the skin tone guide and the waveform filter are independent. Set `ORIGIN_SCOPES_CPU=1` to run histogram and vectorscope on the CPU.
+
+### Monitor skin hues
+
+Choose **Vectorscope → Skin** to check the photo against the skin-tone guide. The adjacent line button independently shows or hides the guide.
+
+- **Yellow** marks hues within 3° of the guide. Red and green show which way the hue departs from it. The colored arc on the scope follows the same scale.
+- The viewer keeps nearby hues in false color against a gray photo. The scope isolates them at their measured angles and distances. Very weak chroma fades out. Hair, wood and other objects of similar hue can also light up.
+- **Display** checks the selected output after the display transform and curves. **Scene** checks the scene scope signal before the display transform. **Low pass** filters only the scope. Gain changes its magnification. The viewer keeps fine detail at either setting.
+- Hold **Compare** to check the original with the same monitor. Click **Skin** again or press **Esc** to return. Choosing another scope or enabling clipping also exits. Monitoring starts off and leaves grades, saved edits, thumbnails and exports unchanged.
 
 ## D3500 processing and calibration
 

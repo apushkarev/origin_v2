@@ -6,7 +6,7 @@ namespace origin {
 #endif
 struct PreviewUniforms {
     int width,height,offset,stride;
-    int sx,sy,target,hasGains,bits;
+    int sx,sy,target,hasGains,bits,monitor;
     float correction[9],toP3[9],to709[9];
     float exposure,pivot,contrast,rgbContrast;
     float blacks,shadows,highlights,whites,add,subtract;
@@ -130,6 +130,7 @@ kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
                         device uint *pixels [[buffer(4)]],
                         device PreviewSample *samples [[buffer(5)]],
                         device atomic_uint *invalid [[buffer(6)]],
+                        device uint *skin [[buffer(7)]],
                         uint tid [[thread_position_in_grid]]) {
     if(tid>=uint(p.width*p.height))return;
     int x=tid%p.width,y=tid/p.width;
@@ -143,6 +144,10 @@ kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
     rgb=displayCurves(rgb,p,segments);
     uint3 q=uint3(rgb*255.f+.5f);
     pixels[tid]=0xff000000u|(q.r<<16)|(q.g<<8)|q.b;
+    if(p.monitor) {
+        float3 sample=p.monitor==2?float3(stops(v.r),stops(v.g),stops(v.b)):rgb;
+        skin[tid]=skinPixel(sample.r,sample.g,sample.b,skinY(rgb.r,rgb.g,rgb.b),p.monitor==2);
+    }
     if(!p.sx)return;
     if(x%p.sx==0 && y%p.sy==0) {
         int j=(y/p.sy)*((p.width+p.sx-1)/p.sx)+x/p.sx;

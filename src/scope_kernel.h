@@ -2,7 +2,7 @@
 #pragma once
 namespace origin {
 #endif
-struct ScopeParams {int count,side,gain;};
+struct ScopeParams {int count,side,gain,isolate,scene;};
 #ifndef __METAL_VERSION__
 }
 #else
@@ -43,7 +43,13 @@ kernel void vectorBins(constant ScopeParams &p [[buffer(0)]],device const WaveRG
     if(length(uv)>=.5f)return;
     int2 xy=clamp(int2((.5f+uv*float2(1,-1))*p.side),0,p.side-1);
     uint index=2*(xy.x+p.side*xy.y);
-    atomic_fetch_add_explicit(bins+index,1u,memory_order_relaxed);
+    uint density=85;
+    if(p.isolate) {
+        SkinInk ink=skinInk(uv.x/p.gain,uv.y/p.gain,p.scene!=0);
+        density=uint(85.f*ink.weight+.5f);
+        if(!density)return;
+    }
+    atomic_fetch_add_explicit(bins+index,density,memory_order_relaxed);
     atomic_fetch_max_explicit(bins+index+1,i,memory_order_relaxed);
 }
 kernel void vectorColors(constant ScopeParams &p [[buffer(0)]],device const WaveRGB *src [[buffer(1)]],
@@ -53,9 +59,14 @@ kernel void vectorColors(constant ScopeParams &p [[buffer(0)]],device const Wave
     uint count=bins[2*i];
     if(!count){out[i]=0;return;}
     float2 uv=chroma(src,p,bins[2*i+1]);
+    if(p.isolate) {
+        SkinInk ink=skinInk(uv.x/p.gain,uv.y/p.gain,p.scene!=0);
+        out[i]=(min(255u,count)<<24)|(skinByte(ink.r)<<16)|(skinByte(ink.g)<<8)|skinByte(ink.b);
+        return;
+    }
     float norm=1.f/(length(uv)+.05f);
     float3 rgb=float3(200,206,210)+float3(285*uv.y,-94*uv.y-54*uv.x,276*uv.x)*norm;
     uint3 q=uint3(clamp(rgb,0.f,255.f));
-    out[i]=(min(3u,count)*85u<<24)|(q.x<<16)|(q.y<<8)|q.z;
+    out[i]=(min(255u,count)<<24)|(q.x<<16)|(q.y<<8)|q.z;
 }
 #endif

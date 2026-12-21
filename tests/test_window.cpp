@@ -204,10 +204,18 @@ private slots:
         QCOMPARE(item<Segments>("scopeDomain")->index(),0);
         btn("scope2")->click();QVERIFY(btn("skin")->isVisible());
         QVERIFY(!expand->isVisible() && !btn("lowPass")->isVisible());
+        auto *monitor=btn("skinMonitor");
+        QVERIFY(monitor->isVisible() && !monitor->isChecked());
+        QVERIFY(monitor->width()>=monitor->fontMetrics().horizontalAdvance(monitor->text())+6);
+        QVERIFY(btn("scopeDomain1")->mapTo(scope,QPoint(0,0)).x()+btn("scopeDomain1")->width()<=scope->width());
         QVERIFY(vectorFilter->isVisible() && vectorFilter->isChecked());
         const auto *plot=item<QLabel>("plot");
         auto filtered=plot->pixmap().toImage();
         snapshot("vectorsCompact");
+        auto *scroll=item<QScrollArea>("controls");
+        QVERIFY(scroll->widget()->width()<=scroll->viewport()->width());
+        auto *display=btn("scopeDomain1");
+        QVERIFY(display->width()>=display->fontMetrics().horizontalAdvance(display->text())+8);
         labelsFit(item<QComboBox>("vectorGain"));
         vectorFilter->click();
         QVERIFY(plot->pixmap().toImage()!=filtered);
@@ -844,6 +852,43 @@ private slots:
         w=std::make_unique<Window>();w->restoreFolder();QVERIFY(w->empty());
     }
 
+    void skinMonitor() {
+        w=std::make_unique<Window>(true);w->resize(1160,800);w->show();
+        QTRY_VERIFY(w->ready());
+        auto *viewer=item<ImageView>("viewer");
+        auto *plot=item<QLabel>("plot");
+        auto *monitor=btn("skinMonitor");
+        QVERIFY(!monitor->isVisible() && !monitor->isChecked());
+        btn("scope2")->click();QTest::qWait(40);
+        QVERIFY(monitor->isVisible());
+        const auto before=viewer->grab().toImage(),plain=plot->pixmap().toImage();
+        auto png=scratch.filePath("skin-normal.png");
+        auto other=scratch.filePath("skin-monitored.png");
+        QString message;
+        QVERIFY(w->save(png,false,&message));
+        monitor->click();QTRY_VERIFY(w->ready());
+        const auto tinted=viewer->grab().toImage();
+        QVERIFY(tinted!=before && plot->pixmap().toImage()!=plain);
+        QVERIFY(btn("skin")->isChecked() && !btn("undo")->isEnabled());
+        QVERIFY(w->save(other,false,&message));
+        QCOMPARE(QImage(png),QImage(other));
+        btn("skin")->click();QVERIFY(monitor->isChecked());
+        QCOMPARE(viewer->grab().toImage(),tinted);
+        btn("scopeDomain0")->click();QTRY_VERIFY(w->ready());
+        QVERIFY(viewer->grab().toImage()!=tinted);
+        btn("scopeDomain1")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(viewer->grab().toImage(),tinted);
+        QTest::keyClick(w.get(),Qt::Key_Escape);
+        QVERIFY(!monitor->isChecked());QCOMPARE(viewer->grab().toImage(),before);
+        btn("clip")->click();monitor->click();QTRY_VERIFY(w->ready());
+        QVERIFY(!btn("clip")->isChecked());
+        btn("clip")->click();QVERIFY(!monitor->isChecked());
+        btn("clip")->click();monitor->click();btn("scope0")->click();
+        QTRY_VERIFY(w->ready());
+        QVERIFY(!monitor->isChecked() && !monitor->isVisible());
+        QCOMPARE(viewer->grab().toImage(),before);
+    }
+
     void vectorFilter() {
         // Alternating chroma has a neutral local mean. Filtering the source
         // grid creates that neutral bin. Blurring the trace would not.
@@ -969,6 +1014,26 @@ private slots:
         QVERIFY(btn("vectorLowPass")->isChecked());
         snapshot("vectors");
         const auto smooth=plot->pixmap().toImage();
+        auto *monitor=btn("skinMonitor");
+        auto *photo=item<ImageView>("viewer");
+        const auto normal=photo->grab().toImage();
+        const auto thumb=btn("thumb0")->grab().toImage();
+        monitor->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        const auto monitored=photo->grab().toImage();
+        QVERIFY(monitored!=normal && plot->pixmap().toImage()!=smooth);
+        QVERIFY(!btn("undo")->isEnabled());
+        QCOMPARE(btn("thumb0")->grab().toImage(),thumb);
+        QCOMPARE(large->pixmap().toImage(),separate);
+        snapshot("skinDisplay");
+        btn("scopeDomain0")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QVERIFY(photo->grab().toImage()!=monitored);
+        snapshot("skinScene");
+        btn("scopeDomain1")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(photo->grab().toImage(),monitored);
+        monitor->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(photo->grab().toImage(),normal);
+        QCOMPARE(plot->pixmap().toImage(),smooth);
+        QVERIFY(!QFileInfo::exists(folder+"/DSC_5630.NEF.origin.json"));
         btn("vectorLowPass")->click();
         QVERIFY(smooth!=plot->pixmap().toImage());
         snapshot("vectorsUnfiltered");
