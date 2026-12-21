@@ -124,7 +124,7 @@ struct Device {
     }
 
     MetalPixels convert(const MetalPixels &input,const std::shared_ptr<const Anchor> &anchor,
-                        Vec multiplier,Matrix tint,double &fraction) {
+                        Vec multiplier,Matrix tint,double &fraction,bool xyz,int first,int length) {
         std::lock_guard guard(lock);
         if(!input.buffer || input.pixels.size_bytes()!=input.buffer->rgb.length ||
            input.pixels.size()>size_t(INT_MAX))return {};
@@ -141,15 +141,16 @@ struct Device {
         if(!cube)return {};
         CameraUniforms p{};
         p.count=int(input.pixels.size());
+        p.first=first;p.end=length?first+length:p.count;
         for(int i=0;i<3;++i)p.multiplier[i]=float(multiplier[i]);
         pack(p.tint,tint);
         if(anchor) {
             p.profiled=1;
             constexpr Matrix pre{{1.15,0,-.15},{.34,.66,0},{0,0,1}};
             const auto xyzToLms=compose(jz::lms,pre);
-            pack(p.linear,compose(anchor->toAP1,anchor->linear));
+            pack(p.linear,xyz?anchor->linear:compose(anchor->toAP1,anchor->linear));
             pack(p.toLms,compose(xyzToLms,anchor->to65));
-            pack(p.fromLms,compose(compose(anchor->toAP1,anchor->to50),xyzToLms.inverse()));
+            pack(p.fromLms,compose(xyz?anchor->to50:compose(anchor->toAP1,anchor->to50),xyzToLms.inverse()));
             pack(p.opponent,jz::opponent);pack(p.inverseOpponent,jz::inverseOpponent);
             for(int i=0;i<3;++i) {
                 p.low[i]=float(anchor->low[i]);
@@ -182,7 +183,7 @@ struct Device {
         }
         const auto *stats=static_cast<const unsigned *>(invalid.contents);
         if(stats[1])return {};
-        fraction=double(stats[0])/p.count;
+        fraction=double(stats[0])/(p.end-p.first);
         return output;
     }
 
@@ -263,10 +264,32 @@ MetalPixels cameraInput(size_t count) {
         return d.allocate(count);
     }
 }
-MetalPixels cameraToAP1(const MetalPixels &input,const std::shared_ptr<const Anchor> &anchor,
-                        Vec multiplier,Matrix tint,double &extensionFraction) {
+MetalPixels cameraToLinear(const MetalPixels &input,const std::shared_ptr<const Anchor> &anchor,
+                        Vec multiplier,Matrix tint,double &extensionFraction,bool xyz,int first,int length) {
     @autoreleasepool {
-        return device().convert(input,anchor,multiplier,tint,extensionFraction);
+        return device().convert(input,anchor,multiplier,tint,extensionFraction,xyz,first,length);
+    }
+}
+
+bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,int bits,uchar *dst) {
+    @autoreleasepool {
+        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/preview_kernel.h"});
+        static auto rgb=metal::kernel(lib,@"exportRGB");
+        if(!cache || !rgb)return false;
+        PreviewUniforms p{};
+        std::vector<PreviewSegment> segments;
+        configure(pass,p,segments);
+        p.bits=bits;
+        size_t count=size_t(p.width)*p.height,bytes=count*3*(bits/8);
+        auto blank=metal::allocate(64);
+        auto curves=segments.empty()?blank:metal::copy(segments.data(),segments.size()*sizeof(PreviewSegment));
+        auto output=metal::allocate(bytes,true),invalid=metal::allocate(4,true);
+        metal::Batch batch(@"Origin · native export");
+        batch.clear(invalid);
+        batch.pass(rgb,p,count,{cache->rgb,pass.gpuGains?pass.gpuGains->rgb:blank,curves,output,invalid});
+        if(!batch.finish() || *static_cast<unsigned *>(invalid.contents))return false;
+        std::memcpy(dst,output.contents,bytes);
+        return true;
     }
 }
 

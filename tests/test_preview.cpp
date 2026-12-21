@@ -275,14 +275,13 @@ void integration(const Catalog &c) {
     filter.values["ev"]=.3;filter.values["contrast"]=11;filter.values["rgbContrast"]=-6;trial();
     filter.values["highlightRadius"]=filter.values["shadowRadius"];trial();
     filter.values["shadowRadius"]=filter.values["highlightRadius"]=.5;
-    filter.toneFilter=ToneFilter::Surface;trial();
+    trial();
     filter.values["eq005"]=16;filter.values["eq01"]=-9;
     filter.values["eq016"]=21;filter.values["eq03"]=-5;trial();
     filter=e;filter.toneFilter=ToneFilter::Guarded;trial();
     const auto initial=raw.render(e,c,0,true);
-    for(auto method:{ToneFilter::Surface,ToneFilter::Guarded}) {
-        e.toneFilter=method;
-        e.autoCurve=method==ToneFilter::Surface?AutoCurve::PerChannel:AutoCurve::DarkLight;
+    for(auto mode:{AutoCurve::PerChannel,AutoCurve::DarkLight}) {
+        e.autoCurve=mode;
         auto automatic=raw.render(e,c,0,true);
         check(automatic.pixels!=initial.pixels,"Auto mode ineffective");
         e.curves[1][0]={{0,0},{.51,.6},{1,.98}};
@@ -291,8 +290,10 @@ void integration(const Catalog &c) {
         check(result.pixels!=automatic.pixels,"Lost manual display curve");
         verify(raw,e,c,native,0);
         verify(raw,e,c,{389,247},1);
-        auto path=temp.filePath(method==ToneFilter::Surface?"A.tif":"B.tif");
-        auto record=raw.exportTiff(path,e,c,0);
+        auto path=temp.filePath(mode==AutoCurve::PerChannel?"A.tif":"B.tif");
+        ExportOptions options;
+        options.gpu=false;options.zip=false;
+        auto record=raw.exportImage(path,e,c,0,options);
         check(record["autoLevels"].toObject()==result.levels.json(),"TIFF endpoint mismatch");
         QFile f(path);
         check(f.open(QIODevice::ReadOnly),"Read exported TIFF");

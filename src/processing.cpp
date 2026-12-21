@@ -102,7 +102,7 @@ QJsonObject Edit::json() const {
     result["eqVersion"]=3;
     result["autoCurve"]=autoCurve==AutoCurve::PerChannel?"per-channel":
                         autoCurve==AutoCurve::DarkLight?"dark-light":"off";
-    result["toneFilter"]=toneFilter==ToneFilter::Surface?"surface":toneFilter==ToneFilter::Guarded?"guarded":"legacy";
+    result["toneFilter"]=toneFilter==ToneFilter::Guarded?"guarded":"legacy";
     for (auto i = values.begin(); i != values.end(); ++i) result[i.key()] = i.value();
     for (int i = 0; i < 2; ++i) {
         QJsonArray set;

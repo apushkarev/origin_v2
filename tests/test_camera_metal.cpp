@@ -39,7 +39,7 @@ struct Errors {
     Vec value;
     void compare(const std::shared_ptr<const Anchor> &lamp,const MetalPixels &input,Vec gains,Matrix tint) {
         double fraction=-1;
-        auto ap1=cameraToAP1(input,lamp,gains,tint,fraction);
+        auto ap1=cameraToLinear(input,lamp,gains,tint,fraction);
         if(!ap1.buffer || ap1.pixels.size()!=input.pixels.size())fail("Missing Metal camera output");
         int count=0;
         for(size_t i=0;i<input.pixels.size();i++) {
@@ -163,7 +163,7 @@ int main(int argc,char **argv) {
         if(matrix.worst>1e-6 || matrix.flagErrors)fail("Wrong matrix-only DNG path");
         double fraction=0;
         input.pixels[1].r=std::numeric_limits<float>::infinity();
-        if(cameraToAP1(input,{},one,identity,fraction).buffer)fail("Published invalid AP1");
+        if(cameraToLinear(input,{},one,identity,fraction).buffer)fail("Published invalid AP1");
         for(auto key:{"nikon-d3500","nikon-z-f","olympus-stylus-1","olympus-xz-2"})verify(key);
     } catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 }

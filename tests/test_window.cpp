@@ -107,13 +107,12 @@ private slots:
         e.values["shadowAmount"]=.248;
         connect(&panel,&Inspector::edited,&panel,[&](const Edit &next){e=next;panel.setEdit(e);});
         panel.setEdit(e);
-        auto *filter=panel.findChild<Segments *>("toneFilter");
-        auto *label=panel.findChild<QLabel *>("legacyTone");
+        QVERIFY(!panel.findChild<Segments *>("toneFilter"));
+        auto *label=panel.findChild<QPushButton *>("legacyTone");
         auto *radius=panel.findChild<QDoubleSpinBox *>("num-shadowRadius");
-        QCOMPARE(filter->index(),-1);
         QVERIFY(!label->isHidden() && !radius->isEnabled());
-        panel.findChild<QPushButton *>("toneFilter0")->click();
-        QCOMPARE(e.toneFilter,ToneFilter::Surface);
+        label->click();
+        QCOMPARE(e.toneFilter,ToneFilter::Guarded);
         QCOMPARE(e.values["shadowAmount"],.248);
         QVERIFY(label->isHidden() && radius->isEnabled());
     }
@@ -346,16 +345,14 @@ private slots:
         num("eq03")->setValue(23);num("eq055")->setValue(-15);
         num("rgbContrast")->setValue(19);num("contrast")->setValue(-12);
         num("pivot")->setValue(.21);
-        QVERIFY(btn("toneFilter0")->isChecked());
         num("shadowAmount")->setValue(.47);num("shadowRadius")->setValue(1.35);
         num("shadowWidth")->setValue(3.2);
         num("highlightAmount")->setValue(-.62);num("highlightRadius")->setValue(.6);
         num("highlightWidth")->setValue(4.8);
-        btn("toneFilter1")->click();
         QCOMPARE(num("shadowAmount")->value(),.47);
         QCOMPARE(num("highlightWidth")->value(),4.8);
-        btn("undo")->click();QVERIFY(btn("toneFilter0")->isChecked());
-        btn("redo")->click();QVERIFY(btn("toneFilter1")->isChecked());
+        btn("undo")->click();QCOMPARE(num("highlightWidth")->value(),4.);
+        btn("redo")->click();QCOMPARE(num("highlightWidth")->value(),4.8);
         num("addSat")->setValue(-10);
         num("subSat")->setValue(15);
         btn("reset-saturation")->click();
@@ -401,16 +398,13 @@ private slots:
         QCOMPARE(num("eq055")->value(),-15.);
         QCOMPARE(num("rgbContrast")->value(),19.);QCOMPARE(num("contrast")->value(),-12.);
         QCOMPARE(num("pivot")->value(),.21);
-        QVERIFY(btn("toneFilter1")->isChecked());
         QCOMPARE(num("shadowAmount")->value(),.47);QCOMPARE(num("shadowWidth")->value(),3.2);
         QCOMPARE(num("shadowRadius")->value(),1.35);QCOMPARE(num("highlightAmount")->value(),-.62);
         QCOMPARE(num("highlightWidth")->value(),4.8);QCOMPARE(num("highlightRadius")->value(),.6);
         btn("reset-shadow")->click();
         QCOMPARE(num("shadowAmount")->value(),0.);QCOMPARE(num("shadowWidth")->value(),4.);
         QCOMPARE(num("shadowRadius")->value(),1.);QCOMPARE(num("highlightAmount")->value(),-.62);
-        QVERIFY(btn("toneFilter1")->isChecked());
         btn("reset-localTone")->click();
-        QVERIFY(btn("toneFilter0")->isChecked());
         QCOMPARE(num("highlightAmount")->value(),0.);QCOMPARE(num("highlightRadius")->value(),1.);
         QCOMPARE(num("contrast")->value(),-12.);
         btn("reset-equalizer")->click();
@@ -418,6 +412,91 @@ private slots:
         QCOMPARE(num("subSat")->value(),12.);
         w.reset();
         QVERIFY(readSidecar(dir.filePath("3.dng"))["settings"].toObject()["eq005"]==0.);
+    }
+
+    void exportOptionsAndSelection() {
+        QTemporaryDir src,out;
+        QDir d(src.path());
+        QVERIFY(d.mkdir("second"));
+        QVERIFY(makeDng(d.filePath("take.dng")));
+        QVERIFY(makeDng(d.filePath("second/take.dng")));
+        QVERIFY(makeDng(d.filePath("skip.dng")));
+        Window editor;
+        editor.resize(1200,870);editor.show();
+        editor.openFiles({d.filePath("take.dng"),d.filePath("skip.dng"),d.filePath("second/take.dng")});
+        QTRY_VERIFY(editor.ready());
+        auto *ev=editor.findChild<QDoubleSpinBox *>("num-ev");
+        ev->setValue(1.);
+        QTRY_VERIFY(editor.ready());
+        auto *other=editor.findChild<QPushButton *>("thumb2");
+        QVERIFY(other);
+        QTest::mouseClick(other,Qt::LeftButton,Qt::ControlModifier);
+        QTRY_VERIFY(editor.ready());
+        editor.findChild<QPushButton *>("export")->click();
+        auto *dialog=editor.findChild<QDialog *>("exportDialog");QVERIFY(dialog);
+        QTRY_VERIFY(dialog->isVisible());
+        auto *type=dialog->findChild<QComboBox *>("exportType");
+        auto button=[&](QString key){return dialog->findChild<QPushButton *>(key);};
+        QVERIFY(button("save")->text().contains("2 photos"));
+        QVERIFY(!dialog->findChild<QLabel *>("paragraph"));
+        auto shot=[&](QString name) {
+            QCoreApplication::processEvents();
+            auto path=qEnvironmentVariable("ORIGIN_TEST_SHOTS");
+            if(!path.isEmpty())QVERIFY(dialog->grab().save(path+"/export-"+name+".png"));
+            for(auto *control:dialog->findChildren<QPushButton *>())if(control->isVisible())
+                QVERIFY(dialog->rect().contains(control->mapTo(dialog,control->rect().bottomRight())));
+        };
+        QCOMPARE(type->currentText(),"TIFF");
+        QVERIFY(button("exportBits1")->isChecked());QVERIFY(button("exportCompression1")->isChecked());
+        QVERIFY(!dialog->findChild<QLabel *>("exportSize"));
+        shot("tiff");
+        type->setCurrentText("JPEG");
+        QVERIFY(!button("exportBits1")->isVisible() && button("exportSubsampling0")->isChecked());
+        QVERIFY(dialog->findChild<QSlider *>("exportQuality")->isVisible());
+        dialog->findChild<QCheckBox *>("exportProgressive")->click();
+        shot("jpeg");
+        if(ExportOptions::hasJxl()) {
+            type->setCurrentText("JPEG XL");
+            QVERIFY(button("jxlMode0")->isChecked());
+            auto *distance=dialog->findChild<QSlider *>("exportDistance");
+            QVERIFY(!distance->isVisible());shot("jxl");
+            button("jxlMode1")->click();QVERIFY(distance->isVisible());
+            shot("jxl-lossy");
+        }
+        type->setCurrentText("Linear DNG");
+        QVERIFY(!button("exportColor0")->isVisible());
+        shot("dng");button("cancel")->click();
+        ExportOptions options;
+        options.format=FileFormat::Jpeg;
+        options.progressive=true;
+        const auto keep=out.filePath("take-origin.jpg");
+        QFile sentinel(keep);QVERIFY(sentinel.open(QIODevice::WriteOnly));
+        sentinel.write("keep");sentinel.close();
+        QCOMPARE(editor.exportSelection(out.path(),options,1),QString());
+        QVERIFY(sentinel.open(QIODevice::ReadOnly));QCOMPARE(sentinel.readAll(),QByteArray("keep"));
+        int i=2;
+        for(auto gain:{1.,0.}) {
+            auto path=out.filePath(QString("take-origin-%1.jpg").arg(i++));
+            QImage image(path);
+            QCOMPARE(image.size(),QSize(160,100));
+            QCOMPARE(image.colorSpace(),targetSpace(1));
+            QFile record(path+".edits.json");QVERIFY(record.open(QIODevice::ReadOnly));
+            auto saved=QJsonDocument::fromJson(record.readAll()).object();
+            QCOMPARE(saved["settings"].toObject()["ev"].toDouble(),gain);
+            QCOMPARE(saved["subsampling"].toString(),"4:4:4");
+            QVERIFY(saved["progressive"].toBool());
+            if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL"))
+                QCOMPARE(saved["renderer"].toString(),"Metal");
+        }
+        QVERIFY(!QFileInfo::exists(out.filePath("skip-origin.jpg")));
+        options.format=FileFormat::Dng;
+        QCOMPARE(editor.exportSelection(out.path(),options,0),QString());
+        auto read=[](const QString &path){QFile f(path);if(!f.open(QIODevice::ReadOnly))return QByteArray{};return f.readAll();};
+        const auto one=out.filePath("take-origin.dng"),two=out.filePath("take-origin-2.dng");
+        QVERIFY(!read(one).isEmpty());QCOMPARE(read(one),read(two));
+        auto decoded=RawPhoto::open(one);
+        QVERIFY(decoded->matrixOnly() && decoded->linear);
+        QCOMPARE(decoded->size(),QSize(160,100));
     }
 
     void invalidSidecar() {
@@ -625,36 +704,16 @@ private slots:
         num("shadowAmount")->setValue(.8);
         num("highlightAmount")->setValue(-.8);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        snapshot("surface");
-        auto view=[&]{return item<ImageView>("viewer")->grab().toImage();};
-        const auto a=view();
-        btn("toneFilter1")->click();
-        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         snapshot("localTone");
+        auto view=[&]{return item<ImageView>("viewer")->grab().toImage();};
         const auto b=view();
-        QVERIFY(a!=b);
-        QTest::keyClick(w.get(),Qt::Key_A);
-        QVERIFY(w->ready() && btn("toneFilter0")->isChecked());
-        QCOMPARE(view(),a);
-        QTest::keyClick(w.get(),Qt::Key_B);
-        QVERIFY(w->ready() && btn("toneFilter1")->isChecked());
-        QCOMPARE(view(),b);
         QCOMPARE(num("highlightAmount")->value(),-.8);
         num("shadowWidth")->setValue(6.5);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QVERIFY(view()!=b);
-        QTest::keyClick(w.get(),Qt::Key_A);
-        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QVERIFY(view()!=a);
         QTest::keyClick(w.get(),Qt::Key_1,Qt::ControlModifier);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        const auto zoomed=view();
-        QTest::keyClick(w.get(),Qt::Key_B);
-        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QVERIFY(view()!=zoomed);
-        QTest::keyClick(w.get(),Qt::Key_A);
-        QVERIFY(w->ready());
-        QCOMPARE(view(),zoomed);
+        QVERIFY(!view().isNull());
         QTest::keyClick(w.get(),Qt::Key_0,Qt::ControlModifier);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         btn("reset-highlight")->click();
@@ -687,7 +746,7 @@ private slots:
         auto png=dir.filePath("whole.png");
         QString message;
         QVERIFY(w->save(png,false,&message));
-        QCOMPARE(QImage(png).size(),view->fitPixels());
+        QCOMPARE(QImageReader(png).size(),QSize(6000,4000));
         btn("curves")->click();
         btn("curveDomain1")->click();
         const auto original=view->grab().toImage();
@@ -734,14 +793,14 @@ private slots:
         QCOMPARE(view->visiblePixels().raster,QSize(3000,2000));
         auto half=dir.filePath("half.png");
         QVERIFY2(w->save(half,false,&message),qPrintable(message));
-        QCOMPARE(QImageReader(half).size(),QSize(3000,2000));
+        QCOMPARE(QImageReader(half).size(),QSize(6000,4000));
         QCOMPARE(anchors->text(),levels);
         btn("fit")->click();w->resize(1080,735);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(anchors->text(),levels);
         auto small=dir.filePath("small.png");
         QVERIFY(w->save(small,false,&message));
-        QCOMPARE(QImage(small).size(),view->fitPixels());
+        QCOMPARE(QImageReader(small).size(),QSize(6000,4000));
         snapshot("autoCompact");
         w.reset();
         QCOMPARE(readSidecar(file)["settings"].toObject()["autoCurve"].toString(),"dark-light");

@@ -1,0 +1,135 @@
+#include "exportdialog.h"
+
+namespace origin {
+QWidget *ExportDialog::line(QString title,QWidget *field) {
+    auto *w=new QWidget;
+    auto *h=row(w,0,12);
+    auto *label=new QLabel(title);
+    label->setFixedWidth(108);
+    label->setBuddy(field);
+    field->setAccessibleName(title);
+    h->addWidget(label);h->addWidget(field,1);
+    layout()->addWidget(w);
+    return w;
+}
+
+QSlider *ExportDialog::slider(QString name,int low,int high,int value,int scale) {
+    auto *w=new QWidget;
+    auto *h=row(w,0,12);
+    auto *s=new QSlider(Qt::Horizontal);
+    s->setObjectName("export"+name);
+    s->setAccessibleName(name);
+    s->setRange(low,high);
+    s->setValue(value);
+    auto *number=new QDoubleSpinBox;
+    number->setLocale(QLocale::c());
+    number->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    number->setDecimals(scale==1?0:1);
+    number->setSingleStep(1./scale);
+    number->setRange(double(low)/scale,double(high)/scale);
+    number->setValue(double(value)/scale);
+    number->setAlignment(Qt::AlignCenter);
+    number->setAccessibleName(name);
+    number->setFixedSize(48,26);
+    connect(number,&QDoubleSpinBox::valueChanged,s,[=](double x){s->setValue(qRound(x*scale));});
+    connect(s,&QSlider::valueChanged,number,[=](int x){number->setValue(double(x)/scale);});
+    h->addWidget(s,1);h->addWidget(number);
+    line(name,w);
+    return s;
+}
+
+ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const ExportOptions &o)
+    :QDialog(parent) {
+    setObjectName("exportDialog");
+    setAttribute(Qt::WA_DeleteOnClose);
+    setWindowTitle("Export");
+    setFixedWidth(438);
+    auto *v=column(this,11);
+    v->setContentsMargins(20,18,20,20);
+    auto *header=row(nullptr,0,10);
+    auto *title=new QLabel("Export");
+    title->setObjectName("dialogTitle");
+    header->addWidget(title);header->addStretch();
+    auto *close=button("close",{},"x","Close");
+    connect(close,&QPushButton::clicked,this,&QDialog::reject);
+    header->addWidget(close);v->addLayout(header);
+    auto divider=[&]{
+        auto *rule=panel("divider");
+        rule->setFixedHeight(1);
+        v->addWidget(rule);
+    };
+    divider();
+    format=combo("exportType",{});
+    auto add=[&](QString label,FileFormat type){format->addItem(label,int(type));};
+    if(raw) {
+        add("TIFF",FileFormat::Tiff);add("JPEG",FileFormat::Jpeg);
+        if(ExportOptions::hasJxl())add("JPEG XL",FileFormat::Jxl);
+        add("Linear DNG",FileFormat::Dng);
+    }
+    add("PNG",FileFormat::Png);add("Recipe JSON",FileFormat::Recipe);
+    format->setCurrentIndex(std::max(0,format->findData(int(o.format))));
+    line("Format",format);
+    color=new Segments("exportColor",{"sRGB","Display P3"},space);
+    auto *colorLine=line("Color space",color);
+    auto *xyzLine=line("Color space",new QLabel("XYZ D50  ·  16-bit linear"));
+    depth=new Segments("exportBits",{"8-bit","16-bit"},o.tiffBits==16);
+    compression=new Segments("exportCompression",{"None","ZIP"},o.zip);
+    auto *depthLine=line("Bit depth",depth);
+    auto *zipLine=line("Compression",compression);
+    quality=slider("Quality",1,100,o.quality);
+    sampling=new Segments("exportSubsampling",{"4:4:4","4:2:2","4:2:0"},o.subsampling);
+    auto *samplingLine=line("Subsampling",sampling);
+    progressive=new QCheckBox("Progressive");
+    progressive->setObjectName("exportProgressive");
+    progressive->setChecked(o.progressive);
+    auto *progressiveLine=line("Encoding",progressive);
+    mode=new Segments("jxlMode",{"Lossless","Lossy"},!o.lossless);
+    auto *modeLine=line("Compression",mode);
+    distance=slider("Distance",1,100,qRound(o.distance*10),10);
+    effort=slider("Effort",1,9,o.effort);
+    processor=new Segments("exportRenderer",{"Metal · Auto","CPU"},!o.gpu);
+    auto *backendLine=line("Renderer",processor);
+    divider();
+    auto *footer=row(nullptr,0,8);
+    auto *cancel=button("cancel","Cancel");
+    connect(cancel,&QPushButton::clicked,this,&QDialog::reject);
+    save=button("save",count>1?QString("Export %1 photos…").arg(count):"Export…");
+    save->setIcon(glyph("export",QColor("#211708")));
+    save->setFixedHeight(32);save->setMinimumWidth(124);
+    save->setDefault(true);
+    footer->addStretch();footer->addWidget(cancel);footer->addWidget(save);v->addLayout(footer);
+    auto updateForm=[=,this] {
+        const auto f=FileFormat(format->currentData().toInt());
+        const bool jpeg=f==FileFormat::Jpeg,jxl=f==FileFormat::Jxl;
+        colorLine->setVisible(f!=FileFormat::Dng && f!=FileFormat::Recipe);
+        xyzLine->setVisible(f==FileFormat::Dng);
+        depthLine->setVisible(f==FileFormat::Tiff);
+        zipLine->setVisible(f==FileFormat::Tiff);
+        quality->parentWidget()->parentWidget()->setVisible(jpeg);
+        samplingLine->setVisible(jpeg);progressiveLine->setVisible(jpeg);
+        modeLine->setVisible(jxl);
+        distance->parentWidget()->parentWidget()->setVisible(jxl && mode->index()==1);
+        effort->parentWidget()->parentWidget()->setVisible(jxl);
+#ifdef Q_OS_MACOS
+        backendLine->setVisible(raw && f!=FileFormat::Recipe);
+#else
+        backendLine->hide();
+#endif
+        layout()->activate();
+        setFixedHeight(layout()->sizeHint().height());
+    };
+    connect(format,&QComboBox::currentIndexChanged,this,updateForm);
+    connect(mode,&Segments::selected,this,updateForm);
+    updateForm();
+}
+
+ExportOptions ExportDialog::options() const {
+    ExportOptions o;
+    o.format=FileFormat(format->currentData().toInt());
+    o.gpu=processor->index()==0;
+    o.tiffBits=depth->index()==1?16:8;o.zip=compression->index()==1;
+    o.quality=quality->value();o.subsampling=sampling->index();o.progressive=progressive->isChecked();
+    o.lossless=mode->index()==0;o.effort=effort->value();o.distance=distance->value()/10.;
+    return o;
+}
+} // namespace origin

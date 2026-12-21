@@ -26,12 +26,13 @@ enum class Recovery;
 bool sampleMetal(std::shared_ptr<SensorSource> &source,const RawPhoto &raw,QSize raster,QRect area,
                  Recovery recovery,Vec wb,const MetalPixels &dest,QImage &mask);
 MetalPixels cameraInput(size_t count);
-MetalPixels cameraToAP1(const MetalPixels &input,const std::shared_ptr<const Anchor> &anchor,
-                        Vec multiplier,Matrix tint,double &extensionFraction);
+MetalPixels cameraToLinear(const MetalPixels &input,const std::shared_ptr<const Anchor> &anchor,
+                        Vec multiplier,Matrix tint,double &extensionFraction,
+                           bool xyz=false,int first=0,int length=0);
 
 std::shared_ptr<MetalInput> spatialMetal(const std::shared_ptr<MetalInput> &input,int w,int h,int length,
                                          Matrix correction,const SceneTone &tone,const LocalTone &local,
-                                         const Equalizer &eq,std::span<const float> surface);
+                                         const Equalizer &eq);
 
 struct PreviewPass {
     std::span<const ScenePixel> input;
@@ -48,6 +49,9 @@ struct PreviewPass {
     int sx,sy;
     Frame *overview;
 };
+
+// Quantize straight from floating point into packed RGB at the requested depth.
+bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,int bits,uchar *dst);
 
 // Fixed analysis grid. Returns selected sample indices in raster order.
 bool autoCandidates(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,

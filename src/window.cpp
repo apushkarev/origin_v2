@@ -1,4 +1,5 @@
 #include "window.h"
+#include "exportdialog.h"
 #include "edits.h"
 #include "scene.h"
 #include <QFileOpenEvent>
@@ -10,12 +11,6 @@
 
 namespace origin {
 namespace {
-bool tonePair(const Edit &a,const Edit &b) {
-    if(a.toneFilter==b.toneFilter || a.toneFilter==ToneFilter::Legacy || b.toneFilter==ToneFilter::Legacy)return false;
-    Edit other=a;
-    other.toneFilter=b.toneFilter;
-    return other==b;
-}
 // The modal operation owns its captures until the worker is finished. Widget
 // state changes only on the GUI thread, including error and cancellation paths.
 QString fileJob(QWidget *parent,const QString &label,std::function<void()> task,
@@ -29,9 +24,9 @@ QString fileJob(QWidget *parent,const QString &label,std::function<void()> task,
     progress.setValue(0);
     QTimer poll;
     if(completed && total>1) {
-        auto update=[&progress,completed,total]{
+        auto update=[&progress,completed,total,label]{
             const int done=completed->load();
-            progress.setLabelText(QString("Opening photographs   %1 of %2").arg(std::min(done+1,total)).arg(total));
+            progress.setLabelText(label+QString("   %1 of %2").arg(std::min(done+1,total)).arg(total));
             progress.setValue(std::min(done,total-1));
         };
         update();
@@ -156,9 +151,6 @@ Window::Window(bool gallery) {
             status->setText("Development failed");
             QMessageBox::warning(this,"Development failed",next.edited.error);return;
         }
-        const auto &p=photos[index];
-        if(previewEdit && tonePair(*previewEdit,p.edit))alternateTone=std::move(preview);
-        else alternateTone={};
         preview=std::move(next.edited);
         if(!next.reference.pixels.isNull())original=std::move(next.reference);
         finishPreview();
@@ -267,7 +259,7 @@ QWidget *Window::header() {
         select(index,true);
     });
     h->addWidget(output);h->addWidget(divider());h->addSpacing(6);
-    exportButton=button("export","Export","export","Export rendered preview or edit recipe");
+    exportButton=button("export","Export","export","Export selected photos");
     exportButton->setIcon(glyph("export",QColor("#201708")));
     exportButton->setFixedSize(99,32);
     connect(exportButton,&QPushButton::clicked,this,&Window::exportDialog);
@@ -539,7 +531,7 @@ void Window::select(int n,bool preserve) {
     pick(false);
     mouseHeld=keyHeld=grouping=grouped=false;
     original=p.raw?p.initial:origin::render(input,data,data.defaults,target,true);
-    preview={};previewEdit.reset();alternateTone={};
+    preview={};previewEdit.reset();
     if(jump || reframed)view->zoom(0);
     present();
     sync();
@@ -598,12 +590,7 @@ void Window::describeRaw() {
         renderer+=visible.metalSensor?"<br>Reconstruction · Metal":"<br>Reconstruction · CPU";
         LocalTone local(p.edit.values,p.edit.toneFilter);
         if(local.enabled() || Equalizer(p.edit.values).enabled) {
-            const auto raster=zoomed?f.viewport.raster:f.pixels.size();
-            const bool large=local.method==ToneFilter::Surface &&
-                             local.padding(std::max(raster.width(),raster.height()))>16;
-            QString backend="CPU";
-            if(visible.metalSpatial)backend=large?"Metal + CPU":"Metal";
-            renderer+="<br>Spatial filters · "+backend;
+            renderer+=visible.metalSpatial?"<br>Spatial filters · Metal":"<br>Spatial filters · CPU";
         }
         if(p.edit.autoCurve!=AutoCurve::Off)
             renderer+=f.metalAuto?"<br>Auto Curves · Metal + CPU":"<br>Auto Curves · CPU";
@@ -664,14 +651,6 @@ void Window::requestRender() {
     };
     const bool same=previewEdit && p.edit==*previewEdit;
     if(same && matches(preview)) {finishPreview();return;}
-    // Never swap a partial render. The pair is invalidated by a photo,
-    // target, framing or resolution change, and by any other edit.
-    if(!alternateTone.pixels.isNull() && matches(alternateTone) && previewEdit && tonePair(*previewEdit,p.edit)) {
-        std::swap(preview,alternateTone);
-        finishPreview();
-        return;
-    }
-    alternateTone={};
     rendering=true;
     // Immutable, implicitly shared inputs. Drop superseded frames on completion.
     if(p.raw) {
@@ -792,10 +771,6 @@ void Window::keyPressEvent(QKeyEvent *e) {
     if(e->key()==Qt::Key_Escape) {
         keyHeld=mouseHeld=false;compare->setDown(false);pick(false);present();return;
     }
-    if(e->key()==Qt::Key_A || e->key()==Qt::Key_B) {
-        if(!e->isAutoRepeat())findChild<QPushButton *>(e->key()==Qt::Key_A?"toneFilter0":"toneFilter1")->click();
-        return;
-    }
     if(e->key()==Qt::Key_Y) {
         if (!e->isAutoRepeat()) {keyHeld=true;present();}
         return;
@@ -809,7 +784,6 @@ void Window::keyPressEvent(QKeyEvent *e) {
     if(e->key()==Qt::Key_Question) {
         showDialog(this,"Origin 2  ·  "+qApp->applicationVersion(),paragraph(
             "<b>Y</b> &nbsp; Hold to compare &nbsp; · &nbsp; <b>F</b> &nbsp; Filmstrip &nbsp; · &nbsp; <b>← →</b> &nbsp; Photos"
-            "<p><b>A</b> &nbsp; Surface Blur &nbsp; · &nbsp; <b>B</b> &nbsp; Guarded Guided &nbsp; · &nbsp; Shadows &amp; Highlights</p>"
             "<p><b>W</b> &nbsp; White balance picker &nbsp; · &nbsp; <b>H</b> &nbsp; Pan &nbsp; · &nbsp; <b>Esc</b> &nbsp; Cancel</p>"
             "<p><b>"+QKeySequence(Qt::CTRL|Qt::Key_0).toString(QKeySequence::NativeText)+"</b> &nbsp; Fit &nbsp; · &nbsp; "
             "<b>"+QKeySequence(Qt::CTRL|Qt::Key_1).toString(QKeySequence::NativeText)+"</b> &nbsp; 100% &nbsp; · &nbsp; "
@@ -963,93 +937,133 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
         "Supported inputs are Olympus ORF, profiled NEF or Bayer DNG, and integer RGB Linear DNG.\n\n"+bad.mid(0,8).join("\n"));
 }
 
-QJsonObject Window::recipe() const {
-    const auto &p=photos[index];
-    QJsonObject record{{"format","origin-preview-1"},{"source",p.name},{"target",output->currentText()},
-        {"illuminant",p.raw?p.edit.lamp:data.light(p.edit).id},
-        {"settings",p.edit.json()},{"profileEvMode","visible-pre-profile"}};
-    if(p.raw) {
-        record["format"]="origin-raw-1";record["raw"]=p.raw->metadata(p.edit);
-        record["display"]="OpenDRT-1.1.0-Standard-100";
+namespace {
+// Demo gallery items only have pre-rendered assets. Read all available pixels
+// from the chosen asset instead of the scaled viewer copy.
+void saveExample(const QString &source,const QString &name,const Edit &edit,const Catalog &catalog,
+                 int target,const QString &file,const ExportOptions &options) {
+    QJsonObject record{{"format","origin-preview-1"},{"source",name},{"target",target?"Display P3":"sRGB"},
+        {"illuminant",catalog.light(edit).id},{"settings",edit.json()},{"profileEvMode","visible-pre-profile"}};
+    if(options.format==FileFormat::Recipe) {
+        const auto bytes=QJsonDocument(record).toJson();
+        QSaveFile out(file);
+        if(!out.open(QIODevice::WriteOnly) || out.write(bytes)!=bytes.size() || !out.commit())fail(out.errorString());
+        return;
     }
-    if(p.edit.autoCurve!=AutoCurve::Off)record["autoLevels"]=preview.levels.json();
-    record["framing"]=int(p.framing);
-    return record;
+    if(options.format!=FileFormat::Png)fail("The gallery supports PNG and edit recipes.");
+    checkExportRecord(file);
+    QImageReader reader(source);reader.setAutoTransform(true);
+    auto image=reader.read().convertToFormat(QImage::Format_ARGB32);
+    if(image.isNull())fail(reader.errorString());
+    image.setColorSpace(targetSpace(target));
+    auto result=render(image,catalog,edit,target);
+    if(edit.autoCurve!=AutoCurve::Off)record["autoLevels"]=result.levels.json();
+    QSaveFile out(file);
+    if(!out.open(QIODevice::WriteOnly) || !result.pixels.save(&out,"PNG") || !out.commit())
+        fail("Could not write PNG output.");
+    writeExportRecord(file,record);
+}
 }
 
 bool Window::save(const QString &path,bool recipe,QString *error) const {
-    auto fail=[&](const QString &msg){*error=msg;return false;};
-    if(!ready())return fail("Wait for the latest preview to finish.");
-    for (const auto &photo:photos)
-        if(!photo.sample() && QFileInfo(photo.paths.first())==QFileInfo(path))
-            return fail("Choose another filename to preserve your source.");
-    // Keep saved pixels independent of the available GPU. A zoom tile
-    // covers only part of the photograph, so render the full raster too.
-    if(!recipe && (preview.metal || !preview.viewport.area.isEmpty())) {
-        const auto &p=photos[index];
-        *error=fileJob(exportButton,"Developing the whole PNG…",
-            [path,raw=p.raw,e=p.edit,catalog=data,space=target,
-             size=preview.viewport.area.isEmpty()?preview.pixels.size():preview.viewport.raster,
-             record=this->recipe()]{
-                const auto image=raw->renderFit(e,catalog,space,size).pixels;
-                QSaveFile file(path);
-                if(!file.open(QIODevice::WriteOnly))origin::fail(file.errorString());
-                if(!image.save(&file,"PNG"))origin::fail("Could not write PNG data.");
-                if(!file.commit())origin::fail(file.errorString());
-                writeExportRecord(path,record);
-            });
-        return error->isEmpty();
+    ExportOptions options;
+    options.format=recipe?FileFormat::Recipe:FileFormat::Png;
+    *error=exportFiles({index},path,options,target,exportButton);
+    return error->isEmpty();
+}
+
+QString Window::exportSelection(const QString &dest,const ExportOptions &options,int space,QWidget *parent) const {
+    auto ordered=selected.values();
+    std::sort(ordered.begin(),ordered.end());
+    return exportFiles(ordered,dest,options,space,parent?parent:exportButton);
+}
+
+QString Window::exportFiles(const QList<int> &order,const QString &dest,const ExportOptions &options,
+                            int space,QWidget *parent) const {
+    if(!ready() || order.isEmpty() || index<0)return "Wait for the latest preview to finish.";
+    if(space!=0 && space!=1)return "Unknown color space.";
+    const bool batch=order.size()>1;
+    if(batch && !QFileInfo(dest).isDir())return "Choose a destination folder.";
+    if(!batch) {
+        if(QFileInfo(dest).isSymLink())return "Choose a different output path.";
+        for(const auto &p:photos)if(!p.sample() && QFileInfo(p.paths.first())==QFileInfo(dest))
+            return "Choose another filename to preserve your source.";
     }
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly))return fail(file.errorString());
-    if (recipe) {
-        const auto bytes=QJsonDocument(this->recipe()).toJson();
-        if (file.write(bytes)!=bytes.size())return fail(file.errorString());
-    } else if(!preview.pixels.save(&file,"PNG"))return fail("Could not write PNG data.");
-    if (!file.commit())return fail(file.errorString());
-    if(!recipe) {
-        try {writeExportRecord(path,this->recipe());}
-        catch(const std::exception &ex) {return fail(QString::fromUtf8(ex.what()));}
+    struct Item {
+        QString name,path;
+        Edit edit,base;
+        Framing framing;
+        bool example;
+        std::shared_ptr<RawPhoto> loaded;
+    };
+    QList<Item> jobs;
+    for(int n:order) {
+        const auto &p=photos[n];
+        jobs.append(Item{p.name,p.paths[p.sample()?space:0],p.edit,p.base,p.framing,p.sample(),p.raw});
     }
-    return true;
+    std::atomic_int done=0;
+    // Snapshot edits before starting. Only the current RAW is held by the
+    // window. Release every other full-resolution image before opening the next.
+    return fileJob(parent,"Exporting",[jobs,options,batch,dest,space,catalog=allLights,&done]{
+        QStringList failures;
+        for(const auto &job:jobs) {
+            try {
+                const auto file=batch?nextExportPath(dest,job.name,options):dest;
+                if(job.example)saveExample(job.path,job.name,job.edit,catalog,space,file,options);
+                else {
+                    const auto raw=job.loaded?job.loaded:RawPhoto::open(job.path,dataRoot(),job.framing);
+                    if(raw->framing!=job.framing || raw->defaults(catalog)!=job.base)
+                        fail("Source or camera profile changed. Reopen the folder.");
+                    raw->exportImage(file,job.edit,catalog,space,options);
+                }
+            } catch(const std::exception &ex) {
+                failures<<job.name+" — "+QString::fromUtf8(ex.what());
+            }
+            ++done;
+        }
+        if(!failures.isEmpty()) {
+            auto count=QString("%1 of %2 exported.\n\n").arg(jobs.size()-failures.size()).arg(jobs.size());
+            fail((batch?count:QString())+failures.mid(0,8).join("\n"));
+        }
+    },&done,jobs.size());
 }
 
 void Window::exportDialog() {
-    auto *w=new QWidget;
-    auto *v=column(w,12);
-    const auto raw=photos[index].raw;
-    auto *type=new Segments("exportType",raw?QStringList{"16-bit TIFF","Preview PNG","Recipe JSON"}:
-                                           QStringList{"Preview PNG","Recipe JSON"});
-    v->addWidget(type);
-    auto pngSize=preview.viewport.area.isEmpty()?preview.pixels.size():preview.viewport.raster;
-    if(raw) v->addWidget(paragraph(QString("Develop %1 × %2 pixels with OpenDRT 1.1.0 and an embedded %3 profile. "
-        "TIFF uses the selected crop at full resolution. PNG saves the whole image at %4 × %5. Overlays are excluded.")
-        .arg(raw->size().width()).arg(raw->size().height()).arg(output->currentText())
-        .arg(pngSize.width()).arg(pngSize.height())));
-    else v->addWidget(paragraph(QString("Save the edited %1 × %2 %3 preview with its color profile or save this photo’s settings. "
-        "Grid and clipping overlays are excluded.").arg(input.width()).arg(input.height()).arg(output->currentText())));
-    v->addWidget(paragraph("Image exports include a matching .edits.json file."));
-    auto *saveAs=button("save","Save as…");
-    v->addWidget(saveAs);
-    showDialog(this,"Export",w);
-    connect(saveAs,&QPushButton::clicked,w,[this,w,type,raw]{
-        const bool recipe=type->index()==(raw?2:1),tiff=raw && type->index()==0;
-        const QString ext=tiff?".tif":recipe?".json":".png";
-        auto stem=QFileInfo(photos[index].name).completeBaseName()+"-origin";
-        QString file=QFileDialog::getSaveFileName(w,"Save as",stem+ext,tiff?"16-bit TIFF (*.tif *.tiff)":recipe?"Recipe (*.json)":"Preview (*.png)");
-        if(file.isEmpty())return;
-        if(!file.endsWith(ext,Qt::CaseInsensitive) && !(tiff && file.endsWith(".tiff",Qt::CaseInsensitive))) {
-            file+=ext;
-            if(QFileInfo::exists(file)) {QMessageBox::warning(w,"Save as","This filename already exists. Choose a new one.");return;}
+    if(index<0 || !ready() || selected.isEmpty())return;
+    const bool batch=selected.size()>1;
+    const bool raw=std::all_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].rawFile;});
+    auto *dialog=new ExportDialog(this,selected.size(),raw,target,lastExport);
+    connect(dialog->save,&QPushButton::clicked,dialog,[this,dialog,batch]{
+        const auto o=dialog->options();
+        const auto &photo=photos[index];
+        QString start=QSettings().value("exportFolder").toString();
+        if(!QFileInfo(start).isDir())start=photo.sample()?QDir::homePath():QFileInfo(photo.paths.first()).absolutePath();
+        QString dest;
+        if(batch)dest=QFileDialog::getExistingDirectory(dialog,"Export to folder",start);
+        else {
+            const auto suggested=nextExportPath(start,photo.name,o);
+            dest=QFileDialog::getSaveFileName(dialog,"Export",suggested,o.filter());
+            if(dest.isEmpty())return;
+            const auto ext=QFileInfo(dest).suffix().toLower();
+            if("."+ext!=o.suffix() && !(o.format==FileFormat::Tiff && ext=="tiff") &&
+               !(o.format==FileFormat::Jpeg && ext=="jpeg")) {
+                dest+=o.suffix();
+                if(QFileInfo::exists(dest)) {
+                    QMessageBox::warning(dialog,"Export","This filename is already in use.");return;
+                }
+            }
         }
-        QString error;
-        if(tiff) {
-            error=fileJob(w,"Developing the full-resolution TIFF…",[raw,file,e=photos[index].edit,catalog=data,t=target]{
-                raw->exportTiff(file,e,catalog,t);
-            });
-        } else save(file,recipe,&error);
-        if(!error.isEmpty())QMessageBox::warning(w,"Export failed",error);
-        else w->window()->close();
+        if(dest.isEmpty())return;
+        lastExport=o;
+        QSettings().setValue("exportFolder",batch?dest:QFileInfo(dest).absolutePath());
+        const auto error=exportSelection(dest,o,dialog->target(),dialog);
+        if(!error.isEmpty())QMessageBox::warning(dialog,"Export failed",error);
+        else {
+            statusBar()->showMessage(batch?QString("Exported %1 files to %2").arg(selected.size()).arg(dest):
+                                          "Exported "+QFileInfo(dest).fileName(),6000);
+            dialog->accept();
+        }
     });
+    dialog->open();
 }
 } // namespace origin

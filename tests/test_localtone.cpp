@@ -11,18 +11,14 @@ using Plane=std::vector<float>;
 void check(bool ok,const char *why) {if(!ok)fail(why);}
 double smooth(double x) {x=std::clamp(x,0.,1.);return x*x*(3-2*x);}
 
-// Slow definition, independent of production box sums, histogram and cache.
-double reference(const Plane &v,int w,int h,int i,int r,ToneFilter method) {
+// Slow definition, independent of production box sums and cache.
+double reference(const Plane &v,int w,int h,int i,int r) {
     auto window=[&](int j,auto sample){
         double sum=0;
         for(int y=j/w-r;y<=j/w+r;++y)for(int x=j%w-r;x<=j%w+r;++x)
             sum+=sample(std::clamp(y,0,h-1)*w+std::clamp(x,0,w-1));
         return sum/((2*r+1)*(2*r+1));
     };
-    if(method==ToneFilter::Surface) {
-        auto weight=[&](int j){return std::max(0.,1.1-std::abs(double(v[j])-v[i]));};
-        return window(i,[&](int j){return weight(j)*v[j];})/window(i,weight);
-    }
     return window(i,[&](int j){
         double mean=window(j,[&](int k){return v[k];});
         double var=window(j,[&](int k){return (v[k]-mean)*(v[k]-mean);});
@@ -35,10 +31,11 @@ double reference(const Plane &v,int w,int h,int i,int r,ToneFilter method) {
 void masks(const Catalog &c) {
     auto v=c.defaults.values;
     Plane gain;
-    LocalTone(v,ToneFilter::Surface).apply({},1,1,gain);
+    LocalTone(v,ToneFilter::Guarded).apply({},1,1,gain);
     check(gain.empty(),"Neutral edit allocated a gain plane");
     v["shadowAmount"]=.8;v["highlightAmount"]=-.8;
-    for(auto filter:{ToneFilter::Surface,ToneFilter::Guarded}) {
+    {
+        constexpr auto filter=ToneFilter::Guarded;
         for(float level:{-20.f,-10.f,-8.f,-4.f,-2.f,0.f,2.f,4.f,11.f}) {
             gain.clear();
             LocalTone(v,filter).apply({level},1,1,gain);
@@ -81,10 +78,11 @@ void kernels(const Catalog &c) {
         LocalTone(v,filter).apply(ev,w,h,g,target);
         return g;
     };
-    for(auto filter:{ToneFilter::Surface,ToneFilter::Guarded}) {
+    {
+        constexpr auto filter=ToneFilter::Guarded;
         const auto gains=plane(filter,&cache);
         for(int i=0;i<w*h;i+=17) {
-            double s=reference(ev,w,h,i,1,filter),t=reference(ev,w,h,i,3,filter);
+            double s=reference(ev,w,h,i,1),t=reference(ev,w,h,i,3);
             double expected=(.54*smooth(-s/3.1)-.73*smooth(t/4.8))*smooth((ev[i]+10.)/4);
             check(std::abs(std::log2(gains[i])-expected)<2e-6,"Independent masks differ from definition");
         }
@@ -97,21 +95,11 @@ void kernels(const Catalog &c) {
         check(plane(filter)==bright,"Inactive radius affects other zone");
         v["shadowAmount"]=.54;v["shadowRadius"]=.25;
     }
-    const auto a=plane(ToneFilter::Surface,&cache);
-    check(a!=plane(ToneFilter::Guarded,&cache),"A/B switch inactive");
-    check(a==plane(ToneFilter::Surface,&cache),"A changed on round trip");
     ev[2]+=1;
-    check(plane(ToneFilter::Surface,&cache)==plane(ToneFilter::Surface),"Stale guide after edit");
+    check(plane(ToneFilter::Guarded,&cache)==plane(ToneFilter::Guarded),"Stale guide after edit");
     v["shadowRadius"]=v["highlightRadius"]=5;
-    auto large=plane(ToneFilter::Surface,&cache);
-    double peak=0;
-    for(int i=0;i<w*h;i+=7) {
-        double b=reference(ev,w,h,i,20,ToneFilter::Surface);
-        double expected=(.54*smooth(-b/3.1)-.73*smooth(b/4.8))*smooth((ev[i]+10.)/4);
-        peak=std::max(peak,std::abs(std::log2(large[i])-expected));
-    }
-    printf("Large Surface Blur vs direct kernel, peak %.6g EV\n",peak);
-    check(peak<.001,"Large radius Surface Blur mismatch");
+    auto large=plane(ToneFilter::Guarded,&cache);
+    check(large==plane(ToneFilter::Guarded),"Large radius cache mismatch");
 }
 
 void sidecars(const Catalog &c) {
@@ -126,12 +114,17 @@ void sidecars(const Catalog &c) {
     auto tone=SceneTone(e.values,e.toneFilter);
     check(std::abs(std::log2(tone.gain(.18*std::exp2(-2.5)))-.248)<1.e-10 &&
           std::abs(std::log2(tone.gain(.18*4))+.136)<1.e-10,"Legacy rendering changed");
-    for(auto filter:{ToneFilter::Legacy,ToneFilter::Guarded,ToneFilter::Surface}) {
+    for(auto filter:{ToneFilter::Legacy,ToneFilter::Guarded}) {
         e.toneFilter=filter;
         auto read=c.defaults;
         restoreSettings({{"settings",e.json()}},c,read,{});
         check(e==read,"Filter did not round trip");
     }
+    auto old=e.json();
+    old["toneFilter"]="surface";
+    auto migrated=c.defaults;
+    restoreSettings({{"settings",old}},c,migrated,{});
+    check(migrated==e && migrated.json()["toneFilter"]=="guarded","Local mask migration failed");
     for(auto key:{"toneFilter","shadowWidth","highlightRadius","highlightAmount"}) {
         auto broken=e.json();
         broken[key]=-15;

@@ -31,8 +31,8 @@ private:
     LightGrid *swatches;
     QPushButton *lock,*spectrum,*bypass,*picker;
     QMap<QString, SliderRow *> controls;
-    Segments *space,*channel,*toneFilter;
-    QLabel *legacyTone;
+    Segments *space,*channel;
+    QPushButton *legacyTone;
     CurveEditor *curve;
     QLabel *info,*pixel,*endpoints;
     QPushButton *perChannel,*darkLight;

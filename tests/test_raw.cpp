@@ -173,7 +173,9 @@ void checkSpatialExport(RawPhoto &patch,const Profile &p,const Catalog &data) {
     auto check=[&](const QString &name) {
         auto result=patch.render(edit,data,0,true);
         auto dest=tmp.filePath(name+".tif");
-        patch.exportTiff(dest,edit,data,0);
+        ExportOptions options;
+        options.gpu=false;options.zip=false; // Inspect the uncompressed RGB strip.
+        patch.exportImage(dest,edit,data,0,options);
         QFile record(dest+".edits.json");
         require(record.open(QIODevice::ReadOnly) &&
             QJsonDocument::fromJson(record.readAll()).object()["settings"].toObject()==edit.json(),"TIFF edit record");
@@ -193,8 +195,6 @@ void checkSpatialExport(RawPhoto &patch,const Profile &p,const Catalog &data) {
     edit.values["eq055"]=0;
     const auto off=patch.render(edit,data,0,true).pixels;
     edit.values["shadowAmount"]=.7;edit.values["highlightAmount"]=-.8;
-    require(check("surface")!=off,"Surface Blur bypassed");
-    edit.toneFilter=ToneFilter::Guarded;
     require(check("guarded")!=off,"Guarded Guided bypassed");
     edit.values["eq055"]=50;
     check("combined");

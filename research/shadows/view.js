@@ -5,8 +5,6 @@ const methods={
  current:['Origin 0.3','Current four-zone implementation. Shadows raised and Highlights lowered. Blacks and Whites stay at zero.'],
  wide:['Global · 4 stops','A broad exposure mask evaluated on each pixel. No blur or local adaptation.'],
  guided:['Guided · 0.55','The proposed self-guided log Y mask. Local standard deviation 0.55 EV.'],
- surface:['Surface · 0.55','Surface-blur approximation. Samples at least 0.55 EV away have zero weight.'],
- soft:['Surface · 1.10','A wider surface-blur approximation with half weight at a 0.55 EV difference.'],
  fine:['Guided · 0.30','More edge protection with a smaller guided-filter threshold.'],
  adapt:['Guided · guarded','The 0.55 EV filter with reduced smoothing across high-variance windows.']
 };
@@ -18,7 +16,7 @@ const tips={
 };
 const options=Object.entries(methods).map(([id,[name]])=>'<option value="'+id+'">'+name+'</option>').join('');
 $('a').innerHTML=$('b').innerHTML=options;
-$('a').value='current';$('b').value='soft';
+$('a').value='current';$('b').value='adapt';
 const imgURI=bytes=>'data:image/jpeg;base64,'+bytes;
 let num=0,zoom=false,pos=50;
 const split=$('split');

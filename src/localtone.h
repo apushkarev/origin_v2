@@ -5,14 +5,13 @@
 #include <vector>
 
 namespace origin {
-enum class ToneFilter { Surface, Guarded, Legacy };
+enum class ToneFilter { Guarded, Legacy };
 
 // Bound to a single converted frame. Comparing the guide itself also catches
 // changes to post-conversion CAT, exposure, contrast and pivot.
 class ToneCache {
     friend struct LocalTone;
     struct Entry {
-        ToneFilter filter;
         int radius;
         std::vector<float> base;
     };

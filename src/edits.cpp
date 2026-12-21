@@ -90,12 +90,12 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
     if(obj.contains("toneFilter")) {
         const auto filter=obj.value("toneFilter").toString();
         check(filter=="surface" || filter=="guarded" || filter=="legacy");
-        next.toneFilter=filter=="guarded"?ToneFilter::Guarded:
-                        filter=="legacy"?ToneFilter::Legacy:ToneFilter::Surface;
+        // Reuse saved local zone amounts, widths and radii from either 0.8 preset.
+        next.toneFilter=filter=="legacy"?ToneFilter::Legacy:ToneFilter::Guarded;
     } else {
         // Older grades used fixed zones and a -100..100 scale. Preserve their
         // exact gain until the photographer explicitly selects a local filter.
-        next.toneFilter=ToneFilter::Surface;
+        next.toneFilter=ToneFilter::Guarded;
         for(const auto &key:{QString("shadow"),QString("highlight")}) {
             auto old=obj.value(key+"s");
             if(old.isUndefined())continue;
@@ -139,14 +139,20 @@ QJsonObject writeSidecar(const QString &source,const Edit &edit,Framing crop,con
     return record;
 }
 
-void writeExportRecord(const QString &output,QJsonObject record) {
+void checkExportRecord(const QString &output) {
     auto path=output+".edits.json";
     auto filename=QFileInfo(output).fileName();
     if(QFileInfo::exists(path) || QFileInfo(path).isSymLink()) {
         auto previous=readObject(path);
         if(previous["exportedImage"]!=filename || previous["exportRecord"]!="origin-export-1")
-            fail("Image saved. An unrelated JSON file already exists at "+path);
+            fail("An unrelated JSON file already exists at "+path);
     }
+}
+
+void writeExportRecord(const QString &output,QJsonObject record) {
+    checkExportRecord(output);
+    auto path=output+".edits.json";
+    auto filename=QFileInfo(output).fileName();
     record["exportedImage"]=filename;record["exportRecord"]="origin-export-1";
     store(path,record);
 }

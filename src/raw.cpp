@@ -407,6 +407,12 @@ std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root
         fallback->camera=r.matrixCamera;fallback->id=matrixLabel(id);
         fallback->revision=id.dng_version?"ColorMatrix":QString::fromLatin1(LibRaw::version());
         r.profile=fallback;r.scale=2;
+        // Origin LinearRaw already includes the conversion gain. Recover only
+        // the power-of-two headroom reserved when encoding its XYZ samples.
+        if(r.linear && brand=="ORIGIN" && model=="XYZ D50") {
+            const double ev=color.dng_levels.baseline_exposure;
+            if(ev>=0 && ev<=30)r.scale=std::exp2(ev);
+        }
         return result;
     }
     r.scale=2;

@@ -35,7 +35,7 @@ struct Edit {
     bool matrixOnly() const {return lamp=="Embedded DNG" || lamp=="LibRaw matrix";}
     bool setNeutral(double r,double g,double b);
     AutoCurve autoCurve = AutoCurve::Off;
-    ToneFilter toneFilter = ToneFilter::Surface;
+    ToneFilter toneFilter = ToneFilter::Guarded;
     bool locked = false, cat = true;
     std::array<std::array<Curve, 4>, 2> curves;
     bool operator==(const Edit &) const = default;

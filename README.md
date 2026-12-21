@@ -4,19 +4,18 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.8.0) or use `--version`. **Open**, **Open Folder**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped. TIFF and PNG export remain available.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.9.0) or use `--version`. **Open**, **Open Folder**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or choose **Open Folder**. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. **Open Folder**, dropping one folder or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
 1. **Conversion Settings** starts with **As shot** white balance and **Measured daylight → Sun** for all four supplied cameras. Changing Scene light selects the color transform. As shot keeps the camera’s green-normalized gains. **Follow source** explicitly links the gains to the chosen illuminant. To reproduce DSC_9435, choose **Honeycomb 4690 K** with **Follow source**. Planckian CCT snaps to the available anchors. Click the Kelvin readout for the spectrum.
 2. **Profile EV** scales balanced input before the camera profile. Its effect stays visible. **Scene tone → Exposure** changes brightness independently after the optional post-conversion CAT. For a capture one stop low, try Profile EV +1 with Exposure at 0. Click a setting name for help, drag it to adjust, type values or double-click a slider to reset.
 3. **Fit** renders in linear light at the physical size of the photo in the viewer, including Retina scaling, up to the camera resolution. Zooming develops the visible region with a small margin. **100%** maps one source pixel to one physical display pixel. **50%** maps two source pixels across each display pixel. Pan to reuse the overlap. Open **Info** and move over the image to inspect camera RGB, calibration, profile revision and clipping. The Scene and Display scope switches are independent of the curve editor.
-4. **Export** offers a full-resolution 16-bit RGB TIFF with an embedded sRGB or Display P3 profile, an 8-bit PNG of the whole image at the current preview scale (up to native resolution), or a JSON recipe with the RAW fingerprint, gains, profile revisions and adjustments. Display overlays are excluded. TIFF uses the selected framing at full resolution. The two example renders in `build/examples` include JSON diagnostics.
+4. **[Export](#export)** uses the entire selected crop at native resolution. Select several photos in the filmstrip to export them to a folder in one pass.
 5. Right-click a thumbnail and choose **Copy Edits**. Select the first destination, then Command-click additional photos or Shift-click a range. Right-click a selected thumbnail and choose **Paste Edits**. Each destination keeps its camera, calibration, framing and independent undo history. The current edit and framing persist across launches. Undo and redo history live only in the current session.
 
 | Shortcut | Action |
 |---|---|
-| A / B | Switch between Surface Blur and Guarded Guided with all six settings held fixed |
 | Hold Y or Compare | Original development and its scopes, release to return |
 | F, ←, → | Toggle filmstrip, previous and next photo |
 | W, H, Escape | Sample camera white balance, pan, cancel |
@@ -53,13 +52,34 @@ When a matching SSF becomes available, Origin restores a validated matrix-based 
 
 Existing **Follow source** edits retain that choice. Select **As shot** to change just WB. **Reset Conversion Settings** also restores the default lamp, recovery and Profile EV, and clears the stored sample. Older sidecars retain their Y contrast and other edits. The new RGB contrast and all six EQ bands start at zero when opening a grade from before 0.3.0.
 
-An image export also writes a record such as `DSC_5630-origin.tif.edits.json`. This describes the baked adjustments and display target. Manual Recipe JSON and export records are for reference. Direct import of these standalone records is still pending. Command-line TIFF jobs use their explicit options independently of source edits.
+An image export also writes a record such as `DSC_5630-origin.tif.edits.json`. This describes the baked adjustments and display target. Manual Recipe JSON and export records are for reference. Direct import of these standalone records is still pending. Command-line exports use their explicit options independently of source edits.
+
+## Export
+
+Click **Export** for one photo. Command-click individual thumbnails or Shift-click a range to export a selection. Choose a folder for a batch. Origin takes the current edits and crop of each photo in filmstrip order. It adds `-origin` to each name and appends `-2`, `-3` and so on to avoid collisions. It reports any failures together. A zoomed view, clipping overlay, grid or held Compare button never changes the exported extent or settings.
+
+| Format | Choices |
+| --- | --- |
+| TIFF | 8 or 16 bits per channel, uncompressed or ZIP. Defaults to 16-bit with ZIP compression. |
+| JPEG | Quality 1–100, 4:4:4, 4:2:2 or 4:2:0 subsampling and a Progressive checkbox. Defaults to quality 95, 4:4:4 and baseline encoding. |
+| JPEG XL | 16-bit input. Lossless or lossy with distance 0.1–10 and effort 1–9. Smaller distances favor fidelity. Higher effort spends more time encoding. Defaults to lossless and effort 7. |
+| Linear DNG | 16-bit XYZ D50, upright with the selected crop, full-size LinearRaw subimage and separate thumbnail. |
+| PNG | 8 bits per channel at native size. |
+| Recipe JSON | Source identity, settings, framing and profile details. |
+
+For rendered RGB output, select **sRGB** or **Display P3**. Origin applies the complete grade, OpenDRT and display curves, and embeds the color profile. The examples in `--gallery` support PNG and JSON only.
+
+**Linear DNG** includes demosaicing, selected recovery, camera WB, Profile EV, conversion tint, NN-B and the JzAzBz LUT. For matrix-only files, the embedded conversion takes the place of the camera profile. The branch ends at XYZ D50 before creative CAT, scene exposure, tone, local adjustments, saturation, EQ, curves and OpenDRT. Origin opens its exports via the XYZ matrix to avoid applying the SSF twice. The companion JSON distinguishes the applied settings from the full source grade.
+
+**Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. It writes 8-bit or 16-bit RGB directly from the floating-point grade. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. LibRaw decoding, DNG range packing, file compression and disk writes stay on CPU. Check `renderer` in the export record.
+
+See [file layout, tests and codec setup](research/preview/export.md).
 
 ## Scene tone and color
 
 ### Shadows & Highlights
 
-In **Adjust → Shadows & Highlights**, choose **A · Surface Blur** or **B · Guarded Guided**. Press **A** or **B** while viewing the image to switch with the same settings. Both Amounts start at zero. To compare the [study](build/research/shadows-highlights.html) settings, try **+0.80 EV** for Shadows and **−0.80 EV** for Highlights. Keep both widths at 4 EV and both radii at 1%. Check a skyline, a shaded face or the edge of a reflection at 100%. Hold **Y** for the original development.
+In **Adjust → Shadows & Highlights**, adjust each region independently. Both amounts start at zero.
 
 | Independent control for each region | Range | Default | Effect |
 |---|---|---|---|
@@ -67,13 +87,13 @@ In **Adjust → Shadows & Highlights**, choose **A · Surface Blur** or **B · G
 | Tonal Width | 2 to 8 EV | 4 EV | Distance from 18% gray to full strength. At 4 EV, a region 2 stops from gray receives half the adjustment. Increase the width to protect more midtones. |
 | Radius | 0.10% to 5% | 1% | Neighborhood radius as a percentage of the longer image dimension, rounded to at least one pixel. On a 6000-pixel image, 1% gives 60 pixels. |
 
-Each region has a reset button. The section reset also selects A. The two filters share your slider settings. After the first render of each, switching can reuse both complete previews including their scopes. Changing a setting, source, display target or preview resolution clears that pair.
+Each region has a reset button. Resetting the section restores both regions. Existing Surface Blur edits retain all six settings and now use Guarded Guided. Their appearance can change slightly.
 
-[Local tone](src/localtone.cpp) builds masks from log₂ luminance after post-conversion CAT, exposure and both contrasts. **Surface Blur** weights neighbors down to zero at a 1.10 EV difference. **Guarded Guided** uses a self-guided linear fit with a 0.55 EV threshold and less smoothing near strong edges. Both apply one gain to linear RGB, taper the adjustment between −6 and −10 EV to protect black, and leave the upper end open. **Recovery** acts separately on clipped sensor channels.
+[Local tone](src/localtone.cpp) builds masks from log₂ luminance after post-conversion CAT, exposure and both contrasts. **Guarded Guided** uses a self-guided linear fit with a 0.55 EV threshold and less smoothing near strong edges. It applies one gain to linear RGB, tapers the adjustment between −6 and −10 EV to protect black and leaves the upper end open. **Recovery** acts separately on clipped sensor channels.
 
-Fit estimates the effect at preview resolution. The 100% view and TIFF export use the full-resolution image. Surface Blur can take longer at large radii. Above 16 pixels it uses a sliding histogram with a small approximation at the range kernel’s three corners. See [implementation checks](research/shadows/README.md).
+Fit estimates the effect at preview resolution. The 100% view and rendered exports use the full-resolution image.
 
-Older sidecars with nonzero Shadows or Highlights reopen with their [fixed zones](tone-zones.html) and an inspector notice. Select A or B to carry those peak amounts into the local controls. Undo restores the earlier method. Origin saves the method and both sets of controls in source sidecars and export records.
+Older sidecars with nonzero Shadows or Highlights reopen with their [fixed zones](tone-zones.html) and an inspector notice. Click **Convert fixed zones to local masks** to carry those peak amounts into the local controls. Undo restores the earlier method. Origin saves the method and both sets of controls in source sidecars and export records.
 
 ### Other scene controls
 
@@ -92,7 +112,7 @@ Expand **Adjust → Curves**. The two buttons above the manual controls work in 
 
 The readout shows the input RGB values on a 0–255 scale. For analysis, Origin uses 4096 bins and a fixed whole-photo sample at one quarter of each native dimension for photos over 2048 pixels on the long edge. Smaller images use native resolution. Channels spanning less than 1% pass through unchanged. These are Origin's implementations of [Adobe's documented modes](https://helpx.adobe.com/nz/photoshop/using/making-quick-tonal-adjustments.html), using the [0.1% convention](https://helpx.adobe.com/photoshop/desktop/adjust-color/color-corrections/apply-auto-tone-auto-contrast-and-auto-color.html). There is no separate midpoint neutralization.
 
-Scene edits, framing and display target can change the levels. Pan, zoom, window size and manual Display curves leave them fixed. Display scopes, preview and TIFF include the result. The sidecar saves the mode. An active correction also records normalized endpoints in the export JSON. Pasting an edit recalculates them from the destination photo. Older edits open with Auto Curves off.
+Scene edits, framing and display target can change the levels. Pan, zoom, window size and manual Display curves leave them fixed. Display scopes, preview and rendered RGB exports include the result. The sidecar saves the mode. An active correction also records normalized endpoints in the export JSON. Pasting an edit recalculates them from the destination photo. Older edits open with Auto Curves off.
 
 ## Preview performance
 
@@ -102,9 +122,9 @@ On macOS, check **Info → Preview renderer** while viewing a RAW.
 - **Metal · scene and display** means the CPU supplied linear AP1. Both Metal paths reuse AP1 for post-conversion edits, apply spatial gains, OpenDRT and automatic and manual curves, and return scope samples. This covers Fit, zoom, newly exposed strips and Compare.
 - **CPU** is the reference renderer. Origin uses it automatically if the display pass cannot run. A camera pass failure can still leave scene and display processing on Metal.
 
-**Reconstruction** identifies the processor used for sensor normalization, demosaicing, recovery and resampling. **Spatial filters** and **Auto Curves** appear when active. Guarded Guided and all six frequency bands can run on Metal. Surface Blur uses Metal through a radius of 16 preview pixels. If either active radius is larger, both Surface Blur masks use the CPU while the equalizer can still use Metal. Radius depends on zoom, so this readout can change when you zoom in.
+**Reconstruction** identifies the processor used for sensor normalization, demosaicing, recovery and resampling. **Spatial filters** and **Auto Curves** appear when active. Guarded Guided and all six frequency bands can run on Metal.
 
-Histogram, waveform and vectorscope share the Metal overview samples. Auto Curves uses Metal to locate the darkest and lightest pixels and the CPU to check their exact colors. When spatial edits are active, the CPU also prepares the whole-photo analysis grid. LibRaw decoding and PNG and TIFF exports stay on CPU.
+Histogram, waveform and vectorscope share the Metal overview samples. Auto Curves uses Metal to locate the darkest and lightest pixels and the CPU to check their exact colors. When spatial edits are active, the CPU also prepares the whole-photo analysis grid. LibRaw decoding stays on CPU. The Export dialog has its own processor choice.
 
 To compare previews against the CPU reference, launch from the project folder.
 
@@ -114,7 +134,7 @@ To compare previews against the CPU reference, launch from the project folder.
 
 The override lasts for that launch. The waveform has a separate switch. See [stages 3–5, timings and individual CPU switches](research/preview/pipeline.md), [camera conversion](research/preview/camera.md) and [scene and display](research/preview/metal.md).
 
-The [viewport and Metal study](research/preview/README.md) measures first zoom, a pan and both Shadows & Highlights filters on one D3500 NEF. The whole-photo preview stays visible while zoom detail arrives. Changing an edit updates this overview for scopes. At a fixed zoom and grade, panning reuses the previous rectangle and computes exposed strips with extra context for local corrections. PNG export at a zoomed scale explicitly builds the whole image for that file. TIFF always uses the full crop. The optional local-tone Metal experiments remain separate from the app.
+The [viewport and Metal study](research/preview/README.md) measures first zoom, a pan and the original Shadows & Highlights experiments on one D3500 NEF. The whole-photo preview stays visible while zoom detail arrives. Changing an edit updates this overview for scopes. At a fixed zoom and grade, panning reuses the previous rectangle and computes exposed strips with extra context for local corrections. Exports always use the full crop at native size. The optional local-tone Metal experiments remain separate from the app.
 
 ## White balance, highlights and scopes
 
@@ -157,10 +177,14 @@ src="$HOME/Documents/_profile_works/2026.12.17 ND3500 REV 1/src"
 "$app" --wb source --lamp Honeycomb-4690 --p3 --tiff /tmp/chart-p3.tif "$src/dng/DSC_9435.dng" > /tmp/chart-p3.json
 "$app" --lamp D50 --profile-ev 0 --exposure 0 --tiff /tmp/chart-nef.tif "$src/nef/DSC_9435.NEF"
 "$app" --crop camera --recovery Guided --tiff /tmp/5630.tif "$HOME/Documents/_buffer/D3500_test/sel/_ldng/DSC_5630.dng"
-"$app" --snapshot /tmp/origin-window.png
+"$app" --export /tmp/chart-8.tif --bits 8 --zip "$src/dng/DSC_9435.dng"
+"$app" --export /tmp/chart.jpg --quality 95 --subsampling 444 --progressive "$src/dng/DSC_9435.dng"
+"$app" --export /tmp/chart.jxl --distance 1 --effort 7 "$src/dng/DSC_9435.dng"
+"$app" --export /tmp/chart-xyz.dng --profile-ev 0.25 "$src/dng/DSC_9435.dng"
+"$app" --snapshot /tmp/origin-window.png"
 ```
 
-CLI TIFF export requires a new output path. WB defaults to `--wb shot` even with `--lamp`. Use `--wb source` to follow the selected light. Use `--crop camera|full|3:2|4:3` and `--recovery Off|Conservative|Guided`. The optional [Python verification](tests/verify_tiff.py) runs with the existing SSF Works environment. Neither Python nor the profile solver is needed at runtime.
+CLI export requires a new output path. Use `--no-zip` for uncompressed TIFF, omit `--distance` for lossless JPEG XL, and add `--cpu-export` for the CPU renderer. WB defaults to `--wb shot` even with `--lamp`. Use `--wb source` to follow the selected light. Use `--crop camera|full|3:2|4:3` and `--recovery Off|Conservative|Guided`. The optional [Python verification](tests/verify_tiff.py) runs with the existing SSF Works environment. Neither Python nor the profile solver is needed at runtime.
 
 ```sh
 ../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart.tif
@@ -170,6 +194,8 @@ CLI TIFF export requires a new output path. WB defaults to `--wb shot` even with
 Both outputs matched the independent decoder, SSF Works and Trichromate reference calculations within one 16-bit code at the 864 sampled sites per image. [reference.py](tests/reference.py) regenerates the committed CSV fixtures and calibration record from the adjacent projects and the original captures. It first checks that the supplemental D50 matches the installed package. These checks establish numerical parity. Physical color accuracy depends on the capture light, chart and calibration.
 
 ## Build on macOS
+
+For JPEG and ZIP use libjpeg-turbo with the TurboJPEG 3.1 ICC API and zlib. To enable JPEG XL on a fresh checkout, see [codec setup](research/preview/export.md#build). The installed app includes the encoders.
 
 Use CMake 3.22+, a C++20 compiler, Qt 6.6+ Widgets, Concurrent and Test, and LibRaw 0.22. This build used Qt 6.11.1 and the adjacent LibRaw source at revision `a4a4a0a2fa29b5f5fd19c9fbb0e198b8e77b0d5a`. CMake reads its source list without changing that checkout. Set `LIBRAW_SOURCE_DIR` if needed. The optional `ORIGIN_D3500_DIR` enables the integration tests with both original files. Add `-DORIGIN_TEST_FOLDER="$HOME/Documents/_buffer/D3500_test/sel"` for the DSC_5630 folder and its `_ldng` files. Set `ORIGIN_OS1_DIR` to the Session 4 OS1 source directory for the three Stylus files and mixed-camera tests. Set `ORIGIN_OLYMPUS_FOLDER` to a directory of Stylus 1 ORFs with matching `_ldng` files for the paired render and filmstrip checks. Set `ORIGIN_XZ2_TEST` to an XZ-2 ORF to check the GUI and `ORIGIN_XZ2_DIR` to the December 17 studio `src` folder to test the ORF, equivalent Bayer DNG and a temporary profile-free library.
 
@@ -184,4 +210,4 @@ open "build/dev/Origin 2.app"
 
 ## Scope of this build
 
-Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, Metal support for large-radius Surface Blur, linear DNG and AP1/ACEScct master exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.
+Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, and AP1/ACEScct master exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.

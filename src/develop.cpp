@@ -3,7 +3,8 @@
 #include "edits.h"
 #include "display.h"
 #include <QColorSpace>
-#include <QDataStream>
+#include <QJsonDocument>
+#include <limits>
 #include <QFileInfo>
 #include <QDebug>
 #include <QJsonArray>
@@ -65,8 +66,9 @@ struct CameraTransform {
     Vec wb,multiplier;
     Matrix tint=identity;
     Recovery recovery=Recovery::Off;
-    CameraTransform(const RawPhoto &r,const Edit &e,const Catalog &catalog)
-        :raw(r),wb(r.gains(e)),multiplier(wb*(r.scale*std::exp2(e.values["place"]))) {
+    bool xyz;
+    CameraTransform(const RawPhoto &r,const Edit &e,const Catalog &catalog,bool dng=false)
+        :raw(r),wb(r.gains(e)),multiplier(wb*(r.scale*std::exp2(e.values["place"]))),xyz(dng) {
         if(e.camera!=raw.profile->camera)fail("Wrong camera profile for this RAW.");
         if(e.recovery=="Conservative")recovery=Recovery::Conservative;
         else if(e.recovery=="Guided")recovery=Recovery::Guided;
@@ -75,8 +77,8 @@ struct CameraTransform {
             if(e.wb=="Follow source" || e.lamp!=r.profile->id)fail("Matrix conversion requires As shot or Sampled WB.");
             Vec source=r.cameraToXYZ*Vec{1/wb.x,1,1/wb.z};
             if(!(std::min({source.x,source.y,source.z})>0))fail("Invalid camera white point.");
-            Matrix cat=adapt(identity,source*(1/source.y),ap1xyz*Vec{1,1,1});
-            Matrix toAP1=ap1xyz.inverse();
+            Matrix cat=adapt(identity,source*(1/source.y),xyz?Vec{.96422,1,.82521}:ap1xyz*Vec{1,1,1});
+            Matrix toAP1=xyz?identity:ap1xyz.inverse();
             auto column=[&](Vec v){return toAP1*(cat*(r.cameraToXYZ*v));};
             Vec a=column({1,0,0}),b=column({0,1,0}),c=column({0,0,1});
             tint={{a.x,b.x,c.x},{a.y,b.y,c.y},{a.z,b.z,c.z}};
@@ -98,7 +100,8 @@ struct CameraTransform {
     ScenePixel operator()(Vec sensor,bool &extended) const {
         extended=false;
         Vec rgb=tint*(sensor*multiplier);
-        return ScenePixel(lamp?lamp->ap1(rgb,&extended):rgb);
+        if(!lamp)return ScenePixel(rgb);
+        return ScenePixel(xyz?lamp->xyz(rgb,&extended):lamp->ap1(rgb,&extended));
     }
 };
 
@@ -126,7 +129,7 @@ struct Output {
         for(int k=0;k<2;++k)for(int c=0;c<3;++c)
             active[k][c]=edit.curves[k][0]!=line || edit.curves[k][c+1]!=line;
     }
-    std::vector<float> detail(const SceneBuffer &scene,bool withEQ=true) const;
+    std::vector<float> detail(const SceneBuffer &scene) const;
     bool preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
                  QImage &image,QPoint dest,int sx=0,int sy=0,Frame *overview=nullptr) const;
     Vec scene(ScenePixel clean,float local=1) const {
@@ -219,8 +222,10 @@ struct SceneBuffer {
     mutable std::shared_ptr<MetalInput> metal;
 #endif
     double extended=0;
-    SceneBuffer(const RawPhoto &raw,const CameraTransform &convert,InputKey k,const SceneBuffer *previous)
-        :key(k),width(k.area.width()),height(k.area.height()) {
+    int firstRow,rowCount;
+    SceneBuffer(const RawPhoto &raw,const CameraTransform &convert,InputKey k,const SceneBuffer *previous,
+                int first=0,int count=0)
+        :key(k),width(k.area.width()),height(k.area.height()),firstRow(first),rowCount(count?count:height) {
         const size_t n=size_t(width)*height;
 #ifdef Q_OS_MACOS
         if(k.cameraPass) {
@@ -240,7 +245,8 @@ struct SceneBuffer {
                 }
             }
             if(sensor.buffer) {
-                auto ap1=cameraToAP1(sensor,convert.lamp,convert.multiplier,convert.tint,extended);
+                auto ap1=cameraToLinear(sensor,convert.lamp,convert.multiplier,convert.tint,extended,
+                                         convert.xyz,firstRow*width,rowCount*width);
                 if(ap1.buffer) {
                     if(qEnvironmentVariableIsSet("ORIGIN_PREVIEW_TRACE"))
                         qInfo()<<"Metal camera"<<k.lamp<<k.area.size()<<(reuse?"cached RGB":"sampled RGB");
@@ -339,9 +345,9 @@ struct SceneBuffer {
                 }
                 line[x]=hit?255:0;
             }
-            count+=tally;
+            if(y>=firstRow && y<firstRow+rowCount)count+=tally;
         });
-        extended=double(count)/(width*height);
+        extended=double(count)/(width*rowCount);
     }
 };
 bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
@@ -351,14 +357,9 @@ bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
     std::shared_ptr<MetalInput> gpuGains;
     if(spatial()) {
         const int length=std::max(scene.key.raster.width(),scene.key.raster.height());
-        const bool largeSurface=localTone.method==ToneFilter::Surface && localTone.padding(length)>16;
-        if(scene.metalCamera && !qEnvironmentVariableIsSet("ORIGIN_SPATIAL_CPU") &&
-           (!largeSurface || equalizer.enabled)) {
-            if(largeSurface)gains=detail(scene,false);
-            gpuGains=spatialMetal(scene.metal,scene.width,scene.height,length,correction,tone,localTone,equalizer,gains);
-        }
+        if(scene.metalCamera && !qEnvironmentVariableIsSet("ORIGIN_SPATIAL_CPU"))
+            gpuGains=spatialMetal(scene.metal,scene.width,scene.height,length,correction,tone,localTone,equalizer);
         if(!gpuGains)gains=detail(scene);
-        else gains.clear();
         metalSpatial=bool(gpuGains);
     }
     const PreviewPass pass{scene.clean,gains,gpuGains,scene.width,area,edit,tone,correction,levels,
@@ -369,9 +370,9 @@ bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
 #endif
 }
 
-std::vector<float> Output::detail(const SceneBuffer &scene,bool withEQ) const {
+std::vector<float> Output::detail(const SceneBuffer &scene) const {
     if(!spatial())return {};
-    std::vector<float> y(withEQ && equalizer.enabled?scene.clean.size():0);
+    std::vector<float> y(equalizer.enabled?scene.clean.size():0);
     std::vector<float> stops(localTone.enabled()?scene.clean.size():0);
     rows(scene.height,[&](int row){
         for(int x=0;x<scene.width;++x) {
@@ -617,74 +618,134 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
     frame.viewport=view;
 }
 
-namespace {
-// Classic little-endian TIFF, one uncompressed RGB strip. Generate the strip in
-// bounded row groups so exporting does not allocate a second full scene buffer.
-QByteArray tiffHeader(int width,int height,int target) {
-    const auto icc=targetSpace(target).iccProfile();
-    if (icc.isEmpty())fail("The target ICC profile is unavailable.");
-    QByteArray bytes;
-    QDataStream out(&bytes,QIODevice::WriteOnly);
-    out.setByteOrder(QDataStream::LittleEndian);
-    constexpr int tags=12;
-    constexpr quint32 bits=8+2+12*tags+4,profile=bits+6;
-    quint32 start=(profile+icc.size()+3)&~3u;
-    out<<quint16(0x4949)<<quint16(42)<<quint32(8)<<quint16(tags);
-    auto tag=[&](quint16 id,quint16 type,quint32 count,quint32 value){out<<id<<type<<count<<value;};
-    tag(256,4,1,width);tag(257,4,1,height);tag(258,3,3,bits);
-    tag(259,3,1,1);tag(262,3,1,2);tag(273,4,1,start);tag(274,3,1,1);
-    tag(277,3,1,3);tag(278,4,1,height);tag(279,4,1,width*height*6);tag(284,3,1,1);
-    tag(34675,7,icc.size(),profile);
-    out<<quint32(0)<<quint16(16)<<quint16(16)<<quint16(16);
-    bytes+=icc;
-    while (bytes.size()<start)bytes+='\0';
-    return bytes;
-}
-}
-QJsonObject RawPhoto::exportTiff(const QString &dest,const Edit &edit,const Catalog &catalog,int target) const {
-    if(QFileInfo(dest)==QFileInfo(path))fail("Choose a different path to protect the RAW file.");
-    const CameraTransform convert(*this,edit,catalog);
-    Output output(edit,catalog,target);
-    output.levels=autoLevels(edit,catalog,target);
-    const int w=size().width(),h=size().height();
-    QSaveFile file(dest);
-    if(!file.open(QIODevice::WriteOnly))fail(file.errorString());
-    const auto header=tiffHeader(w,h,target);
-    if(file.write(header)!=header.size())fail(file.errorString());
-    // Spatial corrections need a full image. Use the same buffer and scale
-    // as 100% preview, keeping the streaming path for non-spatial edits.
-    auto spatial=output.spatial()?sceneBuffer(edit,catalog,size()):nullptr;
-    auto gains=spatial?output.detail(*spatial):std::vector<float>{};
-    constexpr int batch=256;
-    QByteArray block(qsizetype(w)*6*batch,Qt::Uninitialized);
-    std::atomic_int extended=0;
-    for(int top=0;top<h;top+=batch) {
-        const int lines=std::min(batch,h-top);
-        auto *start=block.data();
-        rows(lines,[&](int dy){
-            auto *dst=start+w*6*dy;
-            int tally=0;
-            for(int x=0;x<w;++x) {
-                bool used=false,hit=false;
-                int i=(top+dy)*w+x;
-                ScenePixel clean=spatial?spatial->clean[i]:convert(convert.read(x,top+dy,hit),used);
-                tally+=used;
-                auto rgb=output.display(output.scene(clean,spatial?gains[i]:1));
-                for(int c=0;c<3;++c)qToLittleEndian<quint16>(qRound(rgb[c]*65535),dst+6*x+2*c);
-            }
-            extended+=tally;
-        });
-        if(file.write(start,w*6*lines)!=w*6*lines)fail(file.errorString());
-    }
-    if(!file.commit())fail(file.errorString());
+// Use full-width strips in native coordinates. Both processors use the same
+// border support and EQ phase as a 100% view, independent of its position.
+QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &edit,const Catalog &catalog,
+                                  int target,const ExportOptions &options) const {
+    options.validate();
+    if(QFileInfo(dest)==QFileInfo(path) || QFileInfo(dest).isSymLink())
+        fail("Choose a different path to protect the source.");
+    const bool xyz=options.format==FileFormat::Dng;
+    const bool recipe=options.format==FileFormat::Recipe;
+    if(xyz && QFileInfo::exists(dest))fail("Choose a new DNG filename to protect existing RAW files.");
+    if(!recipe)checkExportRecord(dest);
+    const int w=size().width(),h=size().height(),bits=options.bits();
+    const qsizetype n=qsizetype(w)*h;
+    if(n<=0 || n>std::numeric_limits<int>::max())fail("Image dimensions exceed the export limit.");
     auto report=metadata(edit);
-    report["width"]=w;report["height"]=h;report["bits"]=16;
-    report["rangeExtensionFraction"]=spatial?spatial->extended:double(extended)/(w*h);
-    if(edit.autoCurve!=AutoCurve::Off)report["autoLevels"]=output.levels.json();
-    report["target"]=target?"Display P3":"sRGB";report["settings"]=edit.json();
+    report["width"]=w;report["height"]=h;
     report["source"]=QFileInfo(path).fileName();
     report["framing"]=int(framing);
+    report["target"]=xyz?"XYZ D50":target?"Display P3":"sRGB";
+    report["settings"]=edit.json();
+    const CameraTransform convert(*this,edit,catalog,xyz);
+    Output output(edit,catalog,target);
+    bool gpu=options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU");
+#ifndef Q_OS_MACOS
+    gpu=false;
+#endif
+    bool gpuAnalysis=false;
+    if(!xyz && edit.autoCurve!=AutoCurve::Off) {
+        output.levels=autoLevels(edit,catalog,target,gpu && !recipe?&gpuAnalysis:nullptr);
+        report["autoLevels"]=output.levels.json();
+    }
+    if(recipe) {
+        QJsonObject settings{{"format","origin-raw-1"},{"source",report["source"]},{"target",report["target"]},
+          {"raw",metadata(edit)},{"illuminant",edit.lamp},{"profileEvMode","visible-pre-profile"},
+          {"settings",edit.json()},{"display","OpenDRT-1.1.0-Standard-100"},{"framing",int(framing)}};
+        if(edit.autoCurve!=AutoCurve::Off)settings["autoLevels"]=output.levels.json();
+        const auto bytes=QJsonDocument(settings).toJson();
+        QSaveFile out(dest);
+        if(!out.open(QIODevice::WriteOnly) || out.write(bytes)!=bytes.size() || !out.commit())fail(out.errorString());
+        return settings;
+    }
+    std::vector<ScenePixel> linear(xyz?n:0);
+    QByteArray pixels(xyz?0:n*3*(bits/8),Qt::Uninitialized);
+    const int length=std::max(w,h);
+    const bool spatial=!xyz && output.spatial();
+    const int stride=spatial?output.equalizer.alignment(length):1;
+    const int pad=spatial?std::max(output.localTone.padding(length),3*(stride-1)):0;
+    const int batch=std::max(512,2*pad);
+    double extended=0;
+    auto renderStrips=[&](bool metal) {
+        extended=0;
+        for(int top=0;top<h;top+=batch) {
+            const int rowsOut=std::min(batch,h-top);
+            const int y0=std::max(0,top-pad)/stride*stride;
+            const QRect area(0,y0,w,std::min(h,top+rowsOut+pad)-y0);
+            const QRect part(0,top-y0,w,rowsOut);
+            const InputKey key{edit.lamp,convert.wb,edit.values["place"],edit.values["rawTint"],
+                               size(),area,convert.recovery,metal};
+            // Export strips do not evict the active preview. Protect the one
+            // shared sensor upload against concurrent preview work.
+            auto strip=[&]{
+                QMutexLocker guard(&cacheLock);
+                return SceneBuffer(*this,convert,key,nullptr,part.top(),rowsOut);
+            }();
+            if(metal && (!strip.metalCamera || !strip.metalSensor))return false;
+            extended+=strip.extended*rowsOut;
+            if(xyz) {
+                std::copy(strip.clean.begin(),strip.clean.end(),linear.begin()+qsizetype(top)*w);
+                continue;
+            }
+            auto *dst=reinterpret_cast<uchar *>(pixels.data())+qsizetype(top)*w*3*(bits/8);
+#ifdef Q_OS_MACOS
+            if(metal) {
+                std::shared_ptr<MetalInput> gains;
+                if(spatial) {
+                    gains=spatialMetal(strip.metal,w,area.height(),length,output.correction,
+                                       output.tone,output.localTone,output.equalizer);
+                    if(!gains)return false;
+                }
+                PreviewPass pass{strip.clean,{},gains,w,part,edit,output.tone,output.correction,
+                                 output.levels,target,0,0,nullptr};
+                if(!exportMetal(strip.metal,pass,bits,dst))return false;
+                continue;
+            }
+#endif
+            const auto gains=output.detail(strip);
+            rows(rowsOut,[&](int y){
+                for(int x=0;x<w;++x) {
+                    const int i=(part.top()+y)*w+x;
+                    auto rgb=output.display(output.scene(strip.clean[i],gains.empty()?1:gains[i]));
+                    for(int c=0;c<3;++c) {
+                        const qsizetype k=3*(qsizetype(y)*w+x)+c;
+                        const double value=std::clamp(rgb[c],0.,1.);
+                        if(bits==16)qToLittleEndian<quint16>(qRound(value*65535),dst+2*k);
+                        else dst[k]=uchar(qRound(value*255));
+                    }
+                }
+            });
+        }
+        return true;
+    };
+    if(!renderStrips(gpu)) {
+        // Restart the whole frame. Never splice different renderers together.
+        gpu=false;
+        if(gpuAnalysis) {
+            output.levels=autoLevels(edit,catalog,target);
+            report["autoLevels"]=output.levels.json();
+        }
+        renderStrips(false);
+    }
+    report["renderer"]=gpu?"Metal":"CPU";
+    report["bits"]=bits;
+    report["outputFormat"]=options.suffix().mid(1);
+    report["rangeExtensionFraction"]=extended/h;
+    if(xyz) {
+        report["conversionOnly"]=true;
+        // Keep the complete source settings for reproducibility, clearly
+        // separate from the subset actually used by the LinearRaw branch.
+        report["sourceSettings"]=report.take("settings");
+        auto applied=defaults(catalog);
+        applied.lamp=edit.lamp;applied.wb=edit.wb;applied.sampled=edit.sampled;
+        applied.recovery=edit.recovery;applied.cat=false;
+        for(auto key:{"place","rawTint","cct"})applied.values[key]=edit.values[key];
+        report["settings"]=applied.json();
+        encodeDng(dest,size(),linear,report);
+    } else encodeRGB(dest,options,size(),target,pixels,report);
     writeExportRecord(dest,report);
     return report;
 }
+
 } // namespace origin

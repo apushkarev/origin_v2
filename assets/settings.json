@@ -393,11 +393,7 @@
     },
     "localTone": {
       "title": "Shadows & Highlights",
-      "text": "Set a nonzero Amount, then click the switch or press A or B. Both use the same controls. Only the brightness mask is filtered. One gain scales all three scene-linear channels before curves and OpenDRT.",
-      "options": {
-        "A · Surface Blur": "Average nearby tones, giving less weight to differences up to 1.10 EV. Larger differences contribute nothing.",
-        "B · Guarded Guided": "Use a local linear fit with a 0.55 EV threshold. It follows strong edges more closely to limit halos."
-      },
+      "text": "Guarded Guided smooths the brightness mask with a 0.55 EV threshold to follow edges. One gain scales all three scene-linear channels before curves and OpenDRT.",
       "note": "Try Shadows +0.80 EV and Highlights −0.80 EV with both widths at 4 EV and both radii at 1%. Inspect bright edges at 100%. Recovery works separately on the sensor data."
     },
     "shadowAmount": {

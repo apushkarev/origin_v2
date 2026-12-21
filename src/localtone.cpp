@@ -8,7 +8,6 @@
 namespace origin {
 namespace {
 using Plane=std::vector<float>;
-constexpr double cutoff=1.10;
 constexpr double epsilon=.55*.55;
 
 double smooth(double t) {
@@ -77,93 +76,6 @@ Plane guarded(const Plane &ev,int w,int h,int r) {
     return out;
 }
 
-// Direct triangular range kernel. Accumulate across adjacent output pixels
-// so the compiler can vectorize the typical Fit preview.
-Plane surfaceSmall(const Plane &ev,int w,int h,int r) {
-    Plane out(ev.size());
-    strips(h,[&](int first,int end){
-        Plane line(w+2*r),mass(w),delta(w);
-        for(int y=first;y<end;++y) {
-            const float *center=ev.data()+y*w;
-            std::fill(mass.begin(),mass.end(),0.f);
-            std::fill(delta.begin(),delta.end(),0.f);
-            for(int v=y-r;v<=y+r;++v) {
-                const float *p=ev.data()+std::clamp(v,0,h-1)*w;
-                std::fill_n(line.data(),r,*p);
-                std::copy_n(p,w,line.data()+r);
-                std::fill_n(line.data()+r+w,r,p[w-1]);
-                for(int dx=0;dx<=2*r;++dx) {
-                    for(int x=0;x<w;++x) {
-                        const float d=line[x+dx]-center[x];
-                        const float weight=std::max(0.f,float(cutoff)-std::abs(d));
-                        mass[x]+=weight;
-                        delta[x]+=weight*d;
-                    }
-                }
-            }
-            for(int x=0;x<w;++x)out[y*w+x]=center[x]+delta[x]/mass[x];
-        }
-    });
-    return out;
-}
-
-// For large radii, slide a histogram down each column. The triangular
-// kernel is linear on either side of the center, so count, sum and sum of
-// squares integrate every complete bin exactly. Use the bin mean only in
-// the three bins cut by the two ends of the triangle and its peak.
-struct Moments {
-    double count=0,sum=0,square=0;
-    void add(double x,double n) {count+=n;sum+=n*x;square+=n*x*x;}
-};
-Plane surfaceLarge(const Plane &ev,int w,int h,int r) {
-    constexpr int half=32;
-    constexpr double bins=half/cutoff;
-    // Keep all tiles on the same range grid. The guide is floored at −20 EV.
-    const auto high=std::max_element(ev.begin(),ev.end());
-    constexpr double start=-20.;
-    auto index=[&](float v){return half+int((v-start)*bins);};
-    Plane out(ev.size());
-    strips(w,[&](int first,int end){
-        std::vector<Moments> hist(index(*high)+half+1);
-        for(int x=first;x<end;++x) {
-            std::fill(hist.begin(),hist.end(),Moments{});
-            const int left=std::max(x-r,0),right=std::min(x+r,w-1);
-            auto addRow=[&](int y,double n){
-                const float *p=ev.data()+std::clamp(y,0,h-1)*w;
-                for(int u=left;u<=right;++u)hist[index(p[u])].add(p[u],n);
-                if(x<r)hist[index(*p)].add(*p,n*(r-x));
-                if(x+r>=w)hist[index(p[w-1])].add(p[w-1],n*(x+r-w+1));
-            };
-            addRow(0,r+1);
-            for(int y=1;y<=r;++y)addRow(y,1);
-            for(int y=0;y<h;++y) {
-                const double c=ev[y*w+x];
-                const auto *mid=hist.data()+index(c);
-                double mass=0,delta=0;
-                for(int k=1;k<half;++k) {
-                    const auto &a=mid[-k],&b=mid[k];
-                    const double da=a.sum-a.count*c,db=b.sum-b.count*c;
-                    mass+=cutoff*(a.count+b.count)+da-db;
-                    delta+=cutoff*(da+db)+a.square-b.square-c*(a.sum-b.sum+da-db);
-                }
-                for(int k:{-half,0,half})if(mid[k].count>0) {
-                    const double d=mid[k].sum/mid[k].count-c;
-                    const double wt=mid[k].count*std::max(0.,cutoff-std::abs(d));
-                    mass+=wt;
-                    delta+=d*wt;
-                }
-                out[y*w+x]=float(c+delta/mass);
-                if(y+1<h) {addRow(y-r,-1);addRow(y+r+1,1);}
-            }
-        }
-    });
-    return out;
-}
-
-Plane filterBase(ToneFilter method,const Plane &guide,int w,int h,int r) {
-    if(method==ToneFilter::Guarded)return guarded(guide,w,h,r);
-    return r<=16?surfaceSmall(guide,w,h,r):surfaceLarge(guide,w,h,r);
-}
 } // namespace
 
 LocalTone::LocalTone(const QMap<QString,double> &v,ToneFilter filter)
@@ -179,7 +91,7 @@ int LocalTone::padding(int longEdge) const {
     if(!enabled())return 0;
     const int r=std::max(shadow.amount?pixels(shadow,longEdge):0,
                          highlight.amount?pixels(highlight,longEdge):0);
-    return method==ToneFilter::Guarded?2*r:r;
+    return 2*r;
 }
 
 void LocalTone::apply(const Plane &ev,int w,int h,Plane &gains,ToneCache *cache,int longEdge) const {
@@ -188,7 +100,7 @@ void LocalTone::apply(const Plane &ev,int w,int h,Plane &gains,ToneCache *cache,
         fail("Invalid local tone plane.");
     if(!longEdge)longEdge=std::max(w,h);
     const int sr=pixels(shadow,longEdge),hr=pixels(highlight,longEdge);
-    // Keep up to two radii per method at preview sizes. Large exports use
+    // Keep up to two radii at preview sizes. Large exports use
     // temporary planes and share a single base when the radii match.
     if(ev.size()>8*1024*1024)cache=nullptr;
     QMutexLocker lock(cache?&cache->mutex:nullptr);
@@ -198,14 +110,14 @@ void LocalTone::apply(const Plane &ev,int w,int h,Plane &gains,ToneCache *cache,
         cache->guide=ev;
     }
     auto withBase=[&](int r,auto use) {
-        if(!cache) {use(filterBase(method,ev,w,h,r));return;}
+        if(!cache) {use(guarded(ev,w,h,r));return;}
         auto &entries=cache->entries;
         auto found=std::find_if(entries.begin(),entries.end(),[&](const auto &e){
-            return e.radius==r && e.filter==method;
+            return e.radius==r;
         });
         if(found==entries.end()) {
-            if(entries.size()==4)entries.erase(entries.begin());
-            entries.push_back({method,r,filterBase(method,ev,w,h,r)});
+            if(entries.size()==2)entries.erase(entries.begin());
+            entries.push_back({r,guarded(ev,w,h,r)});
         } else std::rotate(found,found+1,entries.end());
         use(entries.back().base);
     };

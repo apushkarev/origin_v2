@@ -15,6 +15,7 @@ public:
     void openFolder(const QString &path);
     void openFiles(const QStringList &paths);
     bool ready() const {return !rendering && !viewportTimer.isActive() && !preview.pixels.isNull();}
+    QString exportSelection(const QString &dest,const ExportOptions &,int space,QWidget *parent=nullptr) const;
     bool save(const QString &path, bool recipe, QString *error) const;
 signals:
     void rendered();
@@ -56,7 +57,8 @@ private:
     QWidget *workspace,*welcome;
     bool flushEdits();
     void queueEdits(int n);
-    QJsonObject recipe() const;
+    ExportOptions lastExport;
+    QString exportFiles(const QList<int> &,const QString &,const ExportOptions &,int,QWidget *) const;
     QSet<int> selected;
     std::optional<Edit> clipboard;
     bool clipboardRaw=false;
@@ -64,8 +66,6 @@ private:
     bool grouping=false,grouped=false,mouseHeld=false,keyHeld=false;
     QImage input;
     Frame original,preview;
-    // One other developed frame for instant filter comparisons.
-    Frame alternateTone;
     std::optional<Edit> previewEdit;
     void finishPreview();
     struct RenderResult {Frame edited,reference;};

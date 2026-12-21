@@ -1,0 +1,33 @@
+#pragma once
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QSize>
+#include <span>
+
+namespace origin {
+struct ScenePixel;
+enum class FileFormat { Tiff, Jpeg, Jxl, Dng, Png, Recipe };
+
+struct ExportOptions {
+    FileFormat format=FileFormat::Tiff;
+    bool gpu=true;
+    int tiffBits=16;
+    bool zip=true;
+    int quality=95,subsampling=0; // 444, 422, 420
+    bool progressive=false;
+    bool lossless=true;
+    int effort=7;
+    double distance=1.;
+    static bool hasJxl();
+    int bits() const;
+    QString suffix() const;
+    QString filter() const;
+    void validate() const;
+};
+
+QString nextExportPath(const QString &folder,const QString &source,const ExportOptions &options);
+void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int target,
+               const QByteArray &pixels,QJsonObject &record);
+void encodeDng(const QString &file,QSize size,std::span<const ScenePixel> xyz,QJsonObject &record);
+}

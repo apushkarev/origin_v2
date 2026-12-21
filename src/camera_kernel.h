@@ -12,7 +12,7 @@ struct CameraTransfer {
     float inverse[kInverseIntervals+1];   // PQ from 0 to 1
 };
 struct CameraUniforms {
-    int count,profiled;
+    int count,profiled,first,end;
     float multiplier[3],tint[9];
     float linear[9],toLms[9],fromLms[9];
     float low[3],high[3],span[3],coefficients[3][19];
@@ -89,7 +89,7 @@ inline float3 lookup(device const packed_float3 *table,float3 q) {
     return saturate(cubic(planes[0],planes[1],planes[2],planes[3],t.x));
 }
 
-inline float3 profileAP1(float3 x,device const packed_float3 *table,
+inline float3 profileLinear(float3 x,device const packed_float3 *table,
                         constant const CameraUniforms &p,device const CameraTransfer &lut,thread bool &extended) {
     float gain=max(1.f,max(x.r,max(x.g,x.b))/1.05f);
     float3 v=max(x/gain,0.f),linear=apply3(p.linear,x);
@@ -130,9 +130,9 @@ kernel void cameraPass(device const packed_float3 *sensor [[buffer(0)]],
     if(i>=uint(p.count))return;
     float3 value=apply3(p.tint,float3(sensor[i])*triple(p.multiplier));
     bool extended=false;
-    if(p.profiled)value=profileAP1(value,table,p,lut,extended);
+    if(p.profiled)value=profileLinear(value,table,p,lut,extended);
     if(!all(isfinite(value)))atomic_store_explicit(stats+1,1u,memory_order_relaxed);
-    if(extended)atomic_fetch_add_explicit(stats,1u,memory_order_relaxed);
+    if(extended && i>=uint(p.first) && i<uint(p.end))atomic_fetch_add_explicit(stats,1u,memory_order_relaxed);
     ap1[i]=packed_float3(value);
 }
 #endif

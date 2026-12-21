@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.8.0 LANGUAGES CXX)
+project(Origin VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,7 @@ include(CTest)
 include(cmake/LibRaw.cmake)
 
 add_library(origin_ui STATIC
-    src/edits.cpp src/edits.h src/autocurve.cpp src/autocurve.h
+    src/output.cpp src/output.h src/edits.cpp src/edits.h src/autocurve.cpp src/autocurve.h
     src/scene.cpp src/scene.h src/localtone.cpp src/localtone.h
     src/display.cpp src/display.h src/drt_kernel.h src/preview.h src/raw.cpp src/raw.h src/develop.cpp
     src/profile.cpp src/profile.h
@@ -17,8 +17,9 @@ add_library(origin_ui STATIC
     src/widgets.cpp src/widgets.h
     src/scopes.cpp src/scopes.h
     src/inspector.cpp src/inspector.h
-    src/window.cpp src/window.h
+    src/window.cpp src/window.h src/exportdialog.cpp src/exportdialog.h
 )
+include(cmake/Codecs.cmake)
 target_include_directories(origin_ui PUBLIC src)
 target_link_libraries(origin_ui PUBLIC Qt6::Widgets Qt6::Concurrent PRIVATE origin_libraw)
 if(APPLE)
@@ -79,6 +80,9 @@ if(BUILD_TESTING)
     add_executable(tone_tests tests/test_localtone.cpp)
     target_link_libraries(tone_tests PRIVATE origin_ui)
     add_test(NAME local_tone COMMAND tone_tests)
+    add_executable(export_tests tests/test_export.cpp)
+    target_link_libraries(export_tests PRIVATE origin_ui)
+    add_test(NAME full_export COMMAND export_tests)
     add_executable(preview_tests tests/test_preview.cpp)
     target_link_libraries(preview_tests PRIVATE origin_ui)
     add_test(NAME preview_and_auto COMMAND preview_tests)

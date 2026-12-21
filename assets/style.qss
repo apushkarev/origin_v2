@@ -14,7 +14,7 @@ QPushButton[autoCurve=true] { background: #2d2f33; border-color: #404249; font-s
 QPushButton[autoCurve=true]:hover { border-color: #858891; }
 QPushButton[autoCurve=true]:checked { background: #382f24; border-color: #af8452; color: #f3be73; }
 QLabel#autoEndpoints { color: #c2c5cb; font: 10px "Menlo", monospace; }
-QLabel#legacyTone { color: #f3be73; font-size: 11px; }
+QPushButton#legacyTone { color: #f3be73; font-size: 11px; }
 QLabel#displayPath, QLabel#inputTypes { color: #aeb0b8; }
 QLabel#rawStatus { color: #f3be73; font-size: 11px; }
 QLabel#count { font-family: "Menlo", monospace; font-size: 10px; color: #a0a2ab; }
@@ -35,8 +35,7 @@ QPushButton#fit:checked, QPushButton#actual:checked { background: #34353a; color
 QWidget[segments=true] { background: #17181a; border-radius: 6px; }
 QPushButton[segment=true] { padding: 0 6px; color: #afb1b9; border-radius: 3px; }
 QPushButton[segment=true]:checked { background: #3a3c41; color: #f4f4f6; }
-QPushButton#scope0:checked, QPushButton#scope1:checked, QPushButton#scope2:checked,
-QPushButton#toneFilter0:checked, QPushButton#toneFilter1:checked { color: #f3be73; }
+QPushButton#scope0:checked, QPushButton#scope1:checked, QPushButton#scope2:checked { color: #f3be73; }
 QPushButton[tab=true] { border: none; border-radius: 0; padding: 0 4px; border-bottom: 2px solid transparent; }
 QPushButton[tab=true]:checked { color: #f3be73; background: transparent; border-bottom: 2px solid #f3be73; }
 QPushButton[sectionTitle=true] { text-align: left; padding: 0; font-size: 11px; letter-spacing: 0.75px; font-weight: 600; color: #bfc1c9; background: transparent; }
@@ -59,7 +58,12 @@ QScrollBar:vertical { width: 7px; margin: 0; background: transparent; }
 QScrollBar::handle:vertical { min-height: 30px; border-radius: 3px; background: #494b50; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-QDialog#details { background: #242529; }
+QDialog#exportDialog QSlider::groove:horizontal {height: 3px; background: #505258;}
+QDialog#exportDialog QSlider::sub-page:horizontal {background: #f3be73;}
+QDialog#exportDialog QSlider::handle:horizontal {width: 12px; height: 12px; margin: -5px 0; border-radius: 6px; background: #dedfe2;}
+QDialog#exportDialog QSlider::handle:horizontal:hover {background: #f3be73;}
+QDialog#exportDialog QCheckBox {spacing: 8px; min-height: 26px;}
+QDialog#exportDialog, QDialog#details { background: #242529; }
 QLabel#dialogTitle { color: #f3be73; font-size: 16px; font-weight: 600; }
 QLabel#paragraph { color: #e2e4e7; font-size: 13px; }
 QToolTip { background: #2c2e32; color: #f2f2f2; border: 1px solid #45464b; padding: 5px; }

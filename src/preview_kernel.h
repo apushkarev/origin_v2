@@ -6,7 +6,7 @@ namespace origin {
 #endif
 struct PreviewUniforms {
     int width,height,offset,stride;
-    int sx,sy,target,hasGains;
+    int sx,sy,target,hasGains,bits;
     float correction[9],toP3[9],to709[9];
     float exposure,pivot,contrast,rgbContrast;
     float blacks,shadows,highlights,whites,add,subtract;
@@ -87,6 +87,42 @@ inline float3 beforeDisplay(float3 ap1,float gain,constant const PreviewUniforms
     return standard(matrixRGB(p.toP3,v),p.target,p.to709);
 }
 
+inline float3 displayCurves(float3 rgb,constant const PreviewUniforms &p,
+                            device const PreviewSegment *segments) {
+    for(int c=0;c<3;++c) {
+        float u=saturate((rgb[c]-p.black[c])*p.inverseRange[c]);
+        rgb[c]=curve(curve(u,4,p,segments),c+5,p,segments);
+    }
+    return saturate(rgb);
+}
+
+kernel void exportRGB(constant const PreviewUniforms &p [[buffer(0)]],
+                      device const packed_float3 *input [[buffer(1)]],
+                      device const float *gains [[buffer(2)]],
+                      device const PreviewSegment *segments [[buffer(3)]],
+                      device uchar *output [[buffer(4)]],
+                      device atomic_uint *invalid [[buffer(5)]],
+                      uint tid [[thread_position_in_grid]]) {
+    if(tid>=uint(p.width*p.height))return;
+    int i=p.offset+(tid/p.width)*p.stride+tid%p.width;
+    float3 v;
+    float3 rgb=beforeDisplay(float3(input[i]),p.hasGains?gains[i]:1.f,p,segments,v);
+    if(!all(isfinite(v)) || !all(isfinite(rgb))) {
+        atomic_store_explicit(invalid,1u,memory_order_relaxed);
+        return;
+    }
+    rgb=displayCurves(rgb,p,segments);
+    if(p.bits==16) {
+        ushort3 code=ushort3(rgb*65535.f+.5f);
+        for(uint c=0;c<3;c++) {
+            output[6*tid+2*c]=uchar(code[c]&255);
+            output[6*tid+2*c+1]=uchar(code[c]>>8);
+        }
+    } else {
+        for(uint c=0;c<3;c++)output[3*tid+c]=uchar(rgb[c]*255.f+.5f);
+    }
+}
+
 kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
                         device const float *gains [[buffer(1)]],
                         device const PreviewSegment *segments [[buffer(2)]],
@@ -104,10 +140,7 @@ kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
         atomic_store_explicit(invalid,1u,memory_order_relaxed);
         return;
     }
-    for(int c=0;c<3;++c) {
-        float u=saturate((rgb[c]-p.black[c])*p.inverseRange[c]);
-        rgb[c]=curve(curve(u,4,p,segments),c+5,p,segments);
-    }
+    rgb=displayCurves(rgb,p,segments);
     uint3 q=uint3(rgb*255.f+.5f);
     pixels[tid]=0xff000000u|(q.r<<16)|(q.g<<8)|q.b;
     if(!p.sx)return;

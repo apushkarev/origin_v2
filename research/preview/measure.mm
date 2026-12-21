@@ -16,7 +16,7 @@ struct Settings {int w,h,r;};
 struct Device {
     id<MTLDevice> gpu=MTLCreateSystemDefaultDevice();
     id<MTLCommandQueue> queue=[gpu newCommandQueue];
-    id<MTLComputePipelineState> surface,box;
+    id<MTLComputePipelineState> box;
     id<MTLBuffer> input,output,tmpA,tmpB;
     Device(size_t n) {
         if(!queue)fail("No Metal device.");
@@ -28,9 +28,8 @@ struct Device {
         if(@available(macOS 15.0,*))options.mathMode=MTLMathModeSafe;
         auto lib=[gpu newLibraryWithSource:code options:options error:&error];
         if(!lib)fail(QString::fromNSString(error.localizedDescription));
-        surface=[gpu newComputePipelineStateWithFunction:[lib newFunctionWithName:@"surface"] error:&error];
         box=[gpu newComputePipelineStateWithFunction:[lib newFunctionWithName:@"box"] error:&error];
-        if(!surface || !box)fail(QString::fromNSString(error.localizedDescription));
+        if(!box)fail(QString::fromNSString(error.localizedDescription));
         input=[gpu newBufferWithLength:n*4 options:MTLResourceStorageModeShared];
         output=[gpu newBufferWithLength:n*4 options:MTLResourceStorageModeShared];
         tmpA=[gpu newBufferWithLength:n*8 options:MTLResourceStorageModePrivate];
@@ -38,19 +37,18 @@ struct Device {
         if(!input || !output || !tmpA || !tmpB)fail("Could not allocate Metal buffers.");
         printf("%s\n",gpu.name.UTF8String);
     }
-    void run(bool guided,const Settings &s,const Plane &ev,Plane &result) {
+    void run(const Settings &s,const Plane &ev,Plane &result) {
         @autoreleasepool {
             std::memcpy(input.contents,ev.data(),ev.size()*4);
             auto cmd=[queue commandBuffer];
-            for(int pass=0;pass<(guided?4:1);++pass) {
+            for(int pass=0;pass<4;++pass) {
                 auto encoder=[cmd computeCommandEncoder];
-                auto pipeline=guided?box:surface;
-                [encoder setComputePipelineState:pipeline];
+                [encoder setComputePipelineState:box];
                 [encoder setBuffer:input offset:0 atIndex:0];
                 [encoder setBuffer:output offset:0 atIndex:1];
                 [encoder setBytes:&s length:sizeof(s) atIndex:2];
                 int length=s.w*s.h;
-                if(guided) {
+                {
                     [encoder setBuffer:(pass%2?tmpB:tmpA) offset:0 atIndex:3];
                     [encoder setBuffer:(pass%2?tmpA:tmpB) offset:0 atIndex:4];
                     [encoder setBytes:&pass length:sizeof(pass) atIndex:5];
@@ -96,12 +94,12 @@ void run(const QString &path) {
         auto ap1=lamp.ap1(raw->camera(4*u+2,4*v+2)*wb);
         ev[v*w+u]=float(std::log2(std::max(y.dot(ap1)/.18,0x1p-20)));
     }
-    for(double pct:{.5,1.,2.,4.})for(bool guided:{true,false}) {
+    for(double pct:{.5,1.,2.,4.}){
         e.values["shadowRadius"]=e.values["highlightRadius"]=pct;
-        LocalTone tone(e.values,guided?ToneFilter::Guarded:ToneFilter::Surface);
+        LocalTone tone(e.values,ToneFilter::Guarded);
         Settings setup{w,h,qRound(pct*w/100)};
         auto cpuMs=median([&]{cpu.clear();tone.apply(ev,w,h,cpu);});
-        auto gpuMs=median([&]{gpu.run(guided,setup,ev,metal);});
+        auto gpuMs=median([&]{gpu.run(setup,ev,metal);});
         double peak=0,mean=0;
         for(size_t i=0;i<ev.size();++i) {
             double d=std::abs(std::log2(double(cpu[i])/metal[i]));
@@ -109,14 +107,13 @@ void run(const QString &path) {
             peak=std::max(peak,d);mean+=d;
         }
         printf("%s r=%d CPU %.2f ms Metal %.2f ms mean %.8g EV peak %.8g EV\n",
-               guided?"guarded":"surface",setup.r,cpuMs,gpuMs,mean/ev.size(),peak);
+               "guarded",setup.r,cpuMs,gpuMs,mean/ev.size(),peak);
         fflush(stdout);
     }
     e.values["shadowRadius"]=e.values["highlightRadius"]=1;
     e.values["ev"]=.35;e.values["contrast"]=10;e.values["addSat"]=8;
     e.autoCurve=AutoCurve::DarkLight;
-    for(auto mode:{ToneFilter::Surface,ToneFilter::Guarded}) {
-        e.toneFilter=mode;
+    {
         raw->clearCache();
         Frame fit,whole;
         const auto size=raw->size();
@@ -136,7 +133,7 @@ void run(const QString &path) {
             }
         }
         printf("%s fit %.1f zoom %.1f pan %.1f (%d new) full %.1f ms, differing pixels %d, peak %d\n",
-               mode==ToneFilter::Surface?"surface":"guarded",fitMs,zoomMs,panMs,fit.newPixels,fullMs,difference,peak);
+               "guarded",fitMs,zoomMs,panMs,fit.newPixels,fullMs,difference,peak);
         fflush(stdout);
         if(peak>1 || fit.newPixels!=256*1280)fail("Viewport mismatch");
     }

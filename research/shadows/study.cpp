@@ -20,11 +20,11 @@ using Field=std::vector<double>;
 namespace {
 constexpr Vec Y{.2722287168,.6740817658,.0536895174};
 constexpr double pivot=.18;
-enum Kind {None,Current,Global,Guided,Surface,Adaptive};
+enum Kind {None,Current,Global,Guided,Adaptive};
 struct Trial {QString name;Kind kind;double sigma=0;double radius=1;};
 const std::vector<Trial> methods{
     {"original",None},{"current",Current},{"wide",Global},{"guided",Guided,.55},
-    {"surface",Surface,.55},{"fine",Guided,.30},{"soft",Surface,1.10},{"adapt",Adaptive,.55}
+    {"fine",Guided,.30},{"adapt",Adaptive,.55}
 };
 template<class F> void rows(int h,F f) {
     std::atomic_int next{0};
@@ -71,27 +71,6 @@ Field guide(const Field &x,int w,int h,int r,double sigma,bool adaptive) {
     for(size_t i=0;i<a.size();++i)a[i]=a[i]*x[i]+m[i];
     return a;
 }
-// Surface blur analogue. Use a triangular range weight in an EV window.
-// This is a reference implementation, with no claim about Adobe internals.
-Field surface(const Field &x,int w,int h,int r,double cutoff) {
-    Field z(x.size());
-    rows(h,[&](int y){
-        for(int u=0;u<w;++u) {
-            const int i=y*w+u;
-            double sum=0,total=0;
-            for(int v=y-r;v<=y+r;++v) {
-                const double *p=x.data()+std::clamp(v,0,h-1)*w;
-                for(int j=u-r;j<=u+r;++j) {
-                    const double d=p[std::clamp(j,0,w-1)]-x[i];
-                    const double wt=std::max(0.,1.-std::abs(d)/cutoff);
-                    total+=wt;sum+=wt*d;
-                }
-            }
-            z[i]=x[i]+sum/total;
-        }
-    });
-    return z;
-}
 Field changes(const Trial &t,const Field &x,int w,int h,int r) {
     if(t.kind==None)return Field(x.size());
     if(t.kind==Current) {
@@ -100,8 +79,7 @@ Field changes(const Trial &t,const Field &x,int w,int h,int r) {
         for(auto &s:out)s=std::log2(tone.gain(pivot*std::exp2(s)));
         return out;
     }
-    Field out=(t.kind==Guided || t.kind==Adaptive)?guide(x,w,h,r,t.sigma,t.kind==Adaptive):
-              t.kind==Surface?surface(x,w,h,r,t.sigma):x;
+    Field out=(t.kind==Guided || t.kind==Adaptive)?guide(x,w,h,r,t.sigma,t.kind==Adaptive):x;
     for(size_t k=0;k<x.size();++k)out[k]=shift(x[k],out[k]);
     return out;
 }

@@ -1,14 +1,14 @@
 #pragma once
 
 #include "profile.h"
+#include "output.h"
 #include "processing.h"
 #include <QMutex>
 #include <QRect>
 
 namespace origin {
 struct SceneBuffer;
-// Photo exports and reference calculations keep the CPU path. Only UI
-// preview requests opt into platform acceleration.
+// Exports have a separate native-resolution renderer.
 enum class RenderMode { Reference, Preview };
 enum class Framing { Camera, Full, ThreeTwo, FourThree };
 enum class Recovery { Off, Conservative, Guided };
@@ -49,7 +49,7 @@ struct RawPhoto {
                     RenderMode mode=RenderMode::Reference) const;
     // Update only the missing part of this grade's zoomed view.
     void refine(Frame &,const Edit &,const Catalog &,int target,Viewport) const;
-    QJsonObject exportTiff(const QString &output,const Edit &edit,const Catalog &catalog,int target) const;
+    QJsonObject exportImage(const QString &output,const Edit &,const Catalog &,int target,const ExportOptions &) const;
     void clearCache() const;
 private:
     friend struct SceneBuffer;

@@ -6,7 +6,7 @@
 namespace origin {
 // The same tone and chroma operations serve preview, TIFF and rendered inputs.
 struct SceneTone {
-    explicit SceneTone(const QMap<QString,double> &settings,ToneFilter filter=ToneFilter::Surface);
+    explicit SceneTone(const QMap<QString,double> &settings,ToneFilter filter=ToneFilter::Guarded);
     Vec channelContrast(Vec rgb) const;
     float maskStops(Vec rgb,Vec luma) const;
     double gain(double luminance) const;

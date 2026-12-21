@@ -1,0 +1,139 @@
+#include "raw.h"
+#include <QCoreApplication>
+#include <QFile>
+#include <QTemporaryDir>
+#include <QColorSpace>
+#include <QtEndian>
+#include <cmath>
+#include <cstdio>
+
+using namespace origin;
+namespace {
+void check(bool value,const char *what) {if(!value)fail(what);}
+QByteArray read(const QString &path) {
+    QFile file(path);
+    check(file.open(QIODevice::ReadOnly),"Missing export");
+    return file.readAll();
+}
+void verify() {
+    Catalog c;
+    QTemporaryDir temp;
+    RawPhoto raw;
+    raw.profile=std::make_shared<Profile>(Profile::installed(":/config/data"));
+    raw.linear=true;
+    raw.sensorSize={541,1049};
+    raw.crop={2,4,535,1039};
+    raw.orientation=3;
+    raw.black={256,256,256,0};
+    raw.limit={16000,16000,16000,0};
+    raw.scale=1.6;
+    raw.asShot={1.61,1,1.18};
+    raw.path=temp.filePath("synthetic.dng");
+    QFile src(raw.path);
+    check(src.open(QIODevice::WriteOnly),"Create test source");src.close();
+    for(int y=0;y<raw.sensorSize.height();++y)for(int x=0;x<raw.sensorSize.width();++x) {
+        int a=(x+y)%7;
+        raw.pixels.push_back(100+(x*11+y*7+a*80)%12000);
+        raw.pixels.push_back(110+(y*13+x*3)%14300);
+        raw.pixels.push_back(156+(x*11+y*8)%12500);
+        raw.flags.push_back(0);
+    }
+    const auto size=raw.size();
+    auto e=raw.defaults(c);
+    e.values["ev"]=.5;e.values["temp"]=5200;e.values["tint"]=9;
+    e.values["place"]=.55;e.values["contrast"]=11;e.values["rgbContrast"]=-4;
+    e.values["eq055"]=45;e.values["eq1"]=-16;e.values["eq016"]=17;
+    e.values["shadowAmount"]=.7;e.values["highlightAmount"]=-.45;
+    e.values["shadowRadius"]=3.1;e.values["highlightRadius"]=5;
+    e.curves[1][2]={{0,0},{.4,.49},{1,1}};
+    e.autoCurve=AutoCurve::PerChannel;
+    const auto cpu=raw.render(e,c,1,true);
+    ExportOptions o;
+    check(o.zip && o.lossless,"Expected ZIP TIFF and lossless JPEG XL defaults");
+    o.zip=false; // Read the packed RGB strip for numeric comparisons.
+    auto run=[&](QString name,int target=1) {
+        auto report=raw.exportImage(temp.filePath(name),e,c,target,o);
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL") && o.gpu)
+            check(report["renderer"]=="Metal","Export fell back to CPU");
+        if(!o.gpu)check(report["renderer"]=="CPU","Forced reference failed");
+        check(report["width"]==size.width() && report["height"]==size.height(),"Wrong export extent");
+        return report;
+    };
+    auto rgb=run("rgb.tif");
+    check(rgb["autoLevels"].toObject()==cpu.levels.json(),"Auto endpoint changed");
+    const auto packed=read(temp.filePath("rgb.tif")).right(size.width()*size.height()*6);
+    int maxDelta=0;
+    for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x) {
+        auto px=cpu.pixels.pixel(x,y);
+        const int color[]={qRed(px),qGreen(px),qBlue(px)};
+        for(int k=0;k<3;++k) {
+            int v=qFromLittleEndian<quint16>(packed.constData()+6*(y*size.width()+x)+2*k);
+            maxDelta=std::max(maxDelta,std::abs(color[k]-qRound(v/257.)));
+        }
+    }
+    check(maxDelta<=1,"Native spatial strip differs from the full render");
+    o.gpu=false;run("reference.tif");
+    auto reference=read(temp.filePath("reference.tif")).right(packed.size());
+    int peak=0;
+    double mean=0.;
+    for(int i=0;i<packed.size();i+=2) {
+        const int v=qFromLittleEndian<quint16>(packed.constData()+i);
+        const int r=qFromLittleEndian<quint16>(reference.constData()+i);
+        peak=std::max(peak,std::abs(v-r));
+        mean+=std::abs(v-r);
+    }
+    mean/=packed.size()/2;
+    std::printf("Spatial export vs reference: mean %.6f peak %d in 16 bits\n",mean,peak);
+    check(peak<128 && mean<.25,"Excessive 16-bit export error");
+    o.gpu=true;o.format=FileFormat::Dng;
+    const auto record=run("conversion.dng");
+    check(!record.contains("autoLevels") && record["conversionOnly"].toBool(),"DNG included Auto Curves");
+    auto dng=RawPhoto::open(temp.filePath("conversion.dng"));
+    check(dng->linear && dng->size()==size && dng->matrixOnly(),"DNG layout or re-profiling");
+    check(dng->scale>1 && dng->underBlack>0,"DNG lost highlight or signed shadow range");
+    const auto wb=raw.gains(e)*(raw.scale*std::exp2(e.values["place"]));
+    const auto &lamp=raw.profile->at(e.lamp);
+    double error=0.;
+    for(int y=0;y<size.height();y+=5)for(int x=0;x<size.width();x+=5) {
+        const auto xyz=lamp.xyz(raw.camera(x,y)*wb);
+        const auto actual=dng->camera(x,y)*dng->scale;
+        for(int k=0;k<3;k++)error=std::max(error,std::abs(xyz[k]-actual[k]));
+    }
+    double quantum=dng->scale/(dng->limit[0]-dng->black[0]);
+    std::printf("DNG peak XYZ error %.8g, encoding step %.8g\n",error,quantum);
+    check(error<quantum*.51+5.e-5,"Conversion-only XYZ mismatch");
+    const auto place=e.values["place"];
+    e=raw.defaults(c);e.values["place"]=place;
+    run("plain.dng",0);
+    check(read(temp.filePath("conversion.dng"))==read(temp.filePath("plain.dng")),
+          "Display target or creative edits changed the DNG");
+    e.values["place"]=0;run("gain.dng");
+    check(read(temp.filePath("plain.dng"))!=read(temp.filePath("gain.dng")),"DNG dropped Profile EV");
+    bool protectedFile=false;
+    try {run("plain.dng");}catch(const std::exception &){protectedFile=true;}
+    check(protectedFile,"DNG overwrite");
+    o.format=FileFormat::Jpeg;
+    for(o.subsampling=0;o.subsampling<=2;++o.subsampling) {
+        o.progressive=o.subsampling!=1;
+        auto name=QString("export%1.jpg").arg(o.subsampling);
+        run(name);
+        QImage jpeg(temp.filePath(name));
+        check(jpeg.size()==size && jpeg.colorSpace()==targetSpace(1),"JPEG size or profile");
+    }
+    o.format=FileFormat::Tiff;
+    for(int bits:{8,16})for(bool zip:{false,true}) {
+        o.tiffBits=bits;o.zip=zip;
+        auto report=run("depth.tif");
+        check(report["bits"]==bits && report["compression"]==(zip?"ZIP":"None"),"TIFF options");
+    }
+    if(ExportOptions::hasJxl()) {
+        o.format=FileFormat::Jxl;o.effort=3;
+        run("lossless.jxl");o.lossless=false;run("lossy.jxl");
+    }
+}
+}
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    try {verify();}
+    catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}
+}

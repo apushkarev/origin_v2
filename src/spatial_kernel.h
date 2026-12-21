@@ -10,7 +10,7 @@ struct GuideParams {
 struct BoxParams { int w,h,r,pass; };
 struct BandParams { int w,h,parent; float small,large; };
 struct MaskParams {
-    int count,eq,surface;
+    int count,eq;
     float dark,light,darkWidth,lightWidth;
 };
 enum { kRows=32 };
@@ -74,24 +74,6 @@ kernel void guidedBox(constant BoxParams &p [[buffer(0)]],device const float *ev
     }
 }
 
-// The CPU switches to a range histogram above radius 16. Keep that branch
-// separate so a different approximation cannot change the look.
-kernel void surfaceBox(constant BoxParams &p [[buffer(0)]],device const float *ev [[buffer(1)]],
-                       device float *base [[buffer(2)]],uint i [[thread_position_in_grid]]) {
-    if(i>=uint(p.w*p.h))return;
-    int x=i%p.w,y=i/p.w;
-    float c=ev[i],mass=0,delta=0;
-    for(int a=y-p.r;a<=y+p.r;++a) {
-        int row=clamp(a,0,p.h-1)*p.w;
-        for(int b=x-p.r;b<=x+p.r;++b) {
-            float d=ev[row+clamp(b,0,p.w-1)]-c;
-            float wt=max(0.f,1.10f-abs(d));
-            mass+=wt;delta+=wt*d;
-        }
-    }
-    base[i]=c+delta/mass;
-}
-
 inline float column5(device const float *input,int w,int h,int x,int y) {
     return (input[max(0,y-2)*w+x]+4*input[max(0,y-1)*w+x]+6*input[y*w+x]
         +4*input[min(h-1,y+1)*w+x]+input[min(h-1,y+2)*w+x])/16.f;
@@ -131,8 +113,8 @@ kernel void residual(constant BandParams &p [[buffer(0)]],device const float *fi
 }
 kernel void combine(constant MaskParams &p [[buffer(0)]],device const float *ev [[buffer(1)]],
                     device const float *dark [[buffer(2)]],device const float *light [[buffer(3)]],
-                    device const float *detail [[buffer(4)]],device const float *surface [[buffer(5)]],
-                    device float *gain [[buffer(6)]],uint i [[thread_position_in_grid]]) {
+                    device const float *detail [[buffer(4)]],
+                    device float *gain [[buffer(5)]],uint i [[thread_position_in_grid]]) {
     if(i>=uint(p.count))return;
     float stops=p.eq?clamp(detail[i],-1.5f,1.5f):0.f;
     if(p.dark!=0 || p.light!=0) {
@@ -140,6 +122,6 @@ kernel void combine(constant MaskParams &p [[buffer(0)]],device const float *ev 
         float t=p.light!=0?p.light*smoothstep(0.f,p.lightWidth,light[i]):0;
         stops+=(s+t)*smoothstep(-10.f,-6.f,ev[i]);
     }
-    gain[i]=exp2(stops)*(p.surface?surface[i]:1.f);
+    gain[i]=exp2(stops);
 }
 #endif

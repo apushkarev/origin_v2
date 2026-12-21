@@ -242,18 +242,12 @@ void Inspector::conversion() {
 
 void Inspector::localTone() {
     auto *v=section("localTone");
-    toneFilter=new Segments("toneFilter",{"A   Surface Blur","B   Guarded Guided"});
-    toneFilter->setAccessibleName("Shadows and highlights filter");
-    toneFilter->setToolTip("Press A or B to switch filters. Set a nonzero Amount to see a difference.");
-    connect(toneFilter,&Segments::selected,this,[this](int id){
+    legacyTone=button("legacyTone","Convert fixed zones to local masks");
+    connect(legacyTone,&QPushButton::clicked,this,[this]{
         auto e=current;
-        e.toneFilter=id==0?ToneFilter::Surface:ToneFilter::Guarded;
-        if(e!=current)emit edited(e);
+        e.toneFilter=ToneFilter::Guarded;
+        emit edited(e);
     });
-    v->addWidget(toneFilter);
-    legacyTone=new QLabel("Saved fixed zones active. Select A or B to use local masks with these amounts.");
-    legacyTone->setObjectName("legacyTone");
-    legacyTone->setWordWrap(true);
     legacyTone->hide();
     v->addWidget(legacyTone);
     for(const QString key:{"shadow","highlight"}) {
@@ -354,7 +348,6 @@ void Inspector::setEdit(const Edit &e) {
         QString("%1 K  ·  %2%3").arg(qRound(lamp.cct)).arg(lamp.duv>=0?"+":"").arg(lamp.duv,0,'f',4));
     recovery->setCurrentText(e.recovery);bypass->setChecked(e.cat);
     const bool legacy=e.toneFilter==ToneFilter::Legacy;
-    toneFilter->select(legacy?-1:e.toneFilter==ToneFilter::Surface?0:1);
     legacyTone->setVisible(legacy);
     for (const auto &key:catalog.sections.value("planck")) controls[key]->setVisible(lamp.group=="Planckian");
     for (auto it=controls.cbegin();it!=controls.cend();++it) {

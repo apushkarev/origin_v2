@@ -1,0 +1,41 @@
+# Native-resolution export
+
+## What goes into each file
+
+[Export](../../README.md#export) snapshots each selected file's edit and framing. The dimensions come from the upright crop in source pixels. The fit scale, pan rectangle and preview resolution have no bearing on output. For a DNG, choose **Full DNG** to retain the whole available raster. Batch export works in filmstrip order and checks for conflicts with both files and companion records.
+
+The [renderer](../../src/develop.cpp) requests full-width strips of at least 512 rows, except at the end of a frame. Each strip reads extra rows for the two guided passes and the equalizer. The pyramid starts on a common grid so the join has the same filter support as the interior. Metal runs reconstruction, camera conversion and the applicable grade. The [output kernel](../../src/preview_kernel.h) quantizes directly from floating point before monitor color management. If Metal fails, Origin retries the image on CPU. The export record identifies the renderer that finished the job.
+
+The [writers](../../src/output.cpp) embed sRGB or Display P3 profiles in RGB files. TIFF defaults to ZIP at 16 bits. JPEG defaults to quality 95 with 4:4:4 sampling and progressive off. JPEG XL defaults to lossless at effort 7 with 16-bit RGB input. Lossy mode adds a distance control. See the [libjxl encoder interface](https://libjxl.github.io/libjxl/api_encoder.html). LibRaw decoding, file encoding and storage run on CPU. Strips limit the working set for filters. The final RGB or XYZ frame still needs space in memory.
+
+## Linear DNG
+
+The camera step writes XYZ D50 directly after recovery, sensor white balance, Profile EV, conversion tint and the NN-B matrix and JzAzBz LUT. A matrix-only camera uses its embedded conversion. Post-conversion CAT, scene exposure and contrast, Shadows & Highlights, saturation, frequency adjustments, curves and OpenDRT are excluded. The companion JSON separates the applied conversion from the source grade.
+
+The first directory holds a small sRGB thumbnail. Its SubIFD holds three unsigned 16-bit linear channels. The file identifies the data as Origin XYZ D50 and uses the identity color matrix, D50 calibration and D50 neutral. Origin recognizes this representation on import and avoids a second camera profile. See the [Adobe DNG specification](https://helpx.adobe.com/camera-raw/digital-negative.html) for the tag definitions.
+
+One shared scale preserves channel ratios. With extremes taken over the entire frame, `e = ceil(log2(max(1, maximum)))` and `m = min(0, minimum)`. The writer stores `BaselineExposure = e`, `WhiteLevel = 65535` and `BlackLevel = ceil(-m × 65535 / (2^e - m))`. Decode a sample as
+
+```
+XYZ = (code - BlackLevel) × 2^e / (65535 - BlackLevel)
+```
+
+This allocates room for negative values and highlights above unity. A large outlier costs precision across the frame. Other readers can apply their own black clipping or rendering. Compare decoded linear samples when checking the result.
+
+## Checks
+
+- [Export tests](../../tests/test_export.cpp) exercise the codecs, a rotated crop with spatial adjustments, CPU and Metal output, and DNG range and conversion isolation. [Window tests](../../tests/test_window.cpp) cover the defaults, multiple selection, independent grades, filename collisions and progress.
+- On DSC_9435 with Honeycomb-4690 and source WB, the 6000 × 4000 sRGB and Display P3 TIFFs each differed from the chart reference by at most one 16-bit step at the 864 sample sites. This measures agreement between renderers at the sampled sites.
+- On DSC_5630.NEF with Guided recovery and +0.25 Profile EV, the DNG held three stops above unity and a black level of 446. ExifTool validation passed. Origin and rawpy both read the file. No Adobe application was tested.
+- Lossless JPEG XL decoded to exactly the same pixels as a 16-bit TIFF from the same render.
+
+## Build
+
+The packaged macOS app has the codecs built in. To rebuild, use zlib and libjpeg-turbo with the TurboJPEG 3.1 ICC functions. For a fresh macOS checkout, run the following from the repository root before configuring CMake. Skip the script if `build/codecs` is already present.
+
+```sh
+brew install jpeg-turbo lcms2
+bash cmake/build-jxl.sh
+```
+
+The [helper](../../cmake/build-jxl.sh) verifies pinned archives for libjxl 0.11.2, Highway and Brotli and assembles the static libraries with Little CMS. [CMake](../../cmake/Codecs.cmake) also accepts an alternate `ORIGIN_CODEC_DIR` or a pkg-config installation of libjxl and libjxl_threads. With no encoder or with `-DORIGIN_JXL=OFF`, the dialog omits JPEG XL.

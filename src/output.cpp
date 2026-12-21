@@ -1,0 +1,309 @@
+#include "output.h"
+#include "preview.h"
+#include "profile.h"
+#include <QColorSpace>
+#include <QDir>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QtEndian>
+#include <turbojpeg.h>
+#include <zlib.h>
+#ifdef ORIGIN_HAS_JXL
+#include <jxl/encode_cxx.h>
+#include <jxl/thread_parallel_runner_cxx.h>
+#endif
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <thread>
+
+namespace origin {
+bool ExportOptions::hasJxl() {
+#ifdef ORIGIN_HAS_JXL
+    return true;
+#else
+    return false;
+#endif
+}
+int ExportOptions::bits() const {
+    if(format==FileFormat::Tiff)return tiffBits;
+    return format==FileFormat::Jpeg || format==FileFormat::Png?8:16;
+}
+QString ExportOptions::suffix() const {
+    switch(format) {
+    case FileFormat::Tiff:return ".tif";
+    case FileFormat::Jpeg:return ".jpg";
+    case FileFormat::Jxl:return ".jxl";
+    case FileFormat::Dng:return ".dng";
+    case FileFormat::Png:return ".png";
+    case FileFormat::Recipe:return ".json";
+    }
+    fail("Unknown export format.");
+}
+QString ExportOptions::filter() const {
+    switch(format) {
+    case FileFormat::Tiff:return "TIFF (*.tif *.tiff)";
+    case FileFormat::Jpeg:return "JPEG (*.jpg *.jpeg)";
+    case FileFormat::Jxl:return "JPEG XL (*.jxl)";
+    case FileFormat::Dng:return "Linear DNG (*.dng)";
+    case FileFormat::Png:return "PNG (*.png)";
+    case FileFormat::Recipe:return "Edit recipe (*.json)";
+    }
+    fail("Unknown export format.");
+}
+void ExportOptions::validate() const {
+    if(format==FileFormat::Tiff && tiffBits!=8 && tiffBits!=16)fail("Invalid TIFF depth.");
+    if(format==FileFormat::Jpeg && (quality<1 || quality>100 || subsampling<0 || subsampling>2))
+        fail("Invalid JPEG settings.");
+    if(format==FileFormat::Jxl) {
+        if(!hasJxl())fail("JPEG XL encoder is unavailable.");
+        if(effort<1 || effort>9 || !(distance>=.1 && distance<=10))fail("Invalid JPEG XL settings.");
+    }
+}
+
+QString nextExportPath(const QString &folder,const QString &source,const ExportOptions &options) {
+    const QString base=QDir(folder).filePath(QFileInfo(source).completeBaseName()+"-origin");
+    const auto suffix=options.suffix();
+    auto taken=[](const QString &name){QFileInfo f(name);return f.exists() || f.isSymLink();};
+    for(int i=1;i<1000000;++i) {
+        QString path=base+(i==1?QString():QString("-%1").arg(i))+suffix;
+        if(!taken(path) && !taken(path+".edits.json") && !taken(path+".origin.json"))return path;
+    }
+    fail("Choose a different destination folder.");
+}
+
+namespace {
+void write(QSaveFile &out,QByteArrayView bytes) {
+    if(out.write(bytes.data(),bytes.size())!=bytes.size())fail(out.errorString());
+}
+
+void jpeg(QSaveFile &out,QSize size,const QByteArray &pixels,QByteArray icc,const ExportOptions &o) {
+    std::unique_ptr<void,decltype(&tj3Destroy)> handle(tj3Init(TJINIT_COMPRESS),tj3Destroy);
+    auto encoder=handle.get();
+    auto check=[&](int error){
+        if(error)fail("JPEG encoder — "+QString::fromUtf8(tj3GetErrorStr(encoder)));
+    };
+    check(!encoder);
+    constexpr int sampling[]={TJSAMP_444,TJSAMP_422,TJSAMP_420};
+    check(tj3Set(encoder,TJPARAM_QUALITY,o.quality));
+    check(tj3Set(encoder,TJPARAM_SUBSAMP,sampling[o.subsampling]));
+    check(tj3Set(encoder,TJPARAM_PROGRESSIVE,o.progressive));
+    check(tj3SetICCProfile(encoder,reinterpret_cast<uchar *>(icc.data()),icc.size()));
+    unsigned char *bytes=nullptr;
+    size_t length=0;
+    const int error=tj3Compress8(encoder,reinterpret_cast<const uchar *>(pixels.constData()),size.width(),0,
+                                 size.height(),TJPF_RGB,&bytes,&length);
+    std::unique_ptr<uchar,decltype(&tj3Free)> compressed(bytes,tj3Free);
+    check(error);
+    write(out,{reinterpret_cast<const char *>(bytes),qsizetype(length)});
+}
+
+#ifdef ORIGIN_HAS_JXL
+void jpegXL(QSaveFile &out,QSize size,const QByteArray &pixels,const QByteArray &icc,const ExportOptions &o) {
+    auto encoder=JxlEncoderMake(nullptr);
+    auto runner=JxlThreadParallelRunnerMake(nullptr,std::clamp(std::thread::hardware_concurrency(),1u,8u));
+    if(!encoder || !runner)fail("Could not allocate the JPEG XL encoder.");
+    auto check=[&](JxlEncoderStatus status){
+        if(status!=JXL_ENC_SUCCESS)fail(QString("JPEG XL encoder error %1.").arg(int(JxlEncoderGetError(encoder.get()))));
+    };
+    check(JxlEncoderSetParallelRunner(encoder.get(),JxlThreadParallelRunner,runner.get()));
+    JxlBasicInfo info;
+    JxlEncoderInitBasicInfo(&info);
+    info.xsize=size.width();info.ysize=size.height();info.bits_per_sample=16;
+    info.num_color_channels=3;
+    info.uses_original_profile=o.lossless?JXL_TRUE:JXL_FALSE;
+    check(JxlEncoderSetBasicInfo(encoder.get(),&info));
+    check(JxlEncoderSetICCProfile(encoder.get(),reinterpret_cast<const uint8_t *>(icc.constData()),icc.size()));
+    auto *frame=JxlEncoderFrameSettingsCreate(encoder.get(),nullptr);
+    if(!frame)fail("Could not create a JPEG XL frame.");
+    check(JxlEncoderFrameSettingsSetOption(frame,JXL_ENC_FRAME_SETTING_EFFORT,o.effort));
+    if(o.lossless)check(JxlEncoderSetFrameLossless(frame,JXL_TRUE));
+    else check(JxlEncoderSetFrameDistance(frame,float(o.distance)));
+    const JxlPixelFormat fmt{3,JXL_TYPE_UINT16,JXL_LITTLE_ENDIAN,0};
+    check(JxlEncoderAddImageFrame(frame,&fmt,pixels.constData(),pixels.size()));
+    JxlEncoderCloseInput(encoder.get());
+    QByteArray buffer(256*1024,Qt::Uninitialized);
+    for(;;) {
+        auto *p=reinterpret_cast<uint8_t *>(buffer.data());
+        size_t left=buffer.size();
+        auto status=JxlEncoderProcessOutput(encoder.get(),&p,&left);
+        write(out,QByteArrayView(buffer).first(buffer.size()-qsizetype(left)));
+        if(status!=JXL_ENC_NEED_MORE_OUTPUT){check(status);break;}
+    }
+}
+#endif
+
+// Classic little-endian TIFF. The same directory writer emits RGB strips
+// and the DNG thumbnail with its full-resolution LinearRaw subdirectory.
+template<class T> QByteArray words(std::initializer_list<T> values) {
+    QByteArray bytes(sizeof(T)*values.size(),Qt::Uninitialized);
+    auto *p=bytes.data();
+    for(T n:values){qToLittleEndian<T>(n,p);p+=sizeof(T);}
+    return bytes;
+}
+struct Directory {
+    struct Tag {quint16 type;quint32 count;QByteArray value;};
+    QMap<int,Tag> tags;
+    void shorts(int id,std::initializer_list<quint16> v){tags[id]={3,quint32(v.size()),words(v)};}
+    void longs(int id,std::initializer_list<quint32> v){tags[id]={4,quint32(v.size()),words(v)};}
+    void fractions(int id,std::initializer_list<quint32> v,bool sign=false) {
+        tags[id]={quint16(sign?10:5),quint32(v.size()/2),words(v)};
+    }
+    void text(int id,QByteArray value){value.append('\0');tags[id]={2,quint32(value.size()),value};}
+    Directory(QSize size,quint16 bits,quint32 bytes,quint16 photo=2,quint16 compression=1) {
+        longs(256,{quint32(size.width())});longs(257,{quint32(size.height())});
+        shorts(258,{bits,bits,bits});shorts(259,{compression});shorts(262,{photo});
+        longs(273,{0});shorts(274,{1});shorts(277,{3});longs(278,{quint32(size.height())});
+        longs(279,{bytes});shorts(284,{1});
+    }
+    QByteArray serialize(quint32 start) const {
+        QByteArray bytes=words<quint16>({quint16(tags.size())});
+        const quint32 base=start+2+tags.size()*12+4;
+        QByteArray extra;
+        for(auto it=tags.cbegin();it!=tags.cend();++it) {
+            bytes+=words<quint16>({quint16(it.key()),it->type});
+            bytes+=words<quint32>({it->count});
+            if(it->value.size()<=4)bytes+=it->value.leftJustified(4,'\0');
+            else {
+                bytes+=words<quint32>({quint32(base+extra.size())});
+                extra+=it->value;
+                if(extra.size()%2)extra+='\0';
+            }
+        }
+        bytes+=words<quint32>({0});
+        bytes+=extra;
+        while(bytes.size()%4)bytes+='\0';
+        return bytes;
+    }
+};
+const QByteArray tiffStart("II\x2a\0\x08\0\0\0",8);
+
+void tiff(QSaveFile &out,QSize size,const QByteArray &pixels,const QByteArray &icc,const ExportOptions &o) {
+    QByteArray data=pixels;
+    if(o.zip) {
+        uLongf count=compressBound(pixels.size());
+        QByteArray zipped(count,Qt::Uninitialized);
+        if(compress2(reinterpret_cast<Bytef *>(zipped.data()),&count,
+                     reinterpret_cast<const Bytef *>(pixels.constData()),pixels.size(),Z_DEFAULT_COMPRESSION)!=Z_OK)
+            fail("TIFF ZIP compression failed.");
+        zipped.resize(count);data=std::move(zipped);
+    }
+    if(quint64(data.size())+icc.size()+1024>UINT32_MAX)fail("Image exceeds classic TIFF limits.");
+    Directory dir(size,o.bits(),data.size(),2,o.zip?8:1);
+    dir.tags[34675]={7,quint32(icc.size()),icc};
+    dir.longs(273,{quint32(8+dir.serialize(8).size())});
+    write(out,tiffStart);write(out,dir.serialize(8));write(out,data);
+}
+} // namespace
+
+void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int target,
+               const QByteArray &pixels,QJsonObject &record) {
+    QSaveFile out(file);
+    if(!out.open(QIODevice::WriteOnly))fail(out.errorString());
+    const auto space=targetSpace(target);
+    const auto icc=space.iccProfile();
+    if(icc.isEmpty())fail("Missing RGB profile.");
+    if(pixels.size()!=qsizetype(size.width())*size.height()*3*options.bits()/8)fail("Incomplete RGB image.");
+    switch(options.format) {
+    case FileFormat::Tiff:
+        record["compression"]=options.zip?"ZIP":"None";
+        tiff(out,size,pixels,icc,options);break;
+    case FileFormat::Jpeg:
+        record["quality"]=options.quality;
+        record["subsampling"]=QStringList{"4:4:4","4:2:2","4:2:0"}[options.subsampling];
+        record["progressive"]=options.progressive;
+        jpeg(out,size,pixels,icc,options);break;
+#ifdef ORIGIN_HAS_JXL
+    case FileFormat::Jxl:
+        record["lossless"]=options.lossless;record["effort"]=options.effort;
+        if(!options.lossless)record["distance"]=options.distance;
+        jpegXL(out,size,pixels,icc,options);break;
+#endif
+    case FileFormat::Png: {
+        QImage rgb(reinterpret_cast<const uchar *>(pixels.constData()),size.width(),size.height(),
+                   size.width()*3,QImage::Format_RGB888);
+        rgb.setColorSpace(space);
+        if(!rgb.save(&out,"PNG"))fail("Could not write the PNG.");
+        break;
+    }
+    default:fail("Unsupported RGB format.");
+    }
+    if(!out.commit())fail(out.errorString());
+}
+
+void encodeDng(const QString &file,QSize size,std::span<const ScenePixel> xyz,QJsonObject &record) {
+    // Fit negative noise below BlackLevel and highlights above unity into
+    // integer LinearRaw. A single scale for XYZ preserves chromaticities.
+    const quint32 w=size.width(),h=size.height();
+    if(xyz.empty() || xyz.size()!=size_t(w)*h || xyz.size_bytes()/2+1024*1024>UINT32_MAX)
+        fail("Invalid DNG dimensions.");
+    double low=0,high=1;
+    for(const auto &p:xyz) {
+        if(!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b))fail("Invalid DNG sample.");
+        low=std::min(low,double(std::min({p.r,p.g,p.b})));
+        high=std::max(high,double(std::max({p.r,p.g,p.b})));
+    }
+    const int ev=int(std::ceil(std::log2(high)));
+    const double ceiling=std::exp2(ev);
+    const int zero=int(std::ceil(-low*65535/(ceiling-low)));
+    if(zero>=65535 || ev>30)fail("XYZ range exceeds 16-bit DNG capacity.");
+    const double step=(65535-zero)/ceiling;
+    record["blackLevel"]=zero;
+    record["baselineExposure"]=ev;
+    record["whiteLevel"]=65535;
+
+    // A separate sRGB thumbnail remains readable in basic TIFF browsers.
+    const auto thumbSize=size.scaled(QSize(256,256).boundedTo(size),Qt::KeepAspectRatio)
+                             .expandedTo({1,1});
+    const int tw=thumbSize.width(),th=thumbSize.height();
+    QByteArray thumb(tw*th*3,Qt::Uninitialized);
+    constexpr Matrix srgb{{3.1338561,-1.6168667,-.4906146},{-.9787684,1.9161415,.0334540},
+                          {.0719453,-.2289914,1.4052427}};
+    for(int y=0;y<th;++y)for(int x=0;x<tw;++x) {
+        Vec rgb=srgb*xyz[size_t(y*h/th)*w+x*w/tw].rgb();
+        for(int c=0;c<3;++c) {
+            const double v=std::clamp(rgb[c],0.,1.);
+            thumb[3*(y*tw+x)+c]=char(qRound(255*(v<=.0031308?12.92*v:1.055*std::pow(v,1./2.4)-.055)));
+        }
+    }
+    Directory main(thumbSize,8,thumb.size());
+    main.longs(254,{1});main.longs(330,{0});
+    main.text(271,"Origin");main.text(272,"XYZ D50");main.text(305,"Origin 2");
+    main.tags[50706]={1,4,QByteArray("\1\4\0\0",4)};
+    main.tags[50707]={1,4,QByteArray("\1\1\0\0",4)};
+    main.text(50708,"Origin XYZ D50");
+    main.shorts(50778,{23}); // calibration illuminant D50
+    main.fractions(50721,{1,1,0,1,0,1, 0,1,1,1,0,1, 0,1,0,1,1,1},true);
+    main.fractions(50728,{96422,100000,1,1,82521,100000});
+    main.fractions(50730,{quint32(ev),1},true);
+    main.longs(51089,{w,h});
+    main.longs(51110,{1}); // No automatic black subtraction
+    Directory raw(size,16,quint32(xyz.size()*6),34892);
+    raw.longs(254,{0});raw.shorts(50713,{1,1});
+    const auto black=quint16(zero);
+    raw.shorts(50714,{black,black,black});raw.longs(50717,{65535,65535,65535});
+    raw.fractions(50718,{1,1,1,1});raw.longs(50719,{0,0});raw.longs(50720,{w,h});
+    raw.longs(50829,{0,0,h,w});
+    const quint32 sub=8+main.serialize(8).size();
+    const quint32 image=sub+raw.serialize(sub).size();
+    main.longs(330,{sub});main.longs(273,{image});
+    while(thumb.size()%4)thumb+='\0';
+    raw.longs(273,{quint32(image+thumb.size())});
+    QSaveFile out(file);
+    if(!out.open(QIODevice::WriteOnly))fail(out.errorString());
+    write(out,tiffStart);write(out,main.serialize(8));write(out,raw.serialize(sub));write(out,thumb);
+    constexpr int batch=65536;
+    QByteArray block(batch*6,Qt::Uninitialized);
+    for(size_t top=0;top<xyz.size();top+=batch) {
+        const int count=int(std::min<size_t>(batch,xyz.size()-top));
+        auto *dst=block.data();
+        for(int j=0;j<count;++j) {
+            const Vec value=xyz[top+j].rgb();
+            for(int c=0;c<3;++c)
+                qToLittleEndian<quint16>(std::clamp(qRound(zero+step*value[c]),0,65535),dst+6*j+2*c);
+        }
+        write(out,QByteArrayView(block).first(count*6));
+    }
+    if(!out.commit())fail(out.errorString());
+}
+} // namespace origin
