@@ -1,6 +1,7 @@
 #include "raw.h"
 #include "skin_kernel.h"
 #include "preview.h"
+#include "film.h"
 #include "edits.h"
 #include "display.h"
 #include <QColorSpace>
@@ -230,6 +231,46 @@ struct SceneBuffer {
 #endif
     double extended=0;
     int firstRow,rowCount;
+    bool metalFilm=false;
+    mutable std::optional<FilmKey> filmKey;
+    mutable std::shared_ptr<const SceneBuffer> simulation;
+    QVector<Sample> preFilm;
+
+    // The pre-curve histogram needs the ungraded camera output even when
+    // Film is bypassed. Sample it once per whole-image camera conversion.
+    void sampleFilmInput() {
+        const size_t step=std::max<size_t>(1,(clean.size()+32767)/32768);
+        preFilm.reserve((clean.size()+step-1)/step);
+        for(size_t i=0;i<clean.size();i+=step) {
+            auto v=clean[i].rgb();
+            preFilm.append(Sample{0,{stops(v.x),stops(v.y),stops(v.z),stops(ap1xyz.b.dot(v))},{}});
+        }
+    }
+
+    // Keep the camera output immutable. A post-film edit can reuse the film
+    // buffer and a stock change can reuse the camera conversion.
+    SceneBuffer(const SceneBuffer &source,const FilmPass &film,bool gpu)
+        :key(source.key),width(source.width),height(source.height),metalCamera(source.metalCamera),
+         metalSensor(source.metalSensor),mask(source.mask),extended(source.extended),
+         firstRow(source.firstRow),rowCount(source.rowCount),preFilm(source.preFilm) {
+#ifdef Q_OS_MACOS
+        if(gpu) {
+            auto result=film.run(source.metal,source.clean);
+            if(result.buffer) {
+                metal=std::move(result.buffer);
+                clean=result.pixels;
+                metalFilm=true;
+                return;
+            }
+        }
+#endif
+        reference.resize(source.clean.size());
+        rows(height,[&](int y){
+            for(int i=y*width;i<(y+1)*width;++i)
+                reference[i]=ScenePixel(film.apply(source.clean[i].rgb()));
+        });
+        clean=reference;
+    }
     SceneBuffer(const RawPhoto &raw,const CameraTransform &convert,InputKey k,const SceneBuffer *previous,
                 int first=0,int count=0)
         :key(k),width(k.area.width()),height(k.area.height()),firstRow(first),rowCount(count?count:height) {
@@ -420,13 +461,27 @@ std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const 
     QMutexLocker guard(&cacheLock);
     auto &slot=analysis?analysisCache:partial?regionCache:cache;
     if(!slot || !(slot->key==key)) {
+        auto camera=[&](const SceneBuffer *previous) {
+            auto frame=std::make_shared<SceneBuffer>(*this,convert,key,previous);
+            if(!analysis && !partial)frame->sampleFilmInput();
+            return frame;
+        };
         // Exports can read a CPU reference without evicting the interactive buffers.
-        if(!cameraPass && slot && slot->metalCamera)
-            return std::make_shared<SceneBuffer>(*this,convert,key,nullptr);
+        if(!cameraPass && slot && slot->metalCamera) {
+            auto cpu=camera(nullptr);
+            if(!edit.film.enabled)return cpu;
+            return std::make_shared<SceneBuffer>(*cpu,FilmPass(FilmKey(edit,catalog)),false);
+        }
         if(slot && (!cameraPass || !key.sameSamples(slot->key)))slot.reset();
-        slot=std::make_shared<SceneBuffer>(*this,convert,key,slot.get());
+        slot=camera(slot.get());
     }
-    return slot;
+    if(!edit.film.enabled)return slot;
+    const FilmKey film(edit,catalog);
+    if(!slot->simulation || slot->filmKey!=film) {
+        slot->simulation=std::make_shared<SceneBuffer>(*slot,FilmPass(film),cameraPass);
+        slot->filmKey=film;
+    }
+    return slot->simulation;
 }
 
 AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int target,bool *accelerated) const {
@@ -451,9 +506,9 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
     auto grid=size();
     if(std::max(grid.width(),grid.height())>2048)grid=grid/4;
     const Output output(upstream,catalog,target);
-    auto mode=preview && !output.spatial()?RenderMode::Preview:RenderMode::Reference;
+    auto mode=preview && (!output.spatial() || edit.film.enabled)?RenderMode::Preview:RenderMode::Reference;
     auto clean=sceneBuffer(upstream,catalog,grid,{},mode,true);
-    const auto gains=output.detail(*clean);
+    auto gains=output.detail(*clean);
     const int population=int(clean->clean.size());
     std::vector<unsigned> selected;
     bool tails=false;
@@ -462,7 +517,10 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
         const PreviewPass pass{clean->clean,gains,{},clean->width,QRect(QPoint(),grid),upstream,
                                output.tone,output.correction,output.levels,target,0,0,nullptr};
         tails=autoCandidates(clean->metal,pass,selected);
-        if(!tails && clean->metalCamera)clean=sceneBuffer(upstream,catalog,grid,{},RenderMode::Reference,true);
+        if(!tails && clean->metalCamera) {
+            clean=sceneBuffer(upstream,catalog,grid,{},RenderMode::Reference,true);
+            gains=output.detail(*clean);
+        }
     }
 #endif
     // The rank pass returns both tails plus a guard band. Evaluate those
@@ -475,7 +533,9 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
         for(int j=block*256;j<std::min(count,(block+1)*256);j++) {
             const int i=tails?int(selected[j]):j;
             auto rgb=clean->clean[i];
-            if(clean->metalCamera) {
+            // Film candidates are already in post-simulation AP1. Replacing
+            // them with a camera-only resample would drop the look.
+            if(clean->metalCamera && !edit.film.enabled) {
                 bool hit=false,extended;
                 const int y=i/grid.width();
                 const Footprint row(y,size().height(),grid.height());
@@ -527,6 +587,8 @@ Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,Q
         return renderFit(edit,catalog,target,raster,RenderMode::Reference,monitor);
     frame.metalCamera=clean->metalCamera;
     frame.metalSensor=clean->metalSensor;
+    frame.metalFilm=clean->metalFilm;
+    frame.preFilm=clean->preFilm;
     const auto gains=frame.metal?std::vector<float>{}:output.detail(*clean);
     if(!frame.metal)frame.samples.resize(cols*((h+sy-1)/sy));
     auto *trace=frame.samples.data();
@@ -580,6 +642,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
     tile.metalCamera=frame.metalCamera;
     tile.metalSensor=frame.metalSensor;
     tile.metalSpatial=output.spatial() && frame.metal;
+    tile.metalFilm=frame.metalFilm;
     QRegion missing(view.area);
     const auto old=frame.viewport;
     if(old.raster==view.raster && old.area.intersects(view.area)) {
@@ -592,6 +655,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
         tile.metal=tile.metal && frame.detail.metal;
         tile.metalCamera=tile.metalCamera && frame.detail.metalCamera;
         tile.metalSensor=tile.metalSensor && frame.detail.metalSensor;
+        tile.metalFilm=tile.metalFilm && frame.detail.metalFilm;
         tile.metalSpatial=tile.metalSpatial && frame.detail.metalSpatial;
     }
     auto *overlay=reinterpret_cast<QRgb *>(tile.skin.bits());
@@ -605,6 +669,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
                                tile.metalCamera?RenderMode::Preview:RenderMode::Reference);
         tile.metalCamera=tile.metalCamera && clean->metalCamera;
         tile.metalSensor=tile.metalSensor && clean->metalSensor;
+        tile.metalFilm=tile.metalFilm && clean->metalFilm;
         frame.newPixels+=part.width()*part.height();
         const auto src=part.translated(-halo.topLeft());
         const auto dest=part.topLeft()-view.area.topLeft();
@@ -619,7 +684,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
         if(clean->metalCamera) {
             clean=sceneBuffer(edit,catalog,view.raster,halo);
         }
-        const auto gains=output.detail(*clean);
+        auto gains=output.detail(*clean);
         tile.metal=tile.metalCamera=tile.metalSpatial=tile.metalSensor=false;
         rows(part.height(),[&](int dy){
             const int y=part.y()+dy,row=y-view.area.y();
@@ -685,6 +750,8 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     std::vector<ScenePixel> linear(xyz?n:0);
     QByteArray pixels(xyz?0:n*3*(bits/8),Qt::Uninitialized);
     const int length=std::max(w,h);
+    std::optional<FilmPass> film;
+    if(!xyz && edit.film.enabled)film.emplace(FilmKey(edit,catalog));
     const bool spatial=!xyz && output.spatial();
     const int stride=spatial?output.equalizer.alignment(length):1;
     const int pad=spatial?std::max(output.localTone.padding(length),3*(stride-1)):0;
@@ -701,16 +768,20 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
                                size(),area,convert.recovery,metal};
             // Export strips do not evict the active preview. Protect the one
             // shared sensor upload against concurrent preview work.
-            auto strip=[&]{
+            auto camera=[&]{
                 QMutexLocker guard(&cacheLock);
                 return SceneBuffer(*this,convert,key,nullptr,part.top(),rowsOut);
             }();
-            if(metal && (!strip.metalCamera || !strip.metalSensor))return false;
-            extended+=strip.extended*rowsOut;
+            if(metal && (!camera.metalCamera || !camera.metalSensor))return false;
+            extended+=camera.extended*rowsOut;
             if(xyz) {
-                std::copy(strip.clean.begin(),strip.clean.end(),linear.begin()+qsizetype(top)*w);
+                std::copy(camera.clean.begin(),camera.clean.end(),linear.begin()+qsizetype(top)*w);
                 continue;
             }
+            std::optional<SceneBuffer> printed;
+            if(film)printed.emplace(camera,*film,metal);
+            const auto &strip=printed?*printed:camera;
+            if(metal && film && !strip.metalFilm)return false;
             auto *dst=reinterpret_cast<uchar *>(pixels.data())+qsizetype(top)*w*3*(bits/8);
 #ifdef Q_OS_MACOS
             if(metal) {

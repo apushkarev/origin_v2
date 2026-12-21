@@ -82,7 +82,16 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
     check(obj["catOn"].isBool() && obj["locked"].isBool());
     next.locked=obj["locked"].toBool();
     next.bypassed.clear();
-    for(const auto &id:gradingSections) {
+    if(obj.contains("filmOn")) {
+        auto &film=next.film;
+        check(obj["filmOn"].isBool());
+        film.enabled=obj["filmOn"].toBool();
+        film.stock=obj["filmStock"].toString();film.paper=obj["filmPrint"].toString();
+        film.mode=obj["filmMode"].toInt(-1);
+        check(catalog.stocks.contains(film.stock) && catalog.papers.contains(film.paper) &&
+              film.mode>=0 && film.mode<=2);
+    }
+    for(const auto &id:gradingSections+filmSections) {
         const auto on=obj.value(id+"On");
         check(on.isUndefined() || on.isBool());
         if(!on.toBool(true))next.bypassed.insert(id);
@@ -118,8 +127,9 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
             if(old.toDouble()!=0)next.toneFilter=ToneFilter::Legacy;
         }
     }
-    for(int d=0;d<2;++d) {
-        auto channels=obj[d?"display":"scene"].toArray();
+    const int domains=obj.contains("filmOn")?3:2;
+    for(int d=0;d<domains;++d) {
+        auto channels=obj[d==2?"preScene":d?"display":"scene"].toArray();
         check(channels.size()==4);
         for(int c=0;c<4;++c) {
             auto points=channels[c].toArray();
@@ -134,7 +144,7 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
             }
             check((curve.front().x()==0 || curve.front().y()==0) &&
                   (curve.back().x()==1 || curve.back().y()==1));
-            next.curves[d][c]=curve;
+            (d==2?next.film.before:next.curves[d])[c]=curve;
         }
     }
     edit=std::move(next);

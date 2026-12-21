@@ -100,6 +100,23 @@ void verify() {
     mean/=packed.size()/2;
     std::printf("Spatial export vs reference: mean %.6f peak %d in 16 bits\n",mean,peak);
     check(peak<128 && mean<.25,"Excessive 16-bit export error");
+    e.film.enabled=true;
+    e.film.before[0]={{0,0},{.4,.33},{1,1}};
+    e.values["printGamma"]=.33;
+    e.values["trimBlack"]=-1;
+    o.gpu=true;
+    auto printed=run("film.tif");
+    check(printed["settings"].toObject()["filmOn"].toBool(),"Film missing from RGB record");
+    auto filmBytes=read(temp.filePath("film.tif")).right(bytes);
+    check(filmBytes!=packed,"Film missing from RGB export");
+    o.gpu=false;run("film-reference.tif");
+    auto filmCPU=read(temp.filePath("film-reference.tif")).right(bytes);
+    double filmError=0;
+    for(int i=0;i<bytes;i+=2)
+        filmError+=std::abs(int(qFromLittleEndian<quint16>(filmBytes.constData()+i))-
+                            int(qFromLittleEndian<quint16>(filmCPU.constData()+i)));
+    std::printf("Film export vs CPU mean %.6f in 16 bits\n",filmError/(bytes/2));
+    check(filmError/(bytes/2)<1,"Film export differed from reference");
     o.gpu=true;o.format=FileFormat::Dng;
     const auto record=run("conversion.dng");
     check(!record.contains("autoLevels") && record["conversionOnly"].toBool(),"DNG included Auto Curves");

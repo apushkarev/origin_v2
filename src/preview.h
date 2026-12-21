@@ -1,5 +1,6 @@
 #pragma once
 #include "processing.h"
+#include "curve_kernel.h"
 #include "scene.h"
 #include <span>
 
@@ -13,6 +14,20 @@ struct ScenePixel {
 };
 
 #ifdef Q_OS_MACOS
+inline void packCurve(const Curve &curve,int &first,int &count,std::vector<PreviewSegment> &segments) {
+    if(curve.isEmpty())return;
+    if(curve.size()==2 && curve.first()==QPointF(0,0) && curve.last()==QPointF(1,1))return;
+    first=int(segments.size());
+    count=int(curve.size())-1;
+    for(int i=0;i<count;i++) {
+        const auto a=curve[i],b=curve[i+1];
+        const auto slope=curveSlopes(curve,i);
+        const double h=b.x()-a.x();
+        segments.push_back({float(a.x()),float(b.x()),float(a.y()),float(b.y()),
+                            float(h*slope[0]),float(h*slope[1])});
+    }
+}
+
 struct MetalInput;
 // A mapped, shared Metal allocation. Both reconstruction paths can write
 // the sensor buffer. CPU spatial filters can read the AP1 buffer.

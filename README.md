@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.9.6) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.10.1) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -90,6 +90,25 @@ Use the switch at the right of a section header to compare a photo with and with
 Post-conversion CAT, Scene Tone, Shadows & Highlights, Saturation, Frequency Equalizer, Auto Curves and Curves each have a switch. **Curves** controls all manual channels in both Scene and Display. Its reset button clears only the selected curve. **Auto Curves** keeps your selected method when bypassed.
 
 Switches follow the photo through undo, redo, copy and paste, sidecars and export recipes. Earlier edits keep their CAT state and start with the other sections enabled. Previews, scopes, filmstrip thumbnails and rendered RGB exports use the enabled corrections. Linear DNG remains conversion-only.
+
+## Film
+
+Open **Film** between **Adjust** and **Info**. **Post-conversion CAT** sits above the film selectors. CAT, Auto Curves and Curves share their settings and switches with Adjust. All three operate on the simulated result.
+
+Use **Enable film** between Post-conversion CAT and Film Simulation to turn the entire film stage on or off. New photos start with Film off and Kodak Gold 200 on Kodak Portra Endura selected. Turning Film off bypasses the look and disables its controls. Turning it back on restores the selected pair, slider values, curves and individual section switches. CAT, Auto Curves and Curves remain independently adjustable in both states.
+
+| Section | What it does |
+|---|---|
+| Pre-simulation curve | Shape the scene in stops before the film response, using RGB and individual channel curves. The histogram shows the camera conversion before film. |
+| Print curve tuning | Adjust Gamma, Shadows and Highlights from the measured print response. This section starts open. |
+| Look preset | Choose Stock default, Print absolute or Normalized. Adjust Shaper, Color, Tone scale, Density and Taper. |
+| Trims | Refine black, white and gamma overall or adjust red and blue relative to green. |
+
+**Density** offsets the normalized print response in stops before the color LUT. +1 EV doubles the curve’s output luminance and −1 EV halves it. The final image also passes through the LUT and display transform. Density applies in Normalized mode and in Stock default for pairs with normalization enabled. Print absolute ignores Density.
+
+Origin 0.10.1 ignores the former Symmetric, Exposure and Black out offsets in saved Look Presets. Other settings and the pair’s own calibration are preserved. Profile EV and Scene tone Exposure remain available under Adjust.
+
+Origin uses Trichromate's 17 films and four print media. Its Metal pass renders the pre-curve, print shaper, Oklab 33³ LUT with tricubic interpolation, look controls and trims. It runs on linear AP1 after RAW conversion and before creative CAT and scene grading. The manual scene curves precede OpenDRT. Auto Curves and manual display curves follow it. The same film transform runs for Fit, zoom, filmstrip and RGB export. The CPU renderer is available as a reference and fallback. Linear DNG stops at camera conversion.
 
 ## Scene tone and color
 
@@ -220,6 +239,8 @@ CLI export requires a new output path. Use `--no-zip` for uncompressed TIFF, omi
 Both outputs matched the independent decoder, SSF Works and Trichromate reference calculations within one 16-bit code at the 864 sampled sites per image. [reference.py](tests/reference.py) regenerates the committed CSV fixtures and calibration record from the adjacent projects and the original captures. It first checks that the supplemental D50 matches the installed package. These checks establish numerical parity. Physical color accuracy depends on the capture light, chart and calibration.
 
 ## Build on macOS
+
+CMake reads the adjacent Trichromate v2 checkout and its Python environment. Set `TRICHROMATE_ROOT` and `TRICHROMATE_PYTHON` to override those paths. The build packages the saved Oklab looks and compiles the OFX renderer into Origin. Rebuild after rebaking looks. The finished app needs neither Python nor an installed OFX plugin.
 
 For JPEG and ZIP use libjpeg-turbo with the TurboJPEG 3.1 ICC API and zlib. To enable JPEG XL on a fresh checkout, see [codec setup](research/preview/export.md#build). The installed app includes the encoders.
 

@@ -836,6 +836,8 @@ void Window::describeRaw() {
         if(edit.autoCurve!=AutoCurve::Off)
             renderer+=f.metalAuto?"<br>Auto Curves · Metal + CPU":"<br>Auto Curves · CPU";
     }
+    if(edit.film.enabled)renderer+=f.metalFilm && (!zoomed || f.detail.metalFilm)?
+        "<br>Trichromate · Metal":"<br>Trichromate · CPU";
     inspector->describe(QString("<b>%27 &nbsp; · &nbsp; %1</b><p>%2<br>%3 &nbsp; · &nbsp; %4<br>"
         "%5 × %6 %28 → %7 × %8<br>Black %9 &nbsp; · &nbsp; White %10<br>Input limit %11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
         "<p><b>Preview renderer</b><br>%31<br>%24 × %25 preview</p>"

@@ -1,4 +1,6 @@
 #include "processing.h"
+#include "film.h"
+#include "display.h"
 #include "skin_kernel.h"
 #include "scene.h"
 
@@ -10,6 +12,10 @@
 #include <QMatrix4x4>
 #include <algorithm>
 #include <cmath>
+
+static void registerFilmCatalog() {
+    Q_INIT_RESOURCE(origin_film);
+}
 
 namespace origin {
 
@@ -30,6 +36,21 @@ static QVector3D triple(const QJsonArray &a) {
 }
 
 Catalog::Catalog() {
+    static const auto manifest=[]{
+        registerFilmCatalog();
+        return jsonResource("film/manifest.json").object();
+    }();
+    auto menu=[&](QString name,QStringList &keys,QStringList &labels) {
+        for(const auto &item:manifest[name].toArray()) {
+            const auto obj=item.toObject();
+            keys<<obj["id"].toString();
+            labels<<obj["label"].toString();
+        }
+    };
+    menu("films",stocks,stockNames);
+    menu("prints",papers,paperNames);
+    defaults.film.stock=manifest["default_film"].toString();
+    defaults.film.paper=manifest["default_print"].toString();
     families = {"Planckian", "Fluorescent", "Blue Bump LED", "Special LED", "D50", "Measured daylight"};
     cameras = {"Nikon Z f", "Nikon D3500", "Leica M9", "Olympus Stylus 1", "Olympus XZ-2"};
     color = jsonResource("lights.json").object();
@@ -65,6 +86,7 @@ Catalog::Catalog() {
     }
     for (auto &set : defaults.curves)
         for (auto &curve : set) curve = {{0, 0}, {1, 1}};
+    defaults.film.before=defaults.curves[0];
 }
 
 void Catalog::resetGrade(Edit &edit,const QString &section) const {
@@ -78,7 +100,11 @@ void Catalog::resetGrade(Edit &edit,const QString &section) const {
         resetSliders("highlight");
     } else if(section=="autoCurve")edit.autoCurve=AutoCurve::Off;
     else if(section=="curves")edit.curves=defaults.curves;
-    else resetSliders(section);
+    else if(section=="preCurve")edit.film.before=defaults.film.before;
+    else {
+        if(section=="lookPreset")edit.film.mode=0;
+        resetSliders(section);
+    }
 }
 
 // Resolve once before building CPU operators, Metal uniforms and analysis keys.
@@ -86,6 +112,10 @@ void Catalog::resetGrade(Edit &edit,const QString &section) const {
 Edit Catalog::effective(const Edit &stored) const {
     Edit applied=stored;
     for(const auto &id:stored.bypassed)resetGrade(applied,id);
+    if(!stored.film.enabled) {
+        for(const auto &id:filmSections)resetGrade(applied,id);
+        applied.film=defaults.film;
+    }
     return applied;
 }
 
@@ -122,21 +152,25 @@ bool Edit::setNeutral(double r,double g,double b) {
 QJsonObject Edit::json() const {
     QJsonObject result{{"profile", camera}, {"lamp", lamp}, {"recovery", recovery}, {"locked", locked},
                        {"wbMode", wb=="Follow source" ? "source" : wb=="Sampled" ? "sampled" : "shot"}};
-    for(const auto &id:gradingSections)result[id+"On"]=!bypassed.contains(id);
+    for(const auto &id:gradingSections+filmSections)result[id+"On"]=!bypassed.contains(id);
+    result["filmOn"]=film.enabled;
+    result["filmStock"]=film.stock;
+    result["filmPrint"]=film.paper;
+    result["filmMode"]=film.mode;
     if(sampled)result["sampledGains"]=QJsonArray{(*sampled)[0],1.,(*sampled)[2]};
     result["eqVersion"]=3;
     result["autoCurve"]=autoCurve==AutoCurve::PerChannel?"per-channel":
                         autoCurve==AutoCurve::DarkLight?"dark-light":"off";
     result["toneFilter"]=toneFilter==ToneFilter::Guarded?"guarded":"legacy";
     for (auto i = values.begin(); i != values.end(); ++i) result[i.key()] = i.value();
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
         QJsonArray set;
-        for (const Curve &curve : curves[i]) {
+        for (const Curve &curve : (i==2?film.before:curves[i])) {
             QJsonArray points;
             for (QPointF p : curve) points.append(QJsonArray{p.x(), p.y()});
             set.append(points);
         }
-        result[i ? "display" : "scene"] = set;
+        result[i==2?"preScene":i?"display":"scene"] = set;
     }
     return result;
 }
@@ -176,7 +210,7 @@ static QMatrix4x4 diagonal(QVector3D v) {
     return m;
 }
 
-static QMatrix4x4 balance(const Catalog &data, const Edit &edit, int target) {
+static QMatrix4x4 balance(const Catalog &data, const Edit &edit, int target,QMatrix4x4 *after=nullptr) {
     const auto lamp=data.light(edit);
     const auto coords=data.color["matrices"].toArray()[target].toArray();
     QMatrix4x4 primaries;
@@ -205,7 +239,9 @@ static QMatrix4x4 balance(const Catalog &data, const Edit &edit, int target) {
         matrix=adapt(white(5000,v["rawTint"]*.00025),white(5000,0))*matrix;
     if (v["temp"]!=6000 || v["tint"]!=0) {
         const double duv=data.color["whiteDuv"].toDouble();
-        matrix=adapt(white(v["temp"],duv+v["tint"]*.00025),white(6000,duv))*matrix;
+        auto cat=adapt(white(v["temp"],duv+v["tint"]*.00025),white(6000,duv));
+        if(after)*after=cat;
+        else matrix=cat*matrix;
     }
     return matrix;
 }
@@ -282,7 +318,9 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
     result.pixels=QImage(input.size(),QImage::Format_ARGB32);
     result.pixels.setColorSpace(targetSpace(target));
     const auto gain=toneTable(edit);
-    const auto matrix=balance(catalog,edit,target);
+    const bool simulation=edit.film.enabled && !original;
+    QMatrix4x4 after;
+    const auto matrix=balance(catalog,edit,target,simulation?&after:nullptr);
     const SceneTone tone(edit.values,edit.toneFilter);
     const LocalTone localTone(edit.values,edit.toneFilter);
     const Equalizer eq(edit.values);
@@ -291,6 +329,42 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
     auto place=[&](QVector3D v) {
         return v*gain[std::clamp(qRound(weights.dot({v.x(),v.y(),v.z()})*4096),1,16384)];
     };
+    // The example gallery has rendered RGB assets. Transform the linearized
+    // examples to the same AP1 film input used by real camera frames.
+    std::vector<QVector3D> printed;
+    if(simulation) {
+        const auto p3=ap1ToDisplayP3(),srgb=displayP3To709();
+        const auto toAP1=p3.inverse(),toP3=srgb.inverse();
+        const int count=input.width()*input.height();
+        std::vector<ScenePixel> scene(count);
+        printed.resize(count);
+        for(int y=0;y<input.height();++y) {
+            const auto *line=reinterpret_cast<const QRgb *>(input.constScanLine(y));
+            for(int x=0;x<input.width();++x) {
+                auto pixel=line[x];
+                auto v=place(matrix.mapVector({linear[qRed(pixel)],linear[qGreen(pixel)],linear[qBlue(pixel)]}));
+                Vec rgb{v.x(),v.y(),v.z()};
+                Vec ap1=toAP1*(target?rgb:toP3*rgb);
+                const int at=y*input.width()+x;
+                scene[at]=ScenePixel(ap1);
+                if(at%16==0)result.preFilm.append(Sample{0,{stops(ap1.x),stops(ap1.y),stops(ap1.z),
+                    stops(Vec{.2722287168,.6740817658,.0536895174}.dot(ap1))},{}});
+            }
+        }
+        const FilmPass film(FilmKey(edit,catalog));
+        std::span<const ScenePixel> mapped;
+#ifdef Q_OS_MACOS
+        MetalPixels gpu;
+        if(!qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU"))gpu=film.run({},scene);
+        mapped=gpu.pixels;
+        result.metalFilm=bool(gpu.buffer);
+#endif
+        for(int i=0;i<count;++i) {
+            Vec v=p3*(mapped.empty()?film.apply(scene[i].rgb()):mapped[i].rgb());
+            if(!target)v=srgb*v;
+            printed[i]=after.mapVector({float(v.x),float(v.y),float(v.z)});
+        }
+    }
     if(!original && (eq.enabled || localTone.enabled())) {
         const int count=input.width()*input.height();
         std::vector<float> y(eq.enabled?count:0),guide(localTone.enabled()?count:0);
@@ -298,11 +372,11 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
             const auto *line=reinterpret_cast<const QRgb *>(input.constScanLine(row));
             for(int x=0;x<input.width();++x) {
                 QRgb p=line[x];
-                auto v=matrix.mapVector({linear[qRed(p)],linear[qGreen(p)],linear[qBlue(p)]});
                 int i=row*input.width()+x;
+                auto v=simulation?printed[i]:matrix.mapVector({linear[qRed(p)],linear[qGreen(p)],linear[qBlue(p)]});
                 if(eq.enabled)y[i]=float(weights.dot({v.x(),v.y(),v.z()}));
                 if(localTone.enabled()) {
-                    auto rgb=place(v);
+                    auto rgb=simulation?v:place(v);
                     guide[i]=tone.maskStops({rgb.x(),rgb.y(),rgb.z()},weights);
                 }
             }
@@ -335,8 +409,7 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
             QRgb p=src[x];
             QVector3D v(linear[qRed(p)],linear[qGreen(p)],linear[qBlue(p)]);
             if (!original) {
-                v=matrix.mapVector(v);
-                v=place(v);
+                v=simulation?printed[y*input.width()+x]:place(matrix.mapVector(v));
                 const auto sat=tone.apply({v.x(),v.y(),v.z()},weights,
                                           detail.empty()?1.:detail[y*input.width()+x]);
                 v={float(sat.x),float(sat.y),float(sat.z)};

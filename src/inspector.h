@@ -29,6 +29,12 @@ private:
     int target=0;
     Frame frame;
     QVBoxLayout *stack;
+    QComboBox *stock,*paper,*filmMode;
+    QPushButton *filmOn;
+    QWidget *filmControls;
+    Segments *beforeChannel;
+    CurveEditor *beforeCurve;
+    void simulation();
     Scopes *scopes;
     QComboBox *camera,*family,*mode,*recovery;
     LightGrid *swatches;

@@ -34,8 +34,9 @@ The initial GPU backend uses native Metal compute on macOS behind the Qt worker 
 | Image header | Previous and next, filename, position, camera model, shutter speed, aperture, ISO, Linear DNG framing, hold-to-Compare, clipping and grid. Omit missing capture data. On narrow windows put the capture details under the filename inside the same bar. Put numerical pixel information in Info. |
 | Viewer | Fit to the physical image area with a small margin. At 100% map one image pixel to one device pixel. Support pan, wheel zoom about the pointer, double-click to toggle Fit and 100%. Preserve framing when comparing. |
 | Lower toolbar | Filmstrip and hand on the left. Center zoom out, Fit, 100% and zoom in. The filmstrip opens beneath the viewer with an outlined selection and an edit mark. |
-| Right sidebar | A fixed scope area above Adjust and Info, 85% as tall as the sidebar is wide. Only the controls beneath the tabs scroll. Keep scope selection and the active tab when changing photos. |
+| Right sidebar | A fixed scope area above Adjust, Film and Info, 85% as tall as the sidebar is wide. Only the controls beneath the tabs scroll. Keep scope selection and the active tab when changing photos. |
 | Adjust | Camera profile first. Then **Conversion Settings**, **Post-conversion CAT**, **Scene tone**, **Shadows & Highlights**, **Saturation**, **Frequency equalizer**, **Auto Curves** and **Curves**, in that order. Frequency equalizer and Curves start closed. The rest start open. Conversion Settings contains the WB pipette and stays active. Every grading header has a bypass switch. Right-click an interior curve point to remove it. Collapsing a section preserves its effect. |
+| Film | Shared **Post-conversion CAT** first, then **Enable film**, film and print selection, **Pre-simulation curve**, **Print curve tuning**, **Look preset**, **Trims** and the two shared curve sections. Only Print curve tuning opens initially among the four film sections. |
 | Info | Source and preview sizes, file and camera details, profile, selected light, balance mode, exposures and display path. Hover the RAW viewer for camera RGB before white balance and exposure. |
 
 Use the mockup's charcoal surfaces, amber active state, muted uppercase collapsible headings and brighter mixed-case setting names. Every setting label opens help with its purpose, choices or range, step and reset value as applicable. Use a fixed, centered chevron that rotates when the section opens. Keep section help and reset independent of disclosure. Drag slider labels for continuous changes, allow numeric entry and double-click tracks to reset. Group a drag into one undo step. A click on the CCT/Duv readout opens the active spectrum. Keep the control text, defaults and ranges in [settings.json](assets/settings.json).
@@ -118,7 +119,8 @@ Given recovered and balanced camera RGB `x` including any Planckian tint, let `F
 ```text
 XYZ_D50     = F(2^p × x)
 clean_AP1   = D50_to_AP1(XYZ_D50)
-scene_input = 2^e × post_CAT(clean_AP1)
+printed_AP1 = Film(pre_curve(clean_AP1)) if enabled else clean_AP1
+scene_input = 2^e × post_CAT(printed_AP1)
 ```
 
 Apply each exposure once. A capture one stop below calibration can use **Profile EV +1, Exposure 0**. Leave that gain visible. Raising Exposure to +1 adds another stop. A nonlinear profile may change color with input level, so the two sliders are independent. Only an explicit edit to Exposure can offset the brightness. Neither slider changes sensor clipping evidence.
@@ -143,7 +145,7 @@ Record `profileEvMode = visible-pre-profile` with both values. Preserve the hist
 
 ### Post-conversion CAT · CCT and tint
 
-Place this optional correction immediately after the profile and D50 XYZ → linear AP1 conversion. Provide **CCT (K)** and **Tint** sliders with numeric entry, bypass and reset. Interpret the controls as the scene white to neutralize. Reset to the exact ACES working white and an identity transform. Treat the displayed 6000 K and zero tint as the exact identity preset. Express tint as a signed offset from the working white’s Duv in CIE 1960 uv. Check that increasing Kelvin warms the image and positive tint adds magenta.
+Place this optional correction after film simulation. When Film is off, use the profile output converted to linear AP1. Provide **CCT (K)** and **Tint** sliders with numeric entry, bypass and reset. Interpret the controls as the scene white to neutralize. Reset to the exact ACES working white and an identity transform. Treat the displayed 6000 K and zero tint as the exact identity preset. Express tint as a signed offset from the working white’s Duv in CIE 1960 uv. Check that increasing Kelvin warms the image and positive tint adds magenta.
 
 Convert linear AP1 to XYZ, adapt the selected white to the ACES white at equal Y, then return to AP1. Cache the composite 3 × 3 matrix. Preserve signed and above-white values. A change here reuses the developed AP1 buffer and leaves RAW gains, lamp, recovery, camera profile and sensor clipping flags untouched. Follow it with scene exposure (one 2^EV gain, initially 0 EV), tone, scene curves and display rendering.
 
@@ -153,6 +155,12 @@ Convert linear AP1 to XYZ, adapt the selected white to the ACES white at equal Y
 - Check exact Planckian endpoints, continuity across validated intervals, gray picks and WB reset without doubled gains. Compare each stage to Python on the seven D3500 pairs and the Z f. Match the [bracket study](../ssf_works/docs/raw_pipeline/capture_ev.md) under its original 648-patch fit and reference assumptions, then report deviations for the full profile.
 - Use an unclipped linear neutral ramp and identity profile to verify gains of 1×, 2× and 4× for (p,e) = (0,0), (+1,0) and (+1,+1). For real profiles compare each value with the reference reader. Confirm changing Exposure reuses the profiled buffer and changing Profile EV invalidates it.
 - Test each CAT alone and both together. Check identity at reset, the direction of both axes, neutral ramps, skin and bright saturated samples. On a fixed FL11 profile, changing post-conversion CCT or tint must update the preview and live scopes with no camera-profile evaluation. Reopen the edit and verify the same output.
+
+### Film · Trichromate print simulation
+
+The native tab reuses CAT, Auto Curves and Curves across both views. The CAT controls sit above film selection for quick access. Their processing stays downstream of the simulation. Use one explicit **Enable film** switch above Film Simulation. Bypass disables the selectors and four film control groups, preserving their values and local switches. The look preset uses the stored film and paper calibration with no manual exposure, symmetric placement or black lift offsets. Density shifts the normalized tone curve in EV before the LUT. A separate pre-simulation scene curve precedes the print response.
+
+Use the same Oklab catalog and Metal transform as the Trichromate OFX, with the linear AP1 to XYZ D50 bridge in Origin. Cache camera and film output separately. A shared correction can change without rerunning the simulation. Render the visible zoom region with spatial overlap, full-image Auto Curves analysis, thumbnails and full-size RGB exports through the same pipeline. Keep Linear DNG at the camera conversion boundary. Verify the entire catalog against the CPU reference, including print tuning, look overrides, trims, bypass and edit restoration.
 
 ## O3 · Recover actual highlight loss
 

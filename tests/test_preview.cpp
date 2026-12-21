@@ -388,6 +388,22 @@ void integration(const Catalog &c) {
     e.values["shadowRadius"]=3;e.values["highlightRadius"]=1.5;
     e.values["temp"]=5850;e.values["ev"]=.3;
     e.curves[0][1]={{0,0},{.5,.58},{1,1}};
+    auto film=e;
+    film.film.enabled=true;
+    film.film.before[0]={{0,0},{.45,.51},{1,1}};
+    film.values["printGamma"]=.22;
+    film.values["trimGammaB"]=.2;
+    const auto before=raw.renderFit(e,c,0,native,RenderMode::Preview);
+    auto printed=raw.renderFit(film,c,0,native,RenderMode::Preview);
+    check(!before.preFilm.isEmpty() && before.preFilm.size()==printed.preFilm.size(),"Missing film input histogram");
+    check(printed.pixels!=before.pixels,"Missing simulation");
+    check(printed.metalFilm || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"Film fell back to CPU");
+    compare(raw.renderFit(film,c,0,native),printed);
+    raw.refine(printed,film,c,0,{native,{31,27,303,200}});
+    check(difference(printed.pixels.copy(31,27,303,200),printed.detail.pixels)<=1,"Film tile mismatch");
+    check(printed.detail.metalFilm==printed.metalFilm,"Film zoom renderer");
+    film.film.enabled=false;
+    check(raw.renderFit(film,c,0,native,RenderMode::Preview).pixels==before.pixels,"Film bypass");
     bypass(raw,c,e);
     skinPreview(raw,e,c);
     // Reuse the same AP1 raster as amount, width and the guide change.

@@ -44,16 +44,7 @@ void configure(const PreviewPass &job,PreviewUniforms &p,std::vector<PreviewSegm
     }
     for(int k=0;k<8;++k) {
         const auto &curve=job.edit.curves[k/4][k%4];
-        if(curve.size()==2 && curve.first()==QPointF(0,0) && curve.last()==QPointF(1,1))continue;
-        p.first[k]=int(segments.size());
-        p.count[k]=int(curve.size())-1;
-        for(int i=0;i<p.count[k];i++) {
-            const auto a=curve[i],b=curve[i+1];
-            const auto slope=curveSlopes(curve,i);
-            const double h=b.x()-a.x();
-            segments.push_back({float(a.x()),float(b.x()),float(a.y()),float(b.y()),
-                                float(h*slope[0]),float(h*slope[1])});
-        }
+        packCurve(curve,p.first[k],p.count[k],segments);
     }
 }
 
@@ -75,7 +66,7 @@ struct Device {
 
     Device() {
         if(!queue)return;
-        auto library=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/preview_kernel.h"});
+        auto library=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h"});
         pipeline=metal::kernel(library,@"previewPass");
         QFile source(":/src/camera_kernel.h");
         if(pipeline && source.open(QIODevice::ReadOnly))camera=compile(source.readAll(),@"cameraPass");
@@ -276,7 +267,7 @@ MetalPixels cameraToLinear(const MetalPixels &input,const std::shared_ptr<const 
 
 bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,int bits,uchar *dst) {
     @autoreleasepool {
-        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/preview_kernel.h"});
+        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h"});
         static auto rgb=metal::kernel(lib,@"exportRGB");
         if(!cache || !rgb)return false;
         PreviewUniforms p{};
@@ -299,7 +290,7 @@ bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pas
 bool autoCandidates(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,
                     std::vector<unsigned> &indices) {
     @autoreleasepool {
-        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/preview_kernel.h",":/src/analysis_kernel.h"});
+        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h",":/src/analysis_kernel.h"});
         static auto rank=metal::kernel(lib,@"rankCodes"),sum=metal::kernel(lib,@"sumCodes"),
                     cut=metal::kernel(lib,@"cutoffs"),select=metal::kernel(lib,@"candidates");
         if(!rank || !sum || !cut || !select)return false;

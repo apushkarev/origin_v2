@@ -1,0 +1,93 @@
+#include "film.h"
+#include "raw.h"
+#include "edits.h"
+#include <QCoreApplication>
+#include <cmath>
+#include <cstdio>
+
+using namespace origin;
+
+static void check(bool ok,const char *message) {if(!ok)fail(message);}
+
+static void checkLookSettings(const Catalog &catalog) {
+    auto saved=catalog.defaults;
+    saved.film.enabled=true;
+    saved.film.mode=2;
+    saved.values["densityOffset"]=.4;
+    saved.bypassed.insert("trims");
+    auto legacy=saved.json();
+    legacy["symmetricEV"]=1.;
+    legacy["filmEV"]=-.5;
+    legacy["blackOut"]=.04;
+    Edit loaded=catalog.defaults;
+    restoreSettings({{"settings",legacy}},catalog,loaded,{});
+    check(loaded==saved,"Retired sliders affected restoration");
+    for(auto name:{"filmEV","symmetricEV","blackOut"})
+        check(!catalog.sliders.contains(name) && !loaded.json().contains(name),"Retired setting still saved");
+
+    // Density changes normalized print luminance. Absolute mode ignores it.
+    auto render=[&](int mode,double density) {
+        loaded.film.mode=mode;
+        loaded.values["densityOffset"]=density;
+        return FilmPass(FilmKey(loaded,catalog)).apply({.18,.18,.18}).y;
+    };
+    check(render(1,1.)==render(1,-1.),"Absolute print affected by density");
+    check(render(2,1.)>render(2,0.) && render(2,0.)>render(2,-1.),"Normalized density direction");
+}
+
+static void checkLooks(const Catalog &catalog) {
+    auto e=catalog.defaults;
+    check(!e.film.enabled && catalog.stocks.size()==17 && catalog.papers.size()==4,"Default catalog");
+    e.film.enabled=true;
+    e.film.before[0]={{0,0},{.34,.43},{.65,.58},{1,1}};
+    e.film.before[2]={{0,0},{.2,.24},{1,1}};
+    e.values["printGamma"]=.26;e.values["printShadows"]=.19;e.values["printHighlights"]=-.21;
+    e.values["shaperStrength"]=.25;e.values["colorStrength"]=.88;e.values["toneOffset"]=-.11;
+    e.values["chromaTaper"]=.23;e.values["densityOffset"]=.22;
+    e.values["trimGamma"]=.4;e.values["trimBlack"]=.2;e.values["trimWhite"]=-.45;
+    e.values["trimGammaB"]=.23;e.values["trimWhiteR"]=-.2;e.values["trimBlackB"]=.04;
+
+    std::vector<ScenePixel> chart;
+    for(int i=0;i<2049;++i) {
+        double y=.18*std::exp2((i%97)/8.-8.);
+        chart.emplace_back(Vec{y*(.83+.63*std::sin(.021*i)),y,y*(.91+.96*std::cos(.057*i))});
+    }
+    chart.emplace_back();
+    int count=0,accelerated=0;
+    double peak=0,mean=0;
+    for(auto &stock:catalog.stocks)for(auto &paper:catalog.papers) {
+        e.film.stock=stock;e.film.paper=paper;e.film.mode=count++%3;
+        auto copy=catalog.defaults;
+        restoreSettings({{"settings",e.json()}},catalog,copy,{});
+        check(copy==e,"Film settings did not round-trip");
+        FilmPass pass(FilmKey(e,catalog));
+        std::span<const ScenePixel> result;
+#ifdef Q_OS_MACOS
+        auto gpu=pass.run({},chart);
+        result=gpu.pixels;
+        if(gpu.buffer)++accelerated;
+#endif
+        for(size_t i=0;i<chart.size();++i) {
+            auto ref=pass.apply(chart[i].rgb());
+            for(int c=0;c<3;++c) {
+                check(std::isfinite(ref[c]),"Non-finite reference");
+                if(result.empty())continue;
+                double x=result[i].rgb()[c];
+                check(std::isfinite(x),"Non-finite Metal output");
+                double diff=std::abs(x-ref[c])/(1+std::abs(ref[c]));
+                peak=std::max(peak,diff);mean+=diff;
+            }
+        }
+    }
+    mean/=3*chart.size()*count;
+    printf("%d/%d looks on Metal, AP1 error / (1 + abs(reference)) max %.8g mean %.8g\n",
+        accelerated,count,peak,mean);
+    check(!qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL") || accelerated==count,"Film Metal unavailable");
+    check(peak<.0001 && mean<.000003,"Film Metal parity");
+}
+
+int main(int argc,char **argv) {
+    QCoreApplication app(argc,argv);
+    try {Catalog c;checkLookSettings(c);checkLooks(c);}
+    catch(const std::exception &e) {std::fprintf(stderr,"%s\n",e.what());return 1;}
+}

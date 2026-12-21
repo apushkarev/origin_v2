@@ -23,6 +23,7 @@ protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);p.setPen(Qt::NoPen);
+        if(!isEnabled())p.setOpacity(.4);
         p.setBrush(QColor(isChecked()?"#f3be73":"#65686c"));p.drawRoundedRect(0,2,27,15,7.5,7.5);
         p.setBrush(QColor("#202124"));p.drawEllipse(isChecked()?14:2,4,11,11);
     }
@@ -37,23 +38,23 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     root->addWidget(scopes);
     auto *tabs=panel("tabs");
     tabs->setFixedHeight(46);
-    auto *h=row(tabs,15,12);
+    auto *h=row(tabs,12,6);
     auto *pages=new QStackedWidget;
     auto *group=new QButtonGroup(this);
-    for (int i=0;i<2;++i) {
-        auto *tab=button(i?"info":"adjust",i?"Info":"Adjust",i?"info":"sliders");
+    for (int i=0;i<3;++i) {
+        auto *tab=button(i==0?"adjust":i==1?"filmTab":"info",i==0?"Adjust":i==1?"Film":"Info",
+                         i==0?"sliders":i==1?"film":"info");
         tab->setProperty("tab",true);
         tab->setFixedHeight(44);tab->setCheckable(true);tab->setChecked(i==0);
         group->addButton(tab,i);h->addWidget(tab);
     }
-    connect(group,&QButtonGroup::idClicked,pages,&QStackedWidget::setCurrentIndex);
     h->addStretch();
     auto *revert=button("revert",{},"reset","Reset all adjustments");
     connect(revert,&QPushButton::clicked,this,[this]{emit edited(defaults);});
     h->addWidget(revert);
     root->addWidget(tabs);root->addWidget(pages,1);
     auto *adjust=new QWidget;
-    stack=column(adjust);
+    auto *common=column(adjust);
     auto *area=scrollPane(adjust);
     area->setObjectName("controls");
     pages->addWidget(area);
@@ -65,6 +66,25 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     pixel=paragraph({});pixel->setObjectName("pixel");pixel->setWordWrap(true);pixel->setMargin(15);
     fields->addWidget(pixel);fields->addWidget(info);fields->addStretch();
     pages->addWidget(scrollPane(metadata));
+    // CAT, Auto Curves and Curves are the same live widgets on both tabs.
+    auto *cameraBlock=new QWidget;
+    auto *filmBlock=new QWidget;
+    auto *toneBlock=new QWidget;
+    common->addWidget(cameraBlock);
+    filmBlock->hide();
+    connect(group,&QButtonGroup::idClicked,this,[=,scroll=std::array<int,2>{},active=0](int i) mutable {
+        pages->setCurrentIndex(i==2?1:0);
+        if(i==2 || i==active)return;
+        scroll[active]=area->verticalScrollBar()->value();
+        active=i;
+        cameraBlock->setVisible(i==0);
+        toneBlock->setVisible(i==0);
+        filmBlock->setVisible(i==1);
+        common->activate();
+        QTimer::singleShot(0,area,[area,value=scroll[i]]{area->verticalScrollBar()->setValue(value);});
+    });
+
+    stack=column(cameraBlock);
     auto *first=new QWidget;
     auto *p=column(first);
     p->setContentsMargins(18,17,18,17);
@@ -75,11 +95,19 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     });
     stack->addWidget(first);
     conversion();
+    // CAT is first on Film for access. It still processes the simulated result.
+    stack=common;
     addSliders(section("adaptation"),"cat");
+    common->addWidget(filmBlock);
+    stack=column(filmBlock);
+    simulation();
+    common->addWidget(toneBlock);
+    stack=column(toneBlock);
     addSliders(section("tone"),"tone");
     localTone();
     addSliders(section("saturation"),"saturation");
     addSliders(section("equalizer",false),"equalizer");
+    stack=common;
     autoCurves();
     curves();
     stack->addStretch();
@@ -128,11 +156,11 @@ QVBoxLayout *Inspector::section(QString key,bool open) {
     connect(expand,&QPushButton::toggled,body,&QWidget::setVisible);
     expand->setChecked(open);
     body->setVisible(open);
-    if (key=="autoCurve" || key=="curves" || key=="equalizer" || key=="localTone") connect(expand,&QPushButton::toggled,this,[this,head](bool expanded){
+    if (key=="autoCurve" || key=="curves" || key=="equalizer" || key=="localTone" || filmSections.contains(key)) connect(expand,&QPushButton::toggled,this,[this,head](bool expanded){
         if (!expanded) return;
         QTimer::singleShot(0,this,[this,head]{
             auto *area=findChild<QScrollArea *>("controls");
-            area->verticalScrollBar()->setValue(head->y());
+            area->verticalScrollBar()->setValue(head->mapTo(area->widget(),QPoint()).y());
         });
     });
     auto *help=button("help-"+key,{},"help","About "+title);
@@ -149,7 +177,7 @@ QVBoxLayout *Inspector::section(QString key,bool open) {
         h->insertWidget(h->count()-1,picker);
     } else {
         const auto id=key=="adaptation"?QString("cat"):key;
-        Q_ASSERT(gradingSections.contains(id));
+        Q_ASSERT(gradingSections.contains(id) || filmSections.contains(id));
         auto *toggle=new Switch(id,title);
         switches.insert(id,toggle);
         bodies.insert(id,body);
@@ -249,6 +277,76 @@ void Inspector::conversion() {
     });
 }
 
+void Inspector::simulation() {
+    auto *master=panel("filmMaster");
+    master->setFixedHeight(42);
+    auto *header=row(master,15,2);
+    filmOn=new Switch("film","film simulation and all film controls");
+    auto *label=button("toggleFilm","Enable film","film",filmOn->toolTip());
+    label->setFocusPolicy(Qt::NoFocus);
+    connect(label,&QPushButton::clicked,filmOn,&QPushButton::click);
+    header->addWidget(label,1);
+    auto *resetFilm=button("reset-film",{},"reset","Reset film settings");
+    resetFilm->setIconSize({14,14});
+    connect(resetFilm,&QPushButton::clicked,this,[this]{
+        auto e=current;
+        for(const auto &id:filmSections)catalog.resetGrade(e,id);
+        e.film=defaults.film;
+        emit edited(e);
+    });
+    connect(filmOn,&QPushButton::clicked,this,[this](bool on){
+        auto e=current;e.film.enabled=on;emit edited(e);
+    });
+    header->addWidget(resetFilm);header->addWidget(filmOn);
+    stack->addWidget(master);
+
+    // The master is independent of each section switch and the shared grade.
+    filmControls=new QWidget;
+    stack->addWidget(filmControls);
+    stack=column(filmControls);
+    auto *selection=new QWidget;
+    auto *v=column(selection,7);
+    v->setContentsMargins(18,9,16,14);
+    auto *title=button("help-film","FILM SIMULATION","help","About film simulation");
+    title->setProperty("sectionTitle",true);
+    title->setIconSize({14,14});
+    connect(title,&QPushButton::clicked,this,[this]{showHelp("film");});
+    v->addWidget(title,0,Qt::AlignLeft);
+    stock=combo("filmStock",catalog.stockNames);
+    paper=combo("filmPaper",catalog.paperNames);
+    setting(v,"filmStock","Film stock",stock);
+    setting(v,"filmPaper","Print medium",paper);
+    stack->addWidget(selection);
+
+    auto *pre=section("preCurve",false);
+    beforeChannel=new Segments("preChannel",{"RGB","Red","Green","Blue"});
+    beforeCurve=new CurveEditor;
+    beforeCurve->setObjectName("beforeCurve");
+    beforeCurve->setAccessibleName("Pre-simulation scene curve");
+    pre->addWidget(beforeChannel);pre->addWidget(beforeCurve);
+    connect(beforeChannel,&Segments::selected,this,&Inspector::refreshCurve);
+    connect(beforeCurve,&CurveEditor::beginEdit,this,&Inspector::beginEdit);
+    connect(beforeCurve,&CurveEditor::endEdit,this,&Inspector::endEdit);
+    connect(beforeCurve,&CurveEditor::edited,this,[this](Curve points){
+        auto e=current;
+        e.film.before[beforeChannel->index()]=points;
+        emit edited(e);
+    });
+    addSliders(section("printCurve"),"printCurve");
+    auto *look=section("lookPreset",false);
+    filmMode=combo("filmMode",{"Stock default","Print absolute","Normalized"});
+    setting(look,"filmMode","Tone mode",filmMode);
+    for(auto *box:{stock,paper,filmMode})connect(box,&QComboBox::activated,this,[this]{
+        auto e=current;
+        e.film.stock=catalog.stocks.at(stock->currentIndex());
+        e.film.paper=catalog.papers.at(paper->currentIndex());
+        e.film.mode=filmMode->currentIndex();
+        emit edited(e);
+    });
+    addSliders(look,"lookPreset");
+    addSliders(section("trims",false),"trims");
+}
+
 void Inspector::localTone() {
     auto *v=section("localTone");
     legacyTone=button("legacyTone","Convert fixed zones to local masks");
@@ -320,6 +418,10 @@ void Inspector::curves() {
 void Inspector::refreshCurve() {
     int i=space->index(),j=channel->index();
     curve->refresh(frame,current.curves[i][j],i,j);
+    const int c=beforeChannel->index();
+    Frame inputs;
+    inputs.samples=frame.preFilm;
+    beforeCurve->refresh(inputs,current.film.before[c],0,c);
 }
 
 void Inspector::setEdit(const Edit &e) {
@@ -345,7 +447,13 @@ void Inspector::setEdit(const Edit &e) {
     spectrum->setText(lamp.id=="Honeycomb-4690"?"4690 K  ·  SPD":
         QString("%1 K  ·  %2%3").arg(qRound(lamp.cct)).arg(lamp.duv>=0?"+":"").arg(lamp.duv,0,'f',4));
     recovery->setCurrentText(e.recovery);
-    for(const auto &id:gradingSections) {
+    filmOn->setChecked(e.film.enabled);
+    filmControls->setEnabled(e.film.enabled);
+    stock->setCurrentIndex(catalog.stocks.indexOf(e.film.stock));
+    paper->setCurrentIndex(catalog.papers.indexOf(e.film.paper));
+    filmMode->setCurrentIndex(e.film.mode);
+    for(auto *box:{stock,paper})box->setToolTip(box->currentText());
+    for(const auto &id:gradingSections+filmSections) {
         const bool on=!e.bypassed.contains(id);
         switches[id]->setChecked(on);
         bodies[id]->setEnabled(on);
@@ -364,7 +472,9 @@ void Inspector::setEdit(const Edit &e) {
 void Inspector::reset(QString key) {
     const auto &base=defaults;
     auto e=current;
-    if (key=="curves") {
+    if(key=="preCurve") {
+        e.film.before[beforeChannel->index()]=base.curves[0][0];
+    } else if (key=="curves") {
         e.curves[space->index()][channel->index()]=base.curves[0][0];
     } else if(key=="conversion") {
         e.locked=false;e.lamp=base.lamp;e.recovery=base.recovery;e.wb=base.wb;e.sampled.reset();

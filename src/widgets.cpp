@@ -265,7 +265,7 @@ SliderRow::SliderRow(QString key,const SliderSpec &s):spec(s) {
     number->setObjectName("num-"+key);
     number->setAccessibleName(label+" value");
     number->setFixedSize(s.unit.isEmpty()?62:70,23);
-    number->setDecimals(s.step<1?2:0);
+    number->setDecimals(s.step<.01?3:s.step<1?2:0);
     number->setRange(s.low,s.high);
     number->setSingleStep(s.step);
     number->setKeyboardTracking(false);

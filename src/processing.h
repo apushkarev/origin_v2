@@ -31,7 +31,16 @@ struct SliderSpec {
 using Curve = QList<QPointF>;
 // These IDs also name the persisted switches. "catOn" predates section bypass.
 inline const QStringList gradingSections{"cat","tone","localTone","saturation","equalizer","autoCurve","curves"};
+struct FilmSettings {
+    bool enabled=false;
+    QString stock="kg200_2016", paper="kodak_portra_endura";
+    int mode=0; // OFX tone mode. 0 profile, 1 absolute, 2 normalized.
+    std::array<Curve,4> before;
+    bool operator==(const FilmSettings &) const = default;
+};
+inline const QStringList filmSections{"preCurve","printCurve","lookPreset","trims"};
 struct Edit {
+    FilmSettings film;
     QMap<QString, double> values;
     QString camera = "Nikon Z f", lamp = "Sun-50", wb = "As shot", recovery = "Conservative";
     std::optional<std::array<double,3>> sampled;
@@ -49,6 +58,7 @@ struct Edit {
 struct Catalog {
     Catalog();
     QStringList families, cameras;
+    QStringList stocks,stockNames,papers,paperNames;
     QMap<QString, Light> lights;
     QMap<QString, QStringList> groups, sections;
     QMap<QString, SliderSpec> sliders;
@@ -87,7 +97,7 @@ struct Viewport {
 };
 enum class SkinView { Off, Display, Scene };
 struct Rendered {
-    bool metal=false,metalCamera=false,metalSpatial=false,metalSensor=false;
+    bool metal=false,metalCamera=false,metalSpatial=false,metalSensor=false,metalFilm=false;
     QImage skin; // optional inspection overlay, separate from output and thumbnails
     QImage pixels,screen,sensorMask; // output codes, color-managed window pixels, clipping
 };
@@ -98,7 +108,7 @@ struct Frame : Rendered {
     Viewport viewport;
     int newPixels=0;
     AutoLevels levels;
-    QVector<Sample> samples;
+    QVector<Sample> samples,preFilm;
     std::shared_ptr<ScopeStorage> scope;
     std::span<const Sample> scopeValues() const {
         if(scope)return scope->values;

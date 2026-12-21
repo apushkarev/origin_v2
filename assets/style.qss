@@ -6,6 +6,8 @@ QFrame#tools { border-top: 1px solid #292a2e; border-bottom: 1px solid #101113; 
 QFrame#stripPanel { background: #202124; border-top: 1px solid #2a2b2e; }
 QFrame#tabs { border-top: 1px solid #35363a; border-bottom: 1px solid #35363a; }
 QFrame#section { border-top: 1px solid #36373b; }
+QFrame#filmMaster { background: #191a1d; border-top: 1px solid #36373b; border-bottom: 1px solid #36373b; }
+QPushButton#toggleFilm { text-align: left; padding: 0 2px; font-weight: 600; color: #e6e7ea; }
 QFrame#divider { background: #404146; }
 QLabel { background: transparent; }
 QLabel#brand { font-size: 20px; font-weight: 600; letter-spacing: -0.65px; }
@@ -45,7 +47,7 @@ QPushButton[tab=true]:checked { color: #f3be73; background: transparent; border-
 QPushButton[sectionTitle=true] { text-align: left; padding: 0; font-size: 11px; letter-spacing: 0.75px; font-weight: 600; color: #bfc1c9; background: transparent; }
 QPushButton[label=true] { text-align: left; padding: 0; color: #e6e7ea; }
 QPushButton[label=true]:hover, QPushButton[sectionTitle=true]:hover, QPushButton#spectrum:hover { color: #f3be73; background: transparent; }
-QPushButton[label=true]:disabled, QLabel#zoneHeading:disabled, QPushButton[segment=true]:disabled { color: #85878e; }
+QPushButton[sectionTitle=true]:disabled, QPushButton[label=true]:disabled, QLabel#zoneHeading:disabled, QPushButton[segment=true]:disabled { color: #85878e; }
 QPushButton[segment=true]:checked:disabled { color: #a2a4ac; background: #303136; }
 QPushButton#spectrum { font: 10px "Menlo", monospace; padding: 0 1px; }
 QComboBox { background: #2d2f33; border: 1px solid #404249; padding: 0 22px 0 9px; border-radius: 5px; }
