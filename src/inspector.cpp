@@ -101,10 +101,6 @@ void Inspector::source(const Edit &base,bool sensor) {
 }
 void Inspector::display(const Frame &f,int t) {
     if (t!=target) {target=t;setEdit(current);}
-    auto codes=[](Vec v) {
-        return QString("%1 %2 %3").arg(qRound(v.x*255)).arg(qRound(v.y*255)).arg(qRound(v.z*255));
-    };
-    endpoints->setText("Black  "+codes(f.levels.black)+"     White  "+codes(f.levels.white));
     if(frame.pixels.cacheKey()==f.pixels.cacheKey())return;
     frame=f;
     frame.detail={}; // scopes always use the whole photograph
@@ -272,7 +268,7 @@ void Inspector::localTone() {
 
 void Inspector::curves() {
     auto *v=section("curves",false);
-    auto *autoTitle=button("help-autoCurve","Auto curves · after OpenDRT",{},"About Auto Curves");
+    auto *autoTitle=button("help-autoCurve","Auto curves",{},"About Auto Curves");
     autoTitle->setProperty("label",true);
     autoTitle->setCursor(Qt::WhatsThisCursor);
     connect(autoTitle,&QPushButton::clicked,this,[this]{showHelp("autoCurve");});
@@ -295,11 +291,6 @@ void Inspector::curves() {
     perChannel=option("autoPerChannel","Per Channel Contrast","Stretch each RGB channel independently.",AutoCurve::PerChannel);
     darkLight=option("autoDarkLight","Find Dark/Light Colors","Use the average colors of the darkest and brightest regions.",AutoCurve::DarkLight);
     v->addLayout(options);
-    endpoints=new QLabel;
-    endpoints->setObjectName("autoEndpoints");
-    endpoints->setAlignment(Qt::AlignCenter);
-    endpoints->setToolTip("Input black and white points in display RGB, from 0 to 255.");
-    v->addWidget(endpoints);
     auto *divider=panel("divider");
     divider->setFixedHeight(1);
     v->addSpacing(3);v->addWidget(divider);v->addSpacing(3);
@@ -323,11 +314,9 @@ void Inspector::refreshCurve() {
 }
 
 void Inspector::setEdit(const Edit &e) {
-    if(e.autoCurve!=current.autoCurve)endpoints->setText("Analyzing…");
     current=e;
     perChannel->setChecked(e.autoCurve==AutoCurve::PerChannel);
     darkLight->setChecked(e.autoCurve==AutoCurve::DarkLight);
-    endpoints->setVisible(e.autoCurve!=AutoCurve::Off);
     camera->setCurrentText(e.camera);
     const auto lamp=catalog.light(e);
     family->setCurrentText(lamp.group);family->setEnabled(!e.locked && !e.matrixOnly());

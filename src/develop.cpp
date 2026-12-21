@@ -532,7 +532,7 @@ Frame RawPhoto::renderFit(const Edit &edit,const Catalog &catalog,int target,QSi
             }
         }
     });
-    frame.screen=target?frame.pixels.convertedToColorSpace(targetSpace(0)):frame.pixels;
+    frame.screen=forCanvas(frame.pixels);
     return frame;
 }
 
@@ -613,7 +613,7 @@ void RawPhoto::refine(Frame &frame,const Edit &edit,const Catalog &catalog,int t
             }
         });
     }
-    tile.screen=target?tile.pixels.convertedToColorSpace(targetSpace(0)):tile.pixels;
+    tile.screen=forCanvas(tile.pixels);
     frame.detail=std::move(tile);
     frame.viewport=view;
 }

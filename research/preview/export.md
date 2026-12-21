@@ -8,6 +8,14 @@ The [renderer](../../src/develop.cpp) requests full-width strips of at least 512
 
 The [writers](../../src/output.cpp) embed sRGB or Display P3 profiles in RGB files. TIFF defaults to ZIP at 16 bits. JPEG defaults to quality 95 with 4:4:4 sampling and progressive off. JPEG XL defaults to lossless at effort 7 with 16-bit RGB input. Lossy mode adds a distance control. See the [libjxl encoder interface](https://libjxl.github.io/libjxl/api_encoder.html). LibRaw decoding, file encoding and storage run on CPU. Strips limit the working set for filters. The final RGB or XYZ frame still needs space in memory.
 
+## Preview and output color
+
+The toolbar and Export share one RGB target. The full-resolution renderer reads a snapshot of the edits and the selected target while the preview can finish independently. Changing zoom and dragging sliders leave the Export button available. The last successful export updates the file settings. These choices and the output space live in app preferences, separate from each photo's edit file.
+
+The original macOS window inherited the calibrated display profile. It received unconverted sRGB codes, including a reduced copy of P3 previews. Origin 0.9.1 requests a tagged P3 raster window and maps the rendered image into that space once. The [Qt Cocoa view](https://github.com/qt/qtbase/blob/v6.11.1/src/plugins/platforms/cocoa/qnsview_drawing.mm) receives the requested surface format and the [Cocoa backing store](https://github.com/qt/qtbase/blob/v6.11.1/src/plugins/platforms/cocoa/qcocoabackingstore.mm) tags its buffers with the view's profile. The preview, zoomed detail, Compare view, thumbnails and scene-light swatches use the same presentation space. The output file bypasses this step.
+
+For DSC_5630.NEF at 100% zoom, a native Qt window test compared 9,919 source positions per target to full-size, ICC-tagged PNGs. The captured viewer codes agreed exactly with the exports converted to window space. Comparing the window path and direct file path through the same monitor ICC transform gave a maximum difference of one 8-bit code for sRGB and zero for P3. This measures the digital path for this test image and display profile. It does not measure the physical screen or other programs' rendering.
+
 ## Linear DNG
 
 The camera step writes XYZ D50 directly after recovery, sensor white balance, Profile EV, conversion tint and the NN-B matrix and JzAzBz LUT. A matrix-only camera uses its embedded conversion. Post-conversion CAT, scene exposure and contrast, Shadows & Highlights, saturation, frequency adjustments, curves and OpenDRT are excluded. The companion JSON separates the applied conversion from the source grade.

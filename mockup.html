@@ -185,7 +185,6 @@ details[open]>summary:before{transform:rotate(45deg);margin-top:-3px}
 #autoMethods{display:flex;gap:4px;margin:5px 0 8px;background:transparent;padding:0}
 #autoMethods button{flex:1;min-width:0;padding:0 2px;font-size:11px;background:#292b2f}
 #autoMethods button[aria-pressed="true"]{color:var(--accent);background:#423528}
-#autoLevels{margin:5px auto 10px;font:11px ui-monospace,monospace;white-space:pre;text-align:center;color:var(--sub)}
 #curvePanel summary .segments{margin-left:auto}
 #curvePanel[open] .reset{margin-left:3px}
 #curvePanel:not([open]) .segments{display:none}
@@ -199,7 +198,6 @@ details[open]>summary:before{transform:rotate(45deg);margin-top:-3px}
 #lowPass{font-size:11px;padding:3px 6px}
 #edits{position:fixed;z-index:99;padding:6px;min-width:168px;border:1px solid #494a51;background:var(--bar);border-radius:8px;box-shadow:0 6px 24px #0007}
 #edits button{display:block;width:100%;text-align:left;padding:7px}
-@media(max-width:780px){#openFolder{font-size:11px;padding-inline:3px}}
 #infoPanel{padding:var(--gutter);user-select:text}
 #infoPanel p,dialog p{font-size:12.5px;color:var(--sub);line-height:1.6;margin-top:12px}
 #infoPanel img{display:block;width:100%;max-height:215px;object-fit:contain;background:var(--bg);margin-bottom:18px;border-radius:4px}
@@ -326,8 +324,7 @@ dialog small{color:var(--dim);font-size:11px}
     </svg>Origin<span>2</span>
    </button>
    <b class="rule"></b>
-   <button id="open" title="Add JPEG, PNG or WebP previews" data-icon="folder">Open</button>
-   <button id="openFolder" title="Show JPEG, PNG and WebP previews from one folder">Open Folder</button>
+   <button id="open" title="Open preview files. Shift-click to choose a folder." data-icon="folder">Open</button>
    <input id="folderFiles" type="file" webkitdirectory multiple hidden>
    <input id="files" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
    <b class="rule"></b>
@@ -335,9 +332,9 @@ dialog small{color:var(--dim);font-size:11px}
    <button class="icon" id="redo" data-icon="redo" title="Redo (⇧⌘Z)"></button>
   </div>
   <div class="line rightside">
-   <label class="display-target line" title="Preview display target">
-    <i data-svg="monitor"></i><span>OpenDRT</span><div class="pick">
-     <select id="target" aria-label="Display target"><option value="0">sRGB</option><option value="1">Display P3</option></select>
+   <label class="display-target line" title="Out color space">
+    <i data-svg="monitor"></i><span>Out color space</span><div class="pick">
+     <select id="target" aria-label="Out color space"><option value="0">sRGB</option><option value="1">Display P3</option></select>
     </div>
    </label>
    <b class="rule"></b>
@@ -466,11 +463,10 @@ dialog small{color:var(--dim);font-size:11px}
        <button class="icon reset" data-icon="reset" data-reset="curves" title="Reset current curve"></button>
       </summary>
       <div class="group">
-       <button class="setting" data-help="autoCurve">Auto curves · after OpenDRT</button>
+       <button class="setting" data-help="autoCurve">Auto curves</button>
        <div id="autoMethods" class="segments" role="group" aria-label="Display auto curves">
         <button data-auto="per-channel">Per Channel Contrast</button><button data-auto="dark-light">Find Dark/Light Colors</button>
        </div>
-       <div id="autoLevels" hidden></div>
        <div class="channels line" role="group" aria-label="Curve channel"><button data-channel="0">RGB</button><button data-channel="1">Red</button><button data-channel="2">Green</button><button data-channel="3">Blue</button></div>
        <canvas id="curve" aria-label="Tone curve editor"></canvas>
       </div>
@@ -728,9 +724,7 @@ function curveAt(points,x){
 const scenePos=x=>clamp((Math.log2(Math.max(0.000703125,x)/.18)+8)/12);
 // The browser reference analyzes the whole encoded example before manual curves.
 function autoLevels(scene,weights){
- const label=$('autoLevels');
- label.hidden=s.autoCurve==='off';
- if(label.hidden)return null;
+ if(s.autoCurve==='off')return null;
  const colors=s.autoCurve==='dark-light',N=4096,size=scene.length/4;
  const totals=Array.from({length:3},()=>new Float64Array(N)),count=new Uint32Array(N);
  const at=x=>encode[Math.min(8192,Math.round(8192*x))],bin=x=>Math.round((N-1)*x);
@@ -757,8 +751,6 @@ function autoLevels(scene,weights){
  }
  const black=endpoint(false),white=endpoint(true);
  for(let c=0;c<3;c++)if(white[c]-black[c]<.01){black[c]=0;white[c]=1}
- const rgb=v=>v.map(x=>Math.round(x*255)).join(' ');
- label.textContent='Black  '+rgb(black)+'     White  '+rgb(white);
  return {black,white}
 }
 function curveTables(key,levels=null){
@@ -1418,7 +1410,7 @@ function showExport(){
 
 // Each help entry uses the same key as its control. Ranges come from sliderSpecs.
 const settingHelp={
- autoCurve:{"title": "Auto curves · after OpenDRT", "text": "Choose one correction. Click it again to switch off. Both analyze the whole image in the selected display space before your manual Display curve.", "options": {"Per Channel Contrast": "Set the black and white points of each RGB channel independently, trimming 0.1% from each end. This can change the color balance.", "Find Dark/Light Colors": "Average the RGB values of the darkest and lightest 0.1% of pixels by display brightness. Use those two colors as black and white."}, "note": "Black and White show the measured input RGB points on a 0–255 scale. Midtones have no separate neutral correction. Recalculates when scene edits change. Your manual curve points are preserved."},
+ autoCurve:{"title": "Auto curves", "text": "Choose one correction. Click it again to switch off. Both analyze the whole image in the selected display space before your manual Display curve.", "options": {"Per Channel Contrast": "Set the black and white points of each RGB channel independently, trimming 0.1% from each end. This can change the color balance.", "Find Dark/Light Colors": "Average the RGB values of the darkest and lightest 0.1% of pixels by display brightness. Use those two colors as black and white."}, "note": "Changing the scene edit recalculates the automatic correction. Your manual curve points stay in place."},
  profile:{
   text:'Choose the camera that captured the image. Its profile describes how the sensor responds to color under different lights.',
   note:"This preview saves your selection in the recipe. It uses an already rendered photograph, so switching profiles leaves the pixels unchanged."
@@ -1588,7 +1580,7 @@ function bindControls(){
    <dl><dt>Change photo</dt><dd>← / →</dd><dt>Compare</dt><dd>Hold Y</dd><dt>Filmstrip</dt><dd>F</dd><dt>WB picker</dt><dd>W</dd><dt>Clipping / Grid</dt><dd>J / G</dd><dt>Fit / zoom</dt><dd>0 / − / +</dd><dt>Reset a slider</dt><dd>Double-click</dd></dl>
    <p>The bundled OpenDRT previews and illuminant spectra come from your local research collection. Image adjustments, recovery and scene readings are illustrative. Edits stay in memory until the window closes. Save a recipe to keep a record.</p>`)
  };
- for(const [k,fn] of Object.entries(actions))if($(k))$(k).onclick=e=>{e.preventDefault();fn()};
+ for(const [k,fn] of Object.entries(actions))if($(k))$(k).onclick=e=>{e.preventDefault();if(k==='open'&&e.shiftKey)actions.openFolder();else fn()};
  document.addEventListener('pointerdown',e=>{if(!e.target.closest('#edits'))$('edits').hidden=true});
  $('folderFiles').onchange=e=>{loadFiles(Array.from(e.target.files).filter(f=>f.webkitRelativePath.split('/').length===2),true);e.target.value=''};
  $('files').onchange=e=>{loadFiles(e.target.files);e.target.value=''};

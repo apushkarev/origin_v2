@@ -57,7 +57,6 @@ private:
     QWidget *workspace,*welcome;
     bool flushEdits();
     void queueEdits(int n);
-    ExportOptions lastExport;
     QString exportFiles(const QList<int> &,const QString &,const ExportOptions &,int,QWidget *) const;
     QSet<int> selected;
     std::optional<Edit> clipboard;
@@ -101,6 +100,9 @@ private:
     void present();
     void pick(bool active);
     void chooseFiles();
+#ifdef Q_OS_MACOS
+    void chooseNativeFiles();
+#endif
     void exportDialog();
 };
 }

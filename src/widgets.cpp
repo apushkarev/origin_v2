@@ -22,6 +22,15 @@ QIcon glyph(const QString &key, QColor normal) {
 }
 
 void styleApp(QApplication &app) {
+#ifdef Q_OS_MACOS
+    // Give the raster surface an explicit ICC tag before any windows exist.
+    // P3 holds both output gamuts. ColorSync handles the current monitor.
+    if(app.platformName()=="cocoa") {
+        auto format=QSurfaceFormat::defaultFormat();
+        format.setColorSpace(targetSpace(1));
+        QSurfaceFormat::setDefaultFormat(format);
+    }
+#endif
     app.setWindowIcon(QIcon(":/Origin.png"));
     app.setStyle("Fusion");
     auto p=app.palette();
@@ -187,7 +196,14 @@ public:
         if (e->button()==Qt::LeftButton) {setSliderDown(true);place(e);}
     }
     void mouseMoveEvent(QMouseEvent *e) override {if (isSliderDown()) place(e);}
-    void mouseReleaseEvent(QMouseEvent *) override {setSliderDown(false);}
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        if(e->button()==Qt::LeftButton)setSliderDown(false);
+    }
+    bool event(QEvent *e) override {
+        if(isSliderDown() && (e->type()==QEvent::UngrabMouse || e->type()==QEvent::WindowDeactivate ||
+                              e->type()==QEvent::Hide))setSliderDown(false);
+        return QSlider::event(e);
+    }
     void mouseDoubleClickEvent(QMouseEvent *) override {
         setSliderDown(true);
         setValue(qRound((spec.reset-spec.low)/spec.step));
@@ -243,6 +259,10 @@ void SliderRow::updateValue(double v,bool enabled) {
 }
 
 bool SliderRow::eventFilter(QObject *o,QEvent *event) {
+    if(o==name && dragging && (event->type()==QEvent::UngrabMouse ||
+            event->type()==QEvent::WindowDeactivate || event->type()==QEvent::Hide)) {
+        dragging=false;name->setDown(false);emit endEdit();
+    }
     if (o==name && number->isEnabled()) {
         if (event->type()==QEvent::MouseButtonPress) {
             dragStart=static_cast<QMouseEvent *>(event)->globalPosition().toPoint();
@@ -430,13 +450,13 @@ void LightGrid::paintEvent(QPaintEvent *) {
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
     QFont f=font();f.setPixelSize(10);p.setFont(f);
     const double step=double(width())/cols, side=cellHeight-27;
+    const auto display=targetSpace(target).transformationToColorSpace(canvasSpace());
     for (int i=0;i<ids.size();++i) {
         const double cx=(i%cols+.5)*step, y=(i/cols)*cellHeight+7;
         const QRectF r(cx-side/2,y,side,side);
         const bool on=ids[i]==active;
         const auto lamp=catalog.lights.value(ids[i]);
-        auto color=lamp.swatch[target];
-        if (target) color=targetSpace(1).transformationToColorSpace(targetSpace(0)).map(color);
+        const auto color=display.map(lamp.swatch[target]);
         p.setBrush(color);p.setPen(QColor("#40ffffff"));p.drawRoundedRect(r,4,4);
         if (on) {
             p.setBrush(Qt::NoBrush);

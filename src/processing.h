@@ -58,6 +58,8 @@ QJsonDocument jsonResource(const QString &name);
 std::array<double,2> curveSlopes(const Curve &curve,int interval);
 double evaluate(const Curve &curve, double x);
 QColorSpace targetSpace(int target);
+QColorSpace canvasSpace();
+QImage forCanvas(QImage image);
 
 struct Sample {
     float x;
@@ -79,7 +81,7 @@ struct Viewport {
 };
 struct Rendered {
     bool metal=false,metalCamera=false,metalSpatial=false,metalSensor=false;
-    QImage pixels,screen,sensorMask; // output codes, sRGB presentation, clipping
+    QImage pixels,screen,sensorMask; // output codes, color-managed window pixels, clipping
 };
 struct Frame : Rendered {
     bool metalAuto=false;

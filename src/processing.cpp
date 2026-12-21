@@ -2,6 +2,7 @@
 #include "scene.h"
 
 #include <QColorSpace>
+#include <QSurfaceFormat>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -185,6 +186,21 @@ static QMatrix4x4 balance(const Catalog &data, const Edit &edit, int target) {
     return matrix;
 }
 
+// Raster QWidget painting copies channel values without matching the source
+// ICC to the backing store. Only the display copy belongs in window space.
+QColorSpace canvasSpace() {
+    const auto space=QSurfaceFormat::defaultFormat().colorSpace();
+    return space.isValid()?space:targetSpace(0);
+}
+
+QImage forCanvas(QImage image) {
+    if(image.isNull())return {};
+    if(!image.colorSpace().isValid())image.setColorSpace(targetSpace(0));
+    const auto destination=canvasSpace();
+    if(image.colorSpace()!=destination)image.convertToColorSpace(destination);
+    return image;
+}
+
 QColorSpace targetSpace(int target) {
     return QColorSpace(target ? QColorSpace::DisplayP3 : QColorSpace::SRgb);
 }
@@ -334,7 +350,7 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &edit, int
             }
         }
     }
-    result.screen=target ? result.pixels.convertedToColorSpace(targetSpace(0)) : result.pixels;
+    result.screen=forCanvas(result.pixels);
     return result;
 }
 

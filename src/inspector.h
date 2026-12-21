@@ -11,6 +11,7 @@ public:
     void inspect(QString text);
     void setPicking(bool active);
     void display(const Frame &frame, int target);
+    const Frame &displayedFrame() const {return frame;}
     void describe(QString html);
 signals:
     void edited(Edit value);
@@ -34,7 +35,7 @@ private:
     Segments *space,*channel;
     QPushButton *legacyTone;
     CurveEditor *curve;
-    QLabel *info,*pixel,*endpoints;
+    QLabel *info,*pixel;
     QPushButton *perChannel,*darkLight;
     QVBoxLayout *section(QString key,bool open=true);
     void setting(QVBoxLayout *v,QString key,QString label,QWidget *widget);

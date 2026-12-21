@@ -1,6 +1,61 @@
 #include "exportdialog.h"
 
 namespace origin {
+// Use stable suffixes and sampling names. The menu can change when a
+// codec is unavailable or when a selection contains example photos.
+namespace {
+const QStringList samplingNames={"444","422","420"};
+}
+
+ExportOptions ExportDialog::lastUsed() {
+    ExportOptions o;
+    QSettings s;
+    s.beginGroup("export");
+    const auto suffix=s.value("format").toString();
+    for(auto f:{FileFormat::Tiff,FileFormat::Jpeg,FileFormat::Jxl,FileFormat::Dng,FileFormat::Png,FileFormat::Recipe}) {
+        if(ExportOptions{.format=f}.suffix()==suffix && (f!=FileFormat::Jxl || ExportOptions::hasJxl()))
+            o.format=f;
+    }
+    auto number=[&](QString key,int fallback,int min,int max) {
+        bool ok=false;
+        int n=s.value(key).toInt(&ok);
+        return ok && n>=min && n<=max?n:fallback;
+    };
+    o.gpu=s.value("metal",o.gpu).toBool();
+    if(s.value("tiff/bits").toInt()==8)o.tiffBits=8;
+    o.zip=s.value("tiff/zip",o.zip).toBool();
+    o.quality=number("jpeg/quality",o.quality,1,100);
+    const auto index=samplingNames.indexOf(s.value("jpeg/sampling").toString());
+    if(index>=0)o.subsampling=int(index);
+    o.progressive=s.value("jpeg/progressive",o.progressive).toBool();
+    o.lossless=s.value("jxl/lossless",o.lossless).toBool();
+    o.effort=number("jxl/effort",o.effort,1,9);
+    o.distance=number("jxl/distanceTenths",qRound(o.distance*10),1,100)/10.;
+    return o;
+}
+
+QString ExportDialog::lastFolder(const QString &fallback) {
+    const QFileInfo dir(QSettings().value("exportFolder").toString());
+    return dir.isAbsolute() && dir.isDir() && dir.isWritable()?dir.absoluteFilePath():fallback;
+}
+
+void ExportDialog::remember(const ExportOptions &o,const QString &folder) {
+    QSettings s;
+    s.setValue("exportFolder",QDir(folder).absolutePath());
+    s.beginGroup("export");
+    s.setValue("format",o.suffix());
+    s.setValue("metal",o.gpu);
+    s.setValue("tiff/bits",o.tiffBits);
+    s.setValue("tiff/zip",o.zip);
+    s.setValue("jpeg/quality",o.quality);
+    s.setValue("jpeg/sampling",samplingNames.at(o.subsampling));
+    s.setValue("jpeg/progressive",o.progressive);
+    s.setValue("jxl/lossless",o.lossless);
+    s.setValue("jxl/effort",o.effort);
+    s.setValue("jxl/distanceTenths",qRound(o.distance*10));
+    s.sync();
+}
+
 QWidget *ExportDialog::line(QString title,QWidget *field) {
     auto *w=new QWidget;
     auto *h=row(w,0,12);
@@ -70,6 +125,7 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     format->setCurrentIndex(std::max(0,format->findData(int(o.format))));
     line("Format",format);
     color=new Segments("exportColor",{"sRGB","Display P3"},space);
+    connect(color,&Segments::selected,this,&ExportDialog::spaceChanged);
     auto *colorLine=line("Color space",color);
     auto *xyzLine=line("Color space",new QLabel("XYZ D50  ·  16-bit linear"));
     depth=new Segments("exportBits",{"8-bit","16-bit"},o.tiffBits==16);

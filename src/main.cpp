@@ -112,8 +112,11 @@ int main(int argc,char **argv) {
         capture->setInterval(150);
         QObject::connect(&window,&origin::Window::rendered,capture,[capture]{capture->start();});
         QObject::connect(capture,&QTimer::timeout,&window,[&]{
-            if(window.empty() || window.ready())
-                app.exit(window.grab().save(parser.value("snapshot"),"PNG")?0:1);
+            if(window.empty() || window.ready()) {
+                auto pixels=window.grab().toImage();
+                pixels.setColorSpace(origin::canvasSpace());
+                app.exit(pixels.save(parser.value("snapshot"),"PNG")?0:1);
+            }
         });
         capture->start();
     }

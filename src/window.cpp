@@ -65,11 +65,30 @@ public:
     explicit Thumbnail(const QImage &image) {
         setFixedSize(112,84);setCheckable(true);setCursor(Qt::PointingHandCursor);
         auto scaled=image.scaled(212,156,Qt::KeepAspectRatioByExpanding,Qt::SmoothTransformation);
-        thumb=QPixmap::fromImage(scaled.copy((scaled.width()-212)/2,(scaled.height()-156)/2,212,156));
+        thumb=QPixmap::fromImage(forCanvas(scaled.copy((scaled.width()-212)/2,(scaled.height()-156)/2,212,156)));
     }
-    Qt::KeyboardModifiers modifiers;
+    Qt::KeyboardModifiers modifiers{};
 protected:
+    // Cocoa normally asks for a context menu on button-down. Don't switch
+    // windows or start a RAW job until the original click has finished.
+    bool event(QEvent *e) override {
+        if(e->type()==QEvent::ContextMenu &&
+           static_cast<QContextMenuEvent *>(e)->reason()==QContextMenuEvent::Mouse)
+            return true;
+        return QPushButton::event(e);
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        if(e->button()==Qt::RightButton) {e->accept();return;}
+        QPushButton::mousePressEvent(e);
+    }
     void mouseReleaseEvent(QMouseEvent *e) override {
+        if(e->button()==Qt::RightButton) {
+            e->accept();
+            if(rect().contains(e->pos()))QTimer::singleShot(0,this,[this,point=e->pos()]{
+                if(isVisible())emit customContextMenuRequested(point);
+            });
+            return;
+        }
         modifiers=e->modifiers();
         QPushButton::mouseReleaseEvent(e);
         modifiers={};
@@ -129,8 +148,8 @@ Window::Window(bool gallery) {
     types->setObjectName("inputTypes");
     start->addWidget(types,0,Qt::AlignCenter);
     start->addSpacing(4);
-    auto *browse=button("browseFolder","Open Folder","folder");
-    connect(browse,&QPushButton::clicked,base->findChild<QPushButton *>("openFolder"),&QPushButton::click);
+    auto *browse=button("browse","Open","folder");
+    connect(browse,&QPushButton::clicked,this,&Window::chooseFiles);
     start->addWidget(browse,0,Qt::AlignCenter);
     start->addStretch();
     v->addWidget(welcome,1);
@@ -232,15 +251,12 @@ QWidget *Window::header() {
     auto *brand=new QLabel("Origin <span style='font-size:14px;color:#a4a6ad'>2</span>");
     brand->setObjectName("brand");
     h->addWidget(brand);h->addSpacing(9);h->addWidget(divider());
-    auto *open=button("open","Open",{},"Open Olympus ORF, Nikon NEF, Bayer DNG or Linear DNG files");
+    auto *open=button("open","Open","folder","Open RAW photos or a folder");
     open->setShortcut(QKeySequence::Open);
     connect(open,&QPushButton::clicked,this,&Window::chooseFiles);
-    auto *folder=button("openFolder","Open Folder","folder","Show only photographs in a folder");
-    folder->setShortcut(QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::Key_O));
-    connect(folder,&QPushButton::clicked,this,[this]{
-        openFolder(QFileDialog::getExistingDirectory(this,"Open photo folder"));
-    });
-    h->addWidget(open);h->addWidget(folder);h->addWidget(divider());
+    auto *folderShortcut=new QShortcut(QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::Key_O),this);
+    connect(folderShortcut,&QShortcut::activated,this,&Window::chooseFiles);
+    h->addWidget(open);h->addWidget(divider());
     undo=button("undo",{},"undo","Undo");
     redo=button("redo",{},"redo","Redo");
     undo->setShortcut(QKeySequence::Undo);redo->setShortcut(QKeySequence::Redo);
@@ -249,14 +265,25 @@ QWidget *Window::header() {
     h->addWidget(undo);h->addWidget(redo);
     h->addStretch();
     auto *monitor=new QLabel; monitor->setPixmap(glyph("monitor").pixmap(18,18));
-    auto *drt=new QLabel("OpenDRT");
-    drt->setObjectName("displayPath");
-    drt->setToolTip("OpenDRT 1.1.0 Standard for RAW and the bundled examples.");
-    h->addWidget(monitor);h->addWidget(drt);
+    auto *caption=new QLabel("Out color space");
+    caption->setObjectName("displayPath");
+    caption->setToolTip("Shared by the preview and rendered RGB exports");
+    h->addWidget(monitor);h->addWidget(caption);
     output=combo("output",{"sRGB","Display P3"},true);
+    caption->setBuddy(output);
+    output->setAccessibleName(caption->text());
+    target=QSettings().value("outputSpace").toString()=="Display P3"?1:0;
+    output->setCurrentIndex(target);
     connect(output,&QComboBox::currentIndexChanged,this,[this](int id){
+        if(id==target)return;
         target=id;
-        select(index,true);
+        if(index>=0 && photos[index].raw) {
+            // Regrade through the normal worker. Changing the target inside
+            // Export must not open another modal dialog or reload the RAW.
+            original={};preview={};previewEdit.reset();
+            requestRender();
+        } else if(index>=0)select(index,true);
+        QSettings().setValue("outputSpace",output->currentText());
     });
     h->addWidget(output);h->addWidget(divider());h->addSpacing(6);
     exportButton=button("export","Export","export","Export selected photos");
@@ -426,19 +453,28 @@ void Window::clickThumb(int n,Qt::KeyboardModifiers modifiers) {
 }
 
 void Window::editMenu(int n,QPoint pos) {
-    if(!selected.contains(n))select(n);
-    if(!selected.contains(n))return;
-    auto *menu=new QMenu(photos[n].thumb);
+    auto *thumb=photos[n].thumb;
+    const auto count=selected.contains(n)?selected.size():1;
+    auto *menu=new QMenu(thumb);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     menu->addAction("Copy Edits",this,[this,n]{clipboard=photos[n].edit;clipboardRaw=photos[n].rawFile;});
-    auto label=selected.size()==1?QString("Paste Edits"):QString("Paste Edits to %1 Photos").arg(selected.size());
-    menu->addAction(label,this,&Window::paste)->setEnabled(clipboard.has_value());
-    menu->popup(photos[n].thumb->mapToGlobal(pos));
+    const auto label=count==1?QString("Paste Edits"):QString("Paste Edits to %1 Photos").arg(count);
+    auto *apply=menu->addAction(label);
+    apply->setEnabled(clipboard.has_value());
+    // Closing the popup releases its mouse grab. A deferred action can now
+    // load a new photo without a progress dialog nested inside menu input.
+    connect(apply,&QAction::triggered,thumb,[this,n,thumb]{
+        if(n>=photos.size() || photos[n].thumb!=thumb)return;
+        if(!selected.contains(n))select(n);
+        if(selected.contains(n))paste();
+    },Qt::QueuedConnection);
+    menu->popup(thumb->mapToGlobal(pos));
 }
 
 void Window::paste() {
-    if(!clipboard)return;
-    for(int n:selected) {
+    if(!clipboard || index<0)return;
+    grouping=grouped=false;
+    for(int n:std::as_const(selected)) {
         auto &p=photos[n];
         Edit next=*clipboard;
         // Keep the destination camera, calibration and any incompatible source.
@@ -500,7 +536,7 @@ void Window::select(int n,bool preserve) {
     viewportTimer.stop();displayClip=false;
     if(!preserve) {selected={n};anchor=n;}
     index=n;input=source;
-    welcome->hide();workspace->show();output->setEnabled(true);
+    welcome->hide();workspace->show();output->setEnabled(true);exportButton->setEnabled(true);
     data=allLights;
     if(p.raw && !p.raw->matrixOnly()) {
         const auto &profile=*p.raw->profile;
@@ -523,7 +559,6 @@ void Window::select(int n,bool preserve) {
     view->setNativeSize(p.raw?p.size:QSize());
     clip->setToolTip(!p.raw?"Display clipping (J)":p.raw->linear?
         "J · File clipping    Shift+J · Display clipping":"J · Sensor clipping    Shift+J · Display clipping");
-    findChild<QLabel *>("displayPath")->setText("OpenDRT");
     setWindowTitle(p.raw?"Origin 2  ·  "+p.name+"  ·  "+p.edit.camera:"Origin 2  ·  Preview");
     name->setText(name->fontMetrics().elidedText(p.name,Qt::ElideMiddle,240));name->setToolTip(p.name);
     updateSelection();
@@ -628,19 +663,23 @@ void Window::inspect(QPoint pos) {
 }
 
 void Window::finishPreview() {
-    const auto &p=photos[index];
+    auto &p=photos[index];
     previewEdit=p.edit;
     if(p.raw) {
+        if(p.initialTarget!=target) {
+            p.initial=original;
+            p.initial.detail={};p.initial.viewport={};
+            p.initialTarget=target;
+            input=original.pixels;
+        }
         describeRaw();
     }
-    exportButton->setEnabled(true);
     present();
     emit rendered();
 }
 
 void Window::requestRender() {
     viewportTimer.stop();
-    exportButton->setEnabled(false);
     if (rendering) {dirty=true;return;}
     dirty=false;
     const auto &p=photos[index];
@@ -797,7 +836,20 @@ void Window::keyPressEvent(QKeyEvent *e) {
 }
 
 void Window::chooseFiles() {
-    openFiles(QFileDialog::getOpenFileNames(this,"Open RAW photographs",{},RawPhoto::fileFilter()));
+#ifdef Q_OS_MACOS
+    if(QGuiApplication::platformName()=="cocoa") {chooseNativeFiles();return;}
+#endif
+    QFileDialog dialog(this,"Open RAW photos or a folder");
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    dialog.setFileMode(QFileDialog::ExistingFiles);
+    dialog.setNameFilter(RawPhoto::fileFilter());
+    if(auto *buttons=dialog.findChild<QDialogButtonBox *>()) {
+        auto *folder=buttons->addButton("Open current folder",QDialogButtonBox::ActionRole);
+        connect(folder,&QPushButton::clicked,&dialog,[&dialog]{static_cast<QDialog &>(dialog).done(2);});
+    }
+    const auto result=dialog.exec();
+    if(result==2)openFolder(dialog.directory().absolutePath());
+    else if(result==QDialog::Accepted)openFiles(dialog.selectedFiles());
 }
 
 void Window::dragEnterEvent(QDragEnterEvent *event) {
@@ -822,15 +874,20 @@ void Window::restoreFolder() {
 }
 void Window::openFolder(const QString &path) {loadDirectory(path,false);}
 
-void Window::loadDirectory(const QString &path,bool silent) {
-    if(path.isEmpty())return;
+static QStringList folderPhotos(const QString &path) {
     QStringList files;
     QDir dir(path);
     for(const auto &entry:dir.entryInfoList(QDir::Files|QDir::Readable,QDir::Name|QDir::IgnoreCase)) {
         if(RawPhoto::accepts(entry.fileName()))files<<entry.absoluteFilePath();
     }
+    return files;
+}
+
+void Window::loadDirectory(const QString &path,bool silent) {
+    if(path.isEmpty())return;
+    const auto files=folderPhotos(path);
     if(files.isEmpty()) {
-        if(!silent)QMessageBox::information(this,"Open Folder","This folder contains no ORF, NEF or DNG files.");
+        if(!silent)QMessageBox::information(this,"Open","This folder contains no ORF, NEF or DNG files.");
         return;
     }
     importPhotos(files,true,silent);
@@ -839,6 +896,19 @@ void Window::loadDirectory(const QString &path,bool silent) {
 void Window::openFiles(const QStringList &paths) {
     if(paths.isEmpty())return;
     if(paths.size()==1 && QFileInfo(paths.first()).isDir()) {openFolder(paths.first());return;}
+    // The native picker also permits mixed selections. Expand directories
+    // once and import the union as one batch with no duplicate paths.
+    if(std::any_of(paths.cbegin(),paths.cend(),[](const auto &p){return QFileInfo(p).isDir();})) {
+        QStringList batch;
+        for(const auto &path:paths) {
+            if(QFileInfo(path).isDir())batch.append(folderPhotos(path));
+            else if(RawPhoto::accepts(path))batch<<QFileInfo(path).absoluteFilePath();
+        }
+        batch.removeDuplicates();
+        if(batch.isEmpty())statusBar()->showMessage("No ORF, NEF or DNG files in this selection.",5500);
+        else importPhotos(batch,true);
+        return;
+    }
     QStringList fresh;
     QString first;
     QSet<QString> known;
@@ -980,7 +1050,9 @@ QString Window::exportSelection(const QString &dest,const ExportOptions &options
 
 QString Window::exportFiles(const QList<int> &order,const QString &dest,const ExportOptions &options,
                             int space,QWidget *parent) const {
-    if(!ready() || order.isEmpty() || index<0)return "Wait for the latest preview to finish.";
+    // A full-resolution job snapshots the edits directly, even when the
+    // preview worker is still showing the previous drag position.
+    if(order.isEmpty() || index<0)return "Select a photo to export.";
     if(space!=0 && space!=1)return "Unknown color space.";
     const bool batch=order.size()>1;
     if(batch && !QFileInfo(dest).isDir())return "Choose a destination folder.";
@@ -1029,15 +1101,15 @@ QString Window::exportFiles(const QList<int> &order,const QString &dest,const Ex
 }
 
 void Window::exportDialog() {
-    if(index<0 || !ready() || selected.isEmpty())return;
+    if(index<0 || selected.isEmpty())return;
     const bool batch=selected.size()>1;
     const bool raw=std::all_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].rawFile;});
-    auto *dialog=new ExportDialog(this,selected.size(),raw,target,lastExport);
+    auto *dialog=new ExportDialog(this,selected.size(),raw,target,ExportDialog::lastUsed());
+    connect(dialog,&ExportDialog::spaceChanged,output,&QComboBox::setCurrentIndex);
     connect(dialog->save,&QPushButton::clicked,dialog,[this,dialog,batch]{
         const auto o=dialog->options();
         const auto &photo=photos[index];
-        QString start=QSettings().value("exportFolder").toString();
-        if(!QFileInfo(start).isDir())start=photo.sample()?QDir::homePath():QFileInfo(photo.paths.first()).absolutePath();
+        const auto start=ExportDialog::lastFolder(photo.sample()?QDir::homePath():QFileInfo(photo.paths.first()).absolutePath());
         QString dest;
         if(batch)dest=QFileDialog::getExistingDirectory(dialog,"Export to folder",start);
         else {
@@ -1054,11 +1126,10 @@ void Window::exportDialog() {
             }
         }
         if(dest.isEmpty())return;
-        lastExport=o;
-        QSettings().setValue("exportFolder",batch?dest:QFileInfo(dest).absolutePath());
-        const auto error=exportSelection(dest,o,dialog->target(),dialog);
+        const auto error=exportSelection(dest,o,target,dialog);
         if(!error.isEmpty())QMessageBox::warning(dialog,"Export failed",error);
         else {
+            ExportDialog::remember(o,batch?dest:QFileInfo(dest).absolutePath());
             statusBar()->showMessage(batch?QString("Exported %1 files to %2").arg(selected.size()).arg(dest):
                                           "Exported "+QFileInfo(dest).fileName(),6000);
             dialog->accept();

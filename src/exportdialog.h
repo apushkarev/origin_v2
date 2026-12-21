@@ -4,12 +4,18 @@
 
 namespace origin {
 class ExportDialog : public QDialog {
+    Q_OBJECT
 public:
     ExportDialog(QWidget *parent, int count, bool raw, int space,
                  const ExportOptions &defaults);
+    static ExportOptions lastUsed();
+    static QString lastFolder(const QString &fallback);
+    static void remember(const ExportOptions &options,const QString &folder);
     ExportOptions options() const;
     int target() const {return color->index();}
     QPushButton *save;
+signals:
+    void spaceChanged(int target);
 private:
     QComboBox *format;
     Segments *color,*depth,*compression,*sampling,*mode,*processor;

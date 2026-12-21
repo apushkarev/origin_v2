@@ -427,13 +427,13 @@
       "note": "Larger radii smooth the mask over broader areas. Check transitions and fine texture at 100%."
     },
     "autoCurve": {
-      "title": "Auto curves · after OpenDRT",
+      "title": "Auto curves",
       "text": "Choose one correction. Click it again to switch off. Both analyze the whole image in the selected display space before your manual Display curve.",
       "options": {
         "Per Channel Contrast": "Set the black and white points of each RGB channel independently, trimming 0.1% from each end. This can change the color balance.",
         "Find Dark/Light Colors": "Average the RGB values of the darkest and lightest 0.1% of pixels by display brightness. Use those two colors as black and white."
       },
-      "note": "Black and White show the measured input RGB points on a 0–255 scale. Midtones have no separate neutral correction. Recalculates when scene edits change. Your manual curve points are preserved."
+      "note": "Changing the scene edit recalculates the automatic correction. Your manual curve points stay in place."
     }
   }
 }

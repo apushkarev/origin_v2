@@ -4,9 +4,9 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.9.0) or use `--version`. **Open**, **Open Folder**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.9.1) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
-Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or choose **Open Folder**. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. **Open Folder**, dropping one folder or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
+Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
 1. **Conversion Settings** starts with **As shot** white balance and **Measured daylight → Sun** for all four supplied cameras. Changing Scene light selects the color transform. As shot keeps the camera’s green-normalized gains. **Follow source** explicitly links the gains to the chosen illuminant. To reproduce DSC_9435, choose **Honeycomb 4690 K** with **Follow source**. Planckian CCT snaps to the available anchors. Click the Kelvin readout for the spectrum.
 2. **Profile EV** scales balanced input before the camera profile. Its effect stays visible. **Scene tone → Exposure** changes brightness independently after the optional post-conversion CAT. For a capture one stop low, try Profile EV +1 with Exposure at 0. Click a setting name for help, drag it to adjust, type values or double-click a slider to reset.
@@ -20,7 +20,7 @@ Origin reopens the last folder opened successfully. On first launch or if the fo
 | F, ←, → | Toggle filmstrip, previous and next photo |
 | W, H, Escape | Sample camera white balance, pan, cancel |
 | Command+0, Command+1, Command+2 | Fit, 100%, 50% |
-| Command+Shift+O | Open Folder |
+| Command+O or Command+Shift+O | Open RAW photos or a folder |
 | Command+C, Command+V, Command+A | Copy active edits, paste to selection, select all thumbnails |
 | J, Shift+J | Sensor or Linear DNG file saturation, display clipping |
 | G, 0, −, + | Toggle grid, fit, zoom out and in |
@@ -56,7 +56,7 @@ An image export also writes a record such as `DSC_5630-origin.tif.edits.json`. T
 
 ## Export
 
-Click **Export** for one photo. Command-click individual thumbnails or Shift-click a range to export a selection. Choose a folder for a batch. Origin takes the current edits and crop of each photo in filmstrip order. It adds `-origin` to each name and appends `-2`, `-3` and so on to avoid collisions. It reports any failures together. A zoomed view, clipping overlay, grid or held Compare button never changes the exported extent or settings.
+Click **Export** for one photo. The button stays available during slider changes. Each export captures the current edit values even if a preview is still rendering. Command-click individual thumbnails or Shift-click a range to export a selection. Choose a folder for a batch. Origin takes the current edits and crop of each photo in filmstrip order. It adds `-origin` to each name and appends `-2`, `-3` and so on to avoid collisions. It reports any failures together. A zoomed view, clipping overlay, grid or held Compare button never changes the exported extent or settings.
 
 | Format | Choices |
 | --- | --- |
@@ -67,7 +67,11 @@ Click **Export** for one photo. Command-click individual thumbnails or Shift-cli
 | PNG | 8 bits per channel at native size. |
 | Recipe JSON | Source identity, settings, framing and profile details. |
 
-For rendered RGB output, select **sRGB** or **Display P3**. Origin applies the complete grade, OpenDRT and display curves, and embeds the color profile. The examples in `--gallery` support PNG and JSON only.
+Origin remembers the last successful export folder and format, renderer, TIFF depth and compression, JPEG quality, subsampling and progressive flag, and JPEG XL mode, distance and effort across launches. If the folder is unavailable, the source folder is used. Canceling an export keeps the previous file settings.
+
+**Out color space** in the toolbar and **Color space** in Export change the same saved RGB setting. Choosing **sRGB** or **Display P3** updates the preview immediately, even if you later close the dialog. Linear DNG always uses XYZ D50. On macOS, Origin converts the display copy to the window's tagged Display P3 space. The operating system handles the monitor profile. The file, scopes, Auto Curves and clipping thresholds all use the selected output space. Compare at 100% in a color-managed viewer for a check without Fit resampling.
+
+Origin applies the complete grade, OpenDRT and display curves to rendered RGB images and embeds the selected profile. The examples in `--gallery` support PNG and JSON only.
 
 **Linear DNG** includes demosaicing, selected recovery, camera WB, Profile EV, conversion tint, NN-B and the JzAzBz LUT. For matrix-only files, the embedded conversion takes the place of the camera profile. The branch ends at XYZ D50 before creative CAT, scene exposure, tone, local adjustments, saturation, EQ, curves and OpenDRT. Origin opens its exports via the XYZ matrix to avoid applying the SSF twice. The companion JSON distinguishes the applied settings from the full source grade.
 
@@ -110,7 +114,7 @@ Expand **Adjust → Curves**. The two buttons above the manual controls work in 
 | Per Channel Contrast | Trim 0.1% of each tail of each RGB channel independently. Stretch each remaining range to fill the available codes. This can move the overall color balance. |
 | Find Dark/Light Colors | Rank pixels by display brightness and average the complete RGB colors of the darkest 0.1% and brightest 0.1%. Map those two colors to black and white. A colored light source at either extreme can tint the result. |
 
-The readout shows the input RGB values on a 0–255 scale. For analysis, Origin uses 4096 bins and a fixed whole-photo sample at one quarter of each native dimension for photos over 2048 pixels on the long edge. Smaller images use native resolution. Channels spanning less than 1% pass through unchanged. These are Origin's implementations of [Adobe's documented modes](https://helpx.adobe.com/nz/photoshop/using/making-quick-tonal-adjustments.html), using the [0.1% convention](https://helpx.adobe.com/photoshop/desktop/adjust-color/color-corrections/apply-auto-tone-auto-contrast-and-auto-color.html). There is no separate midpoint neutralization.
+For analysis, Origin uses 4096 bins and a fixed whole-photo sample at one quarter of each native dimension for photos over 2048 pixels on the long edge. Smaller images use native resolution. Channels spanning less than 1% pass through unchanged. These are Origin's implementations of [Adobe's documented modes](https://helpx.adobe.com/nz/photoshop/using/making-quick-tonal-adjustments.html), using the [0.1% convention](https://helpx.adobe.com/photoshop/desktop/adjust-color/color-corrections/apply-auto-tone-auto-contrast-and-auto-color.html). There is no separate midpoint neutralization.
 
 Scene edits, framing and display target can change the levels. Pan, zoom, window size and manual Display curves leave them fixed. Display scopes, preview and rendered RGB exports include the result. The sidecar saves the mode. An active correction also records normalized endpoints in the export JSON. Pasting an edit recalculates them from the destination photo. Older edits open with Auto Curves off.
 

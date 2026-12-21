@@ -1,5 +1,6 @@
 #include "window.h"
 #include "edits.h"
+#include "exportdialog.h"
 #include <QtTest>
 
 using namespace origin;
@@ -372,7 +373,7 @@ private slots:
         auto *paste=menu(3);QVERIFY(paste);
         QVERIFY(paste->actions().last()->text().contains("2 Photos"));
         paste->actions().last()->trigger();paste->close();
-        QCOMPARE(num("ev")->value(),1.25);
+        QTRY_COMPARE(num("ev")->value(),1.25);
         btn("undo")->click();QCOMPARE(num("ev")->value(),0.);
         btn("thumb3")->click();QCOMPARE(num("ev")->value(),1.25);
         QTest::mouseClick(btn("thumb1"),Qt::LeftButton,Qt::ShiftModifier);
@@ -412,6 +413,155 @@ private slots:
         QCOMPARE(num("subSat")->value(),12.);
         w.reset();
         QVERIFY(readSidecar(dir.filePath("3.dng"))["settings"].toObject()["eq005"]==0.);
+    }
+
+    void pasteThenDragAndNavigate() {
+        QTemporaryDir dir;
+        for(int i=0;i<3;++i)QVERIFY(makeDng(dir.filePath(QString::number(i)+".dng")));
+        w=std::make_unique<Window>();w->resize(1210,820);w->show();
+        QVERIFY(!w->findChild<QPushButton *>("openFolder"));
+        QCOMPARE(btn("open")->text(),"Open");
+        QCOMPARE(item<QLabel>("displayPath")->text(),"Out color space");
+        w->openFiles({dir.path()});QTRY_VERIFY(w->ready());
+        num("ev")->setValue(.8);
+        auto context=[&](QString id,int action) {
+            auto *thumb=btn(id);
+            QTest::mousePress(thumb,Qt::RightButton);
+            QVERIFY(!QApplication::activePopupWidget());
+            QTest::mouseRelease(thumb,Qt::RightButton);
+            QTRY_VERIFY(QApplication::activePopupWidget());
+            auto *menu=qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            QVERIFY(menu);
+            QVERIFY(menu->actions()[action]->isEnabled());
+            QTest::mouseClick(menu,Qt::LeftButton,{},menu->actionGeometry(menu->actions()[action]).center());
+            QTRY_VERIFY(!QApplication::activePopupWidget());
+        };
+        context("thumb0",0);
+        context("thumb1",1);
+        QTRY_VERIFY(btn("thumb1")->isChecked());
+        QTRY_COMPARE(num("ev")->value(),.8);
+        auto *slider=item<QSlider>("ev");
+        item<QScrollArea>("controls")->ensureWidgetVisible(slider);
+        const auto center=slider->rect().center();
+        QTest::mousePress(slider,Qt::LeftButton,{},center);
+        const auto atStart=num("ev")->value();
+        QTest::mouseMove(slider,center+QPoint(26,0));
+        QVERIFY(num("ev")->value()>atStart);
+        QTest::mouseRelease(slider,Qt::LeftButton,{},center+QPoint(26,0));
+        QVERIFY(!slider->isSliderDown());
+        btn("undo")->click();QCOMPARE(num("ev")->value(),.8);
+        QTest::mouseClick(btn("thumb2"),Qt::LeftButton);
+        QTRY_VERIFY(btn("thumb2")->isChecked());
+        QCOMPARE(num("ev")->value(),0.);
+        QTest::keyClick(w.get(),Qt::Key_V,Qt::ControlModifier);
+        QCOMPARE(num("ev")->value(),.8);
+        QTest::mouseClick(btn("thumb0"),Qt::LeftButton);
+        QTRY_VERIFY(w->ready() && btn("thumb0")->isChecked());
+        QVERIFY(!QApplication::activePopupWidget() && !QApplication::activeModalWidget());
+        // A mixed native selection is a single flat batch. Exclude duplicates.
+        w->openFiles({dir.path(),dir.filePath("1.dng"),dir.filePath("skip.jpg")});
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(item<QLabel>("count")->text(),"01 / 3");
+        w.reset();
+    }
+
+    void exportPreferencesAndLiveChanges() {
+        QSettings s;
+        s.remove("export");s.remove("exportFolder");s.remove("outputSpace");
+        QTemporaryDir dir,out;
+        const auto source=dir.filePath("draft.dng");
+        QVERIFY(makeDng(source));
+        w=std::make_unique<Window>();w->show();w->openFiles({source});
+        QTRY_VERIFY(w->ready());
+        auto *action=btn("export");
+        QVERIFY(action->isEnabled());
+        for(double v:{.2,.3,.4,.6,1.2}) {
+            num("ev")->setValue(v);
+            QVERIFY(action->isEnabled());
+        }
+        QVERIFY(!w->ready());
+        action->click();
+        auto *dialog=item<ExportDialog>("exportDialog");
+        auto *type=item<QComboBox>("exportType");
+        auto *output=item<QComboBox>("output");
+        QCOMPARE(dialog->target(),0);
+        btn("exportBits0")->click();btn("exportCompression0")->click();
+        type->setCurrentText("JPEG");
+        item<QSlider>("exportQuality")->setValue(87);
+        btn("exportSubsampling2")->click();
+        item<QCheckBox>("exportProgressive")->click();
+        if(ExportOptions::hasJxl()) {
+            type->setCurrentText("JPEG XL");
+            btn("jxlMode1")->click();
+            item<QSlider>("exportDistance")->setValue(23);
+            item<QSlider>("exportEffort")->setValue(3);
+        }
+        type->setCurrentText("JPEG");
+        btn("exportColor1")->click();
+        QCOMPARE(output->currentText(),"Display P3");
+        QVERIFY(!w->ready());
+        const auto file=out.filePath("snapshot.png");
+        QString error;
+        QVERIFY2(w->save(file,false,&error),qPrintable(error));
+        QCOMPARE(QImage(file).colorSpace(),targetSpace(1));
+        QFile record(file+".edits.json");
+        QVERIFY(record.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(record.readAll()).object()["settings"].toObject()["ev"].toDouble(),1.2);
+        QTRY_VERIFY(w->ready());
+        auto current=[&]() -> const Frame & {return w->findChild<Inspector *>()->displayedFrame();};
+        QCOMPARE(current().pixels.colorSpace(),targetSpace(1));
+        QCOMPARE(current().screen.colorSpace(),canvasSpace());
+        // The fixture is a uniform patch, so comparing to the full render
+        // does not depend on the current Fit sampling footprint.
+        for(int space:{0,1}) {
+            btn("exportColor"+QString::number(space))->click();
+            QTRY_VERIFY(w->ready());
+            QCOMPARE(current().pixels.colorSpace(),targetSpace(space));
+            const auto rendered=out.filePath(QString("match-%1.png").arg(space));
+            QVERIFY2(w->save(rendered,false,&error),qPrintable(error));
+            QImage image(rendered);
+            QCOMPARE(image.colorSpace(),targetSpace(space));
+            QCOMPARE(current().pixels.pixel(0,0),image.pixel(0,0));
+            QCOMPARE(current().screen.pixel(0,0),image.convertedToColorSpace(canvasSpace()).pixel(0,0));
+        }
+        // Exercise the real save dialog, including the first export location.
+        bool sawDialog=false;
+        QTimer::singleShot(0,dialog,[&]{
+            auto *picker=qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+            if(!picker)return;
+            sawDialog=true;
+            picker->setDirectory(out.path());
+            picker->selectFile("one.jpg");
+            QMetaObject::invokeMethod(picker,"accept");
+        });
+        dialog->save->click();
+        QVERIFY(sawDialog);
+        QVERIFY(QFileInfo::exists(out.filePath("one.jpg")));
+        w.reset();
+        QCOMPARE(ExportDialog::lastFolder(dir.path()),out.path());
+        w=std::make_unique<Window>();w->show();w->openFiles({source});
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(item<QComboBox>("output")->currentIndex(),1);
+        btn("export")->click();
+        auto *reopened=item<ExportDialog>("exportDialog");
+        const auto options=reopened->options();
+        QCOMPARE(options.format,FileFormat::Jpeg);
+        QCOMPARE(options.tiffBits,8);QVERIFY(!options.zip);
+        QCOMPARE(options.quality,87);QCOMPARE(options.subsampling,2);QVERIFY(options.progressive);
+        if(ExportOptions::hasJxl()) {
+            QVERIFY(!options.lossless);QCOMPARE(options.distance,2.3);QCOMPARE(options.effort,3);
+        }
+        item<QComboBox>("exportType")->setCurrentText("TIFF");
+        btn("cancel")->click();
+        QCOMPARE(ExportDialog::lastUsed().format,FileFormat::Jpeg);
+        w.reset();
+        s.setValue("exportFolder",dir.filePath("missing"));
+        QCOMPARE(ExportDialog::lastFolder(out.path()),out.path());
+        s.setValue("export/jpeg/quality",-3);
+        s.setValue("export/format","bad");
+        QCOMPARE(ExportDialog::lastUsed().format,FileFormat::Tiff);
+        QCOMPARE(ExportDialog::lastUsed().quality,95);
+        s.remove("export");s.remove("exportFolder");s.remove("outputSpace");
     }
 
     void exportOptionsAndSelection() {
@@ -759,14 +909,15 @@ private slots:
         colors->click();
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QVERIFY(!stretch->isChecked() && colors->isChecked() && first!=view->grab().toImage());
-        auto *anchors=item<QLabel>("autoEndpoints");
-        const auto levels=anchors->text();
-        QVERIFY(anchors->isVisible() && levels.contains("White"));
+        QVERIFY(!w->findChild<QLabel *>("autoEndpoints"));
+        auto measured=[&]{return w->findChild<Inspector *>()->displayedFrame().levels.json();};
+        const auto levels=measured();
+        QVERIFY(!levels.isEmpty());
         snapshot("autoCurves");
         // Switch away and back before the worker commits the first edit.
         stretch->click();colors->click();
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QCOMPARE(anchors->text(),levels);
+        QCOMPARE(measured(),levels);
         colors->click();
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(view->grab().toImage(),original);
@@ -787,17 +938,17 @@ private slots:
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(backend().contains("Metal"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"))QVERIFY(backend().contains("Metal · camera"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"))QVERIFY(backend().contains("Reconstruction · Metal"));
-        QCOMPARE(anchors->text(),levels);
+        QCOMPARE(measured(),levels);
         QTest::keyClick(w.get(),Qt::Key_2,Qt::ControlModifier);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(view->visiblePixels().raster,QSize(3000,2000));
         auto half=dir.filePath("half.png");
         QVERIFY2(w->save(half,false,&message),qPrintable(message));
         QCOMPARE(QImageReader(half).size(),QSize(6000,4000));
-        QCOMPARE(anchors->text(),levels);
+        QCOMPARE(measured(),levels);
         btn("fit")->click();w->resize(1080,735);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QCOMPARE(anchors->text(),levels);
+        QCOMPARE(measured(),levels);
         auto small=dir.filePath("small.png");
         QVERIFY(w->save(small,false,&message));
         QCOMPARE(QImageReader(small).size(),QSize(6000,4000));
