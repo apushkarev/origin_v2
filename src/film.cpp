@@ -100,11 +100,6 @@ bool FilmSettings::normalizedTone() const {
     return mode==2 || (mode==0 && loadLook(*this).TONE[1]>.5f);
 }
 
-FilmKey::FilmKey(const Edit &edit,const Catalog &catalog):settings(edit.film) {
-    for(const auto &id:filmSections)
-        for(const auto &key:catalog.sections.value(id))values.insert(key,edit.values.value(key));
-}
-
 FilmPass::FilmPass(const FilmKey &key)
     :look(loadLook(key.settings)),controls(parameters(key)),
      renderer(look,controls,{key.values["printGamma"],key.values["printShadows"],key.values["printHighlights"]}),

@@ -58,10 +58,22 @@ inline float3 grade(float3 v,float gain,constant const PreviewUniforms &p) {
     return v;
 }
 
+inline float3 adjustScene(float3 ap1,float gain,constant const PreviewUniforms &p) {
+    return grade(matrixRGB(p.correction,ap1),gain,p);
+}
+
+kernel void beforeFilm(constant const PreviewUniforms &p [[buffer(0)]],
+                       device const packed_float3 *input [[buffer(1)]],
+                       device const float *gains [[buffer(2)]],
+                       device packed_float3 *output [[buffer(3)]],
+                       uint i [[thread_position_in_grid]]) {
+    if(i<uint(p.width))
+        output[i]=packed_float3(adjustScene(float3(input[i]),p.hasGains?gains[i]:1.f,p));
+}
+
 inline float3 sceneGrade(float3 ap1,float gain,constant const PreviewUniforms &p,
                          device const PreviewSegment *segments) {
-    float3 v=matrixRGB(p.correction,ap1);
-    v=grade(v,gain,p);
+    float3 v=adjustScene(ap1,gain,p);
     for(int c=0;c<3;++c)if(p.count[0] || p.count[c+1]) {
         float u=stops(v[c]),z=curve(curve(u,0,p,segments),c+1,p,segments);
         v[c]*=exp2((z-u)*12.f);

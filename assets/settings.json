@@ -430,7 +430,7 @@
     },
     "adaptation": {
       "title": "Post-conversion CAT",
-      "text": "Adjust the color of the converted image with a chromatic adaptation transform (CAT). This runs after film simulation and leaves camera gains and Scene light untouched.",
+      "text": "Adjust the color of the converted image with a chromatic adaptation transform (CAT). This runs after RAW conversion, before Scene tone and film. Camera gains and Scene light stay unchanged.",
       "options": {
         "CCT": "Adjust warmth or coolness.",
         "Tint": "Correct a green or magenta cast."
@@ -476,8 +476,8 @@
       "title": "Curves",
       "text": "Click the graph to add a point. Drag it up to brighten that input tone or down to darken it. Choose RGB for all channels or Red, Green or Blue for one channel.",
       "options": {
-        "Scene": "Adjust tones before the display transform.",
-        "Display": "Adjust the rendered image for the selected display."
+        "Scene": "Adjust tones after film and before the display transform.",
+        "Display": "Adjust the rendered image after Auto Curves."
       },
       "note": "Drag black right along the bottom or white left along the top to increase contrast. Move vertically along the sides to change output levels. Right-click an interior point to remove it. The switch bypasses all Scene and Display curves together and keeps your points."
     },
@@ -591,7 +591,7 @@
     },
     "preCurve": {
       "title": "Pre-simulation curve",
-      "text": "Shape the scene in stops before the film and print response. The RGB curve runs first, followed by each channel curve."
+      "text": "Shape the graded scene in stops before the film and print response. The histogram includes CAT and scene adjustments. The RGB curve runs first, followed by each channel curve."
     },
     "printCurve": {
       "title": "Print curve tuning",
@@ -607,7 +607,7 @@
     },
     "trims": {
       "title": "Trims",
-      "text": "Fine-tune black, white and gamma in linear XYZ after printing and before post-conversion CAT. ΔR and ΔB trim the X and Z channels."
+      "text": "Fine-tune black, white and gamma in linear XYZ after printing and before the final Scene curve. ΔR and ΔB trim the X and Z channels."
     },
     "printGamma": {
       "title": "Gamma",

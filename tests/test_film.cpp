@@ -29,7 +29,7 @@ static void checkLookSettings(const Catalog &catalog) {
     auto render=[&](int mode,double density) {
         loaded.film.mode=mode;
         loaded.values["densityOffset"]=density;
-        return FilmPass(FilmKey(loaded,catalog)).apply({.18,.18,.18}).y;
+        return FilmPass(FilmKey(loaded)).apply({.18,.18,.18}).y;
     };
     check(render(1,1.)==render(1,-1.),"Absolute print affected by density");
     check(render(2,1.)>render(2,0.) && render(2,0.)>render(2,-1.),"Normalized density direction");
@@ -67,14 +67,14 @@ static void checkLooks(const Catalog &catalog) {
                 grade.film.enabled=true;
                 grade.film.stock=stock;grade.film.paper=paper;grade.film.mode=mode;
                 grade.values["densityOffset"]=d;
-                return FilmPass(FilmKey(grade,catalog)).apply({.18,.18,.18}).y;
+                return FilmPass(FilmKey(grade)).apply({.18,.18,.18}).y;
             };
             check(original.normalizedTone()==(response(1.)>response(-1.)),"Density availability and film response disagree");
         }
         auto copy=catalog.defaults;
         restoreSettings({{"settings",e.json()}},catalog,copy,{});
         check(copy==e,"Film settings did not round-trip");
-        FilmPass pass(FilmKey(e,catalog));
+        FilmPass pass{FilmKey(e)};
         std::span<const ScenePixel> result;
 #ifdef Q_OS_MACOS
         auto gpu=pass.run({},chart);

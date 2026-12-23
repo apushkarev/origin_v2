@@ -3,11 +3,14 @@
 #include "look.h"
 
 namespace origin {
-// Only adjustments upstream of post-conversion CAT belong in the film cache.
+// The cached print depends on all effective scene and film sliders, but
+// manual curves, auto levels and the output target remain downstream.
 struct FilmKey {
     FilmSettings settings;
     QMap<QString,double> values;
-    FilmKey(const Edit &edit,const Catalog &catalog);
+    ToneFilter toneFilter;
+    explicit FilmKey(const Edit &edit)
+        :settings(edit.film),values(edit.values),toneFilter(edit.toneFilter) {}
     bool operator==(const FilmKey &) const = default;
 };
 

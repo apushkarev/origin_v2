@@ -18,6 +18,11 @@ static_assert(sizeof(ScenePixel)==12 && sizeof(Sample)==36 && sizeof(PreviewSegm
 static_assert(sizeof(int)==4 && sizeof(float)==4 && sizeof(QRgb)==4);
 
 namespace {
+id<MTLLibrary> previewLibrary() {
+    static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h"});
+    return lib;
+}
+
 void pack(float *out,Matrix m) {
     for(auto v:{m.a,m.b,m.c})for(int c=0;c<3;c++)*out++=float(v[c]);
 }
@@ -28,17 +33,19 @@ Matrix compose(Matrix left,Matrix right) {
     return {row(left.a),row(left.b),row(left.c)};
 }
 
+void packAdjustments(PreviewUniforms &p,const SceneTone &t,Matrix correction) {
+    pack(p.correction,correction);
+    p.exposure=t.exposure;p.pivot=t.pivot;p.contrast=t.contrast;p.rgbContrast=t.rgbContrast;
+    p.blacks=t.blacks;p.shadows=t.shadows;p.highlights=t.highlights;p.whites=t.whites;
+    p.add=t.add;p.subtract=t.subtract;
+}
 void configure(const PreviewPass &job,PreviewUniforms &p,std::vector<PreviewSegment> &segments) {
     p.width=job.area.width();p.height=job.area.height();
     p.offset=job.area.y()*job.stride+job.area.x();p.stride=job.stride;
     p.sx=job.sx;p.sy=job.sy;p.target=job.target;p.hasGains=bool(job.gpuGains) || !job.gains.empty();
-    pack(p.correction,job.correction);
+    packAdjustments(p,job.tone,job.correction);
     pack(p.toP3,ap1ToDisplayP3());
     pack(p.to709,displayP3To709());
-    const auto &t=job.tone;
-    p.exposure=t.exposure;p.pivot=t.pivot;p.contrast=t.contrast;p.rgbContrast=t.rgbContrast;
-    p.blacks=t.blacks;p.shadows=t.shadows;p.highlights=t.highlights;p.whites=t.whites;
-    p.add=t.add;p.subtract=t.subtract;
     for(int c=0;c<3;c++) {
         p.black[c]=job.levels.black[c];
         p.inverseRange[c]=1./(job.levels.white[c]-job.levels.black[c]);
@@ -67,7 +74,7 @@ struct Device {
 
     Device() {
         if(!queue)return;
-        auto library=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h"});
+        auto library=previewLibrary();
         pipeline=metal::kernel(library,@"previewPass");
         QFile source(":/src/camera_kernel.h");
         if(pipeline && source.open(QIODevice::ReadOnly))camera=compile(source.readAll(),@"cameraPass");
@@ -266,10 +273,30 @@ MetalPixels cameraToLinear(const MetalPixels &input,const std::shared_ptr<const 
     }
 }
 
+MetalPixels gradeFilmInput(const std::shared_ptr<MetalInput> &input,size_t count,
+                           const SceneTone &tone,Matrix correction,const std::shared_ptr<MetalInput> &gains) {
+    @autoreleasepool {
+        static auto lib=previewLibrary();
+        static auto kernel=metal::kernel(lib,@"beforeFilm");
+        if(!kernel || !input || !count || count>INT_MAX || input->rgb.length<count*sizeof(ScenePixel) ||
+           (gains && gains->rgb.length<count*sizeof(float)))return {};
+        auto result=cameraInput(count);
+        if(!result.buffer)return {};
+        PreviewUniforms p{};
+        p.width=int(count);
+        p.hasGains=bool(gains);
+        packAdjustments(p,tone,correction);
+        metal::Batch batch(@"Origin · scene adjustments before film");
+        batch.pass(kernel,p,count,{input->rgb,gains?gains->rgb:input->rgb,result.buffer->rgb});
+        if(!batch.finish())return {};
+        return result;
+    }
+}
+
 bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,
                  const ExportOptions &options,uchar *dst,qint64 &outOfRange) {
     @autoreleasepool {
-        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h"});
+        static auto lib=previewLibrary();
         static auto rgb=metal::kernel(lib,@"exportRGB");
         if(!cache || !rgb)return false;
         PreviewUniforms p{};

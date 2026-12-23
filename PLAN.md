@@ -119,8 +119,11 @@ Given recovered and balanced camera RGB `x` including any Planckian tint, let `F
 ```text
 XYZ_D50     = F(2^p × x)
 clean_AP1   = D50_to_AP1(XYZ_D50)
-printed_AP1 = Film(pre_curve(clean_AP1)) if enabled else clean_AP1
-scene_input = 2^e × post_CAT(printed_AP1)
+scene_input = post_CAT(clean_AP1)
+graded_AP1  = SceneGrade(scene_input, exposure = 2^e, tone, local, EQ, saturation)
+printed_AP1 = Film(pre_curve(graded_AP1), look, print_tuning, LUT, trims) if enabled else graded_AP1
+scene_out   = scene_curves(printed_AP1)
+display_out = display_curves(auto_curves(OpenDRT(scene_out)))
 ```
 
 Apply each exposure once. A capture one stop below calibration can use **Profile EV +1, Exposure 0**. Leave that gain visible. Raising Exposure to +1 adds another stop. A nonlinear profile may change color with input level, so the two sliders are independent. Only an explicit edit to Exposure can offset the brightness. Neither slider changes sensor clipping evidence.
@@ -145,9 +148,9 @@ Record `profileEvMode = visible-pre-profile` with both values. Preserve the hist
 
 ### Post-conversion CAT · CCT and tint
 
-Place this optional correction after film simulation. When Film is off, use the profile output converted to linear AP1. Provide **CCT (K)** and **Tint** sliders with numeric entry, bypass and reset. Interpret the controls as the scene white to neutralize. Reset to the exact ACES working white and an identity transform. Treat the displayed 6000 K and zero tint as the exact identity preset. Express tint as a signed offset from the working white’s Duv in CIE 1960 uv. Check that increasing Kelvin warms the image and positive tint adds magenta.
+Apply this optional correction to the profile output in linear AP1, before scene grading and film simulation. Provide **CCT (K)** and **Tint** sliders with numeric entry, bypass and reset. Interpret the controls as the scene white to neutralize. Reset to the exact ACES working white and an identity transform. Treat the displayed 6000 K and zero tint as the exact identity preset. Express tint as a signed offset from the working white’s Duv in CIE 1960 uv. Check that increasing Kelvin warms the image and positive tint adds magenta.
 
-Convert linear AP1 to XYZ, adapt the selected white to the ACES white at equal Y, then return to AP1. Cache the composite 3 × 3 matrix. Preserve signed and above-white values. A change here reuses the developed AP1 buffer and leaves RAW gains, lamp, recovery, camera profile and sensor clipping flags untouched. Follow it with scene exposure (one 2^EV gain, initially 0 EV), tone, scene curves and display rendering.
+Convert linear AP1 to XYZ, adapt the selected white to the ACES white at equal Y, then return to AP1. Cache the composite 3 × 3 matrix. Preserve signed and above-white values. A change here reuses the developed AP1 buffer and leaves RAW gains, lamp, recovery, camera profile and sensor clipping flags untouched. Follow it with scene exposure (one 2^EV gain, initially 0 EV), tone, local adjustments, saturation, optional film, scene curves and display rendering.
 
 **Exit tests**
 
@@ -158,9 +161,9 @@ Convert linear AP1 to XYZ, adapt the selected white to the ACES white at equal Y
 
 ### Film · Trichromate print simulation
 
-The native tab reuses CAT, Auto Curves and Curves across both views. The CAT controls sit above film selection for quick access. Their processing stays downstream of the simulation. Use one explicit **Enable film** switch above Film Simulation. Bypass disables the selectors and four film control groups, preserving their values and local switches. The look preset uses the stored film and paper calibration with no manual exposure, symmetric placement or black lift offsets. Density shifts the normalized tone curve in EV before the LUT. A separate pre-simulation scene curve precedes the print response.
+The native tab reuses CAT, Auto Curves and Curves across both views. The CAT controls sit above film selection. CAT and all scene grading feed the pre-simulation curve. The manual Scene curve runs after the print and before OpenDRT. Auto Curves and the manual Display curve run last. Use one explicit **Enable film** switch above Film Simulation. Bypass disables the selectors and four film control groups, preserving their values and local switches. The look preset uses the stored film and paper calibration with no manual exposure, symmetric placement or black lift offsets. Density shifts the normalized tone curve in EV before the LUT. A separate pre-simulation scene curve precedes the print response.
 
-Use the same Oklab catalog and Metal transform as the Trichromate OFX, with the linear AP1 to XYZ D50 bridge in Origin. Cache camera and film output separately. A shared correction can change without rerunning the simulation. Render the visible zoom region with spatial overlap, full-image Auto Curves analysis, thumbnails and full-size RGB exports through the same pipeline. Keep Linear DNG at the camera conversion boundary. Verify the entire catalog against the CPU reference, including print tuning, look overrides, trims, bypass and edit restoration.
+Use the same Oklab catalog and Metal transform as the Trichromate OFX, with the linear AP1 to XYZ D50 bridge in Origin. Cache camera and film output separately. Invalidate the print for CAT, scene or film changes. Reuse it across final curves and display changes. Sample the pre-simulation histogram after scene grading. Render the visible zoom region with spatial overlap, full-image Auto Curves analysis, thumbnails and full-size RGB exports through the same pipeline. Keep Linear DNG at the camera conversion boundary. Verify the entire catalog against the CPU reference, including print tuning, look overrides, trims, bypass and edit restoration.
 
 ## O3 · Recover actual highlight loss
 
@@ -178,7 +181,7 @@ Keep this in camera space using original evidence, upstream of the nonlinear pro
 
 - [Scene tone](src/scene.cpp) uses linear AP1 Y in stops around Pivot, initially 0.18. Apply RGB contrast per channel, then Y contrast via one gain. Both use the same pivot. Keep Blacks and Whites as ±0.8 EV end trims. Positive Blacks deepens blacks. Preserve the [four fixed zones](tone-zones.html) for older edits until a local method is chosen.
 - [Local tone](src/localtone.cpp) uses the exposed and contrasted AP1 Y relative to 18% gray. Filter the mask in stops. Apply the resulting exposure to the original RGB. Independent smooth ramps for Shadows and Highlights share a guard at −10 to −6 EV. Cache the two most recent guided bases by guide and pixel radius.
-- Calculate multiscale gains from log Y after post-conversion CAT. Use half-octave residuals and taper the 1% control to zero by 2%. Ignore earlier EQ settings. Multiply the result into RGB alongside tone, then apply subtractive and additive saturation and scene curves. Keep full-resolution export consistent with the 100% preview. Check bright edges and noise as well as neutral and colored patches.
+- Calculate multiscale gains from log Y after post-conversion CAT. Use half-octave residuals and taper the 1% control to zero by 2%. Ignore earlier EQ settings. Multiply the result into RGB alongside tone, then apply subtractive and additive saturation, optional film and the final scene curves. Keep full-resolution export consistent with the 100% preview. Check bright edges and noise as well as neutral and colored patches.
 - Follow the O0a workspace. Keep per-photo history in the editing session and preserve the original for comparison.
 - The current `.origin.json` sidecar checks the filename, size and modification time. Back up an incompatible file on the first new edit and keep external changes protected. The `.edits.json` export record describes rendered RGB pixels. Future revisions should also pin source and profile hashes in editable sidecars. Save the light family and exact ID or Planckian CCT, source lock, gain mode, actual gains and RAW tint separately from post-conversion CAT enablement, CCT and tint. Preserve the CAT method/version, both exposures and their gain convention, reconstruction, scene edits, display preset and export settings. Older edits open with the new correction bypassed.
 - Cache decode, recovery, profile, scene and display separately. Invalidate only dependent stages. Render a quick linear-light proxy while dragging, then refine visible tiles with sufficient border context. Test seams against a full-frame render and preserve global recovery context. Cancel stale jobs and never display an old result over a new file.

@@ -118,32 +118,53 @@ QRgb monitorPixel(SkinView mode,Vec ap1,Vec rgb) {
     return skinPixel(rgb.x,rgb.y,rgb.z,y,false);
 }
 
-struct Output {
-    const Edit &edit;
+// Operates on camera AP1. Local masks and EQ are computed in this same
+// domain even when the following film response is strongly nonlinear.
+struct SceneGrade {
     SceneTone tone;
     Equalizer equalizer;
     LocalTone localTone;
-    bool spatial() const {return equalizer.enabled || localTone.enabled();}
-    int target;
-    AutoLevels levels;
     Matrix correction=identity;
-    bool active[2][3]{};
-    Output(const Edit &e,const Catalog &data,int t):edit(e),tone(e.values,e.toneFilter),
-        equalizer(e.values),localTone(e.values,e.toneFilter),target(t) {
-        if(e.values["temp"]!=6000 || e.values["tint"]!=0) {
-            double duv=data.color["whiteDuv"].toDouble();
+    bool hasCat;
+    bool spatial() const {return equalizer.enabled || localTone.enabled();}
+    bool needed() const {
+        return hasCat || spatial() || !tone.neutral || tone.exposure!=1 || tone.rgbContrast!=1 ||
+               tone.add!=0 || tone.subtract!=0;
+    }
+    SceneGrade(const Edit &e,const Catalog &data)
+        :tone(e.values,e.toneFilter),equalizer(e.values),localTone(e.values,e.toneFilter),
+         hasCat(e.values["temp"]!=6000 || e.values["tint"]!=0) {
+        if(hasCat) {
+            const double duv=data.color["whiteDuv"].toDouble();
             correction=adapt(ap1xyz,white(data,e.values["temp"],duv+e.values["tint"]*.00025),white(data,6000,duv));
         }
+    }
+    Vec adjust(ScenePixel pixel,float local=1) const {
+        return tone.apply(correction*pixel.rgb(),ap1xyz.b,local);
+    }
+    std::vector<float> detail(const SceneBuffer &scene) const;
+#ifdef Q_OS_MACOS
+    std::shared_ptr<MetalInput> spatialGains(const SceneBuffer &scene) const;
+#endif
+};
+
+// Without film the final pass can fuse grading and curves. With film the
+// adjustment has already run, leaving only scene and display curves here.
+struct Output : SceneGrade {
+    const Edit &edit;
+    int target;
+    AutoLevels levels;
+    bool active[2][3]{};
+    Output(const Edit &e,const Catalog &data,int t)
+        :SceneGrade(e.film.enabled?data.defaults:e,data),edit(e),target(t) {
         const auto &line=data.defaults.curves[0][0];
         for(int k=0;k<2;++k)for(int c=0;c<3;++c)
             active[k][c]=edit.curves[k][0]!=line || edit.curves[k][c+1]!=line;
     }
-    std::vector<float> detail(const SceneBuffer &scene) const;
     bool preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
                  Rendered &image,SkinView monitor,QPoint dest,int sx=0,int sy=0,Frame *overview=nullptr) const;
     Vec scene(ScenePixel clean,float local=1) const {
-        Vec v=correction*clean.rgb();
-        v=tone.apply(v,ap1xyz.b,local);
+        Vec v=edit.film.enabled?clean.rgb():adjust(clean,local);
         const auto &curves=edit.curves[0];
         for(int i=0;i<3;++i)if(active[0][i]) {
             double x=stops(v[i]);
@@ -232,31 +253,59 @@ struct SceneBuffer {
 #endif
     double extended=0;
     int firstRow,rowCount;
-    bool metalFilm=false;
+    bool metalFilm=false,metalSpatial=false;
     mutable std::optional<FilmKey> filmKey;
     mutable std::shared_ptr<const SceneBuffer> simulation;
     QVector<Sample> preFilm;
 
-    // The pre-curve histogram needs the ungraded camera output even when
-    // Film is bypassed. Sample it once per whole-image camera conversion.
-    void sampleFilmInput() {
-        const size_t step=std::max<size_t>(1,(clean.size()+32767)/32768);
-        preFilm.reserve((clean.size()+step-1)/step);
-        for(size_t i=0;i<clean.size();i+=step) {
-            auto v=clean[i].rgb();
+    void sampleFilmInput(std::span<const ScenePixel> pixels) {
+        const size_t step=std::max<size_t>(1,(pixels.size()+32767)/32768);
+        preFilm.reserve((pixels.size()+step-1)/step);
+        for(size_t i=0;i<pixels.size();i+=step) {
+            auto v=pixels[i].rgb();
             preFilm.append(Sample{0,{stops(v.x),stops(v.y),stops(v.z),stops(ap1xyz.b.dot(v))},{}});
         }
     }
 
-    // Keep the camera output immutable. A post-film edit can reuse the film
-    // buffer and a stock change can reuse the camera conversion.
-    SceneBuffer(const SceneBuffer &source,const FilmPass &film,bool gpu)
+    // Keep camera data immutable. The pre-curve histogram is sampled after
+    // every upstream adjustment, before the film's own RGB and channel curves.
+    SceneBuffer(const SceneBuffer &source,const SceneGrade &grade,const FilmPass &film,bool gpu)
         :key(source.key),width(source.width),height(source.height),metalCamera(source.metalCamera),
          metalSensor(source.metalSensor),mask(source.mask),extended(source.extended),
-         firstRow(source.firstRow),rowCount(source.rowCount),preFilm(source.preFilm) {
+         firstRow(source.firstRow),rowCount(source.rowCount) {
+        auto input=source.clean;
+        bool needGrade=grade.needed();
 #ifdef Q_OS_MACOS
-        if(gpu) {
-            auto result=film.run(source.metal,source.clean);
+        auto buffer=source.metal;
+        if(gpu && buffer && needGrade) {
+            auto gains=grade.spatialGains(source);
+            if(!grade.spatial() || gains) {
+                auto graded=gradeFilmInput(buffer,input.size(),grade.tone,grade.correction,gains);
+                if(graded.buffer) {
+                    buffer=std::move(graded.buffer);
+                    input=graded.pixels;
+                    needGrade=false;
+                    metalSpatial=bool(gains);
+                }
+            }
+        }
+#endif
+        if(needGrade) {
+            const auto gains=grade.detail(source);
+            reference.resize(input.size());
+            rows(height,[&](int y){
+                for(int i=y*width;i<(y+1)*width;++i)
+                    reference[i]=ScenePixel(grade.adjust(input[i],gains.empty()?1:gains[i]));
+            });
+            input=reference;
+#ifdef Q_OS_MACOS
+            buffer.reset();
+#endif
+        }
+        if(!source.preFilm.isEmpty())sampleFilmInput(input);
+#ifdef Q_OS_MACOS
+        if(gpu && buffer) {
+            auto result=film.run(buffer,input);
             if(result.buffer) {
                 metal=std::move(result.buffer);
                 clean=result.pixels;
@@ -265,10 +314,10 @@ struct SceneBuffer {
             }
         }
 #endif
-        reference.resize(source.clean.size());
+        if(reference.empty())reference.resize(input.size());
         rows(height,[&](int y){
             for(int i=y*width;i<(y+1)*width;++i)
-                reference[i]=ScenePixel(film.apply(source.clean[i].rgb()));
+                reference[i]=ScenePixel(film.apply(input[i].rgb()));
         });
         clean=reference;
     }
@@ -399,18 +448,21 @@ struct SceneBuffer {
         extended=double(count)/(width*rowCount);
     }
 };
+#ifdef Q_OS_MACOS
+std::shared_ptr<MetalInput> SceneGrade::spatialGains(const SceneBuffer &scene) const {
+    if(!spatial() || !scene.metalCamera || !scene.metal || qEnvironmentVariableIsSet("ORIGIN_SPATIAL_CPU"))return {};
+    const int length=std::max(scene.key.raster.width(),scene.key.raster.height());
+    return spatialMetal(scene.metal,scene.width,scene.height,length,correction,tone,localTone,equalizer);
+}
+#endif
+
 bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
                      Rendered &image,SkinView monitor,QPoint dest,int sx,int sy,Frame *overview) const {
 #ifdef Q_OS_MACOS
     std::vector<float> gains;
-    std::shared_ptr<MetalInput> gpuGains;
-    if(spatial()) {
-        const int length=std::max(scene.key.raster.width(),scene.key.raster.height());
-        if(scene.metalCamera && !qEnvironmentVariableIsSet("ORIGIN_SPATIAL_CPU"))
-            gpuGains=spatialMetal(scene.metal,scene.width,scene.height,length,correction,tone,localTone,equalizer);
-        if(!gpuGains)gains=detail(scene);
-        metalSpatial=bool(gpuGains);
-    }
+    auto gpuGains=spatialGains(scene);
+    if(spatial() && !gpuGains)gains=detail(scene);
+    metalSpatial=scene.metalSpatial || bool(gpuGains);
     const PreviewPass pass{scene.clean,gains,gpuGains,scene.width,area,edit,tone,correction,levels,
                            target,sx,sy,overview,monitor,&image.skin};
     return renderMetal(scene.metal,pass,image.pixels,dest);
@@ -419,7 +471,7 @@ bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
 #endif
 }
 
-std::vector<float> Output::detail(const SceneBuffer &scene) const {
+std::vector<float> SceneGrade::detail(const SceneBuffer &scene) const {
     if(!spatial())return {};
     std::vector<float> y(equalizer.enabled?scene.clean.size():0);
     std::vector<float> stops(localTone.enabled()?scene.clean.size():0);
@@ -464,22 +516,22 @@ std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const 
     if(!slot || !(slot->key==key)) {
         auto camera=[&](const SceneBuffer *previous) {
             auto frame=std::make_shared<SceneBuffer>(*this,convert,key,previous);
-            if(!analysis && !partial)frame->sampleFilmInput();
+            if(!analysis && !partial)frame->sampleFilmInput(frame->clean);
             return frame;
         };
         // Exports can read a CPU reference without evicting the interactive buffers.
         if(!cameraPass && slot && slot->metalCamera) {
             auto cpu=camera(nullptr);
             if(!edit.film.enabled)return cpu;
-            return std::make_shared<SceneBuffer>(*cpu,FilmPass(FilmKey(edit,catalog)),false);
+            return std::make_shared<SceneBuffer>(*cpu,SceneGrade(edit,catalog),FilmPass(FilmKey(edit)),false);
         }
         if(slot && (!cameraPass || !key.sameSamples(slot->key)))slot.reset();
         slot=camera(slot.get());
     }
     if(!edit.film.enabled)return slot;
-    const FilmKey film(edit,catalog);
+    const FilmKey film(edit);
     if(!slot->simulation || slot->filmKey!=film) {
-        slot->simulation=std::make_shared<SceneBuffer>(*slot,FilmPass(film),cameraPass);
+        slot->simulation=std::make_shared<SceneBuffer>(*slot,SceneGrade(edit,catalog),FilmPass(film),cameraPass);
         slot->filmKey=film;
     }
     return slot->simulation;
@@ -501,13 +553,13 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
             return endpoints;
         }
     }
-    // Analyze one fixed whole-photo grid. The exact endpoint colors require
-    // all neighboring inputs when spatial edits are active, so use reference
-    // AP1 and gains on that grid. The visible image still uses Metal filters.
+    // Analyze one fixed whole-photo grid. With film, the cached print already
+    // includes its spatial grade. Otherwise spatial corrections still need
+    // the reference neighborhood before we can rank the display samples.
     auto grid=size();
     if(std::max(grid.width(),grid.height())>2048)grid=grid/4;
     const Output output(upstream,catalog,target);
-    auto mode=preview && (!output.spatial() || edit.film.enabled)?RenderMode::Preview:RenderMode::Reference;
+    auto mode=preview && !output.spatial()?RenderMode::Preview:RenderMode::Reference;
     auto clean=sceneBuffer(upstream,catalog,grid,{},mode,true);
     auto gains=output.detail(*clean);
     const int population=int(clean->clean.size());
@@ -627,9 +679,10 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
     Output output(edit,catalog,target);
     output.levels=frame.levels;
     const int length=std::max(view.raster.width(),view.raster.height());
-    const int stride=output.equalizer.alignment(length);
+    const SceneGrade grade(edit,catalog);
+    const int stride=grade.equalizer.alignment(length);
     // Two samples per reduction and one per expansion in pyramid coordinates.
-    const int pad=std::max(output.localTone.padding(length),3*(stride-1));
+    const int pad=std::max(grade.localTone.padding(length),3*(stride-1));
     Rendered tile;
     tile.pixels=QImage(view.area.size(),QImage::Format_ARGB32);
     if(frame.monitor!=SkinView::Off) {
@@ -642,7 +695,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
     tile.metal=frame.metal;
     tile.metalCamera=frame.metalCamera;
     tile.metalSensor=frame.metalSensor;
-    tile.metalSpatial=output.spatial() && frame.metal;
+    tile.metalSpatial=grade.spatial() && frame.metal;
     tile.metalFilm=frame.metalFilm;
     QRegion missing(view.area);
     const auto old=frame.viewport;
@@ -686,7 +739,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
             clean=sceneBuffer(edit,catalog,view.raster,halo);
         }
         auto gains=output.detail(*clean);
-        tile.metal=tile.metalCamera=tile.metalSpatial=tile.metalSensor=false;
+        tile.metal=tile.metalCamera=tile.metalSpatial=tile.metalFilm=tile.metalSensor=false;
         rows(part.height(),[&](int dy){
             const int y=part.y()+dy,row=y-view.area.y();
             auto *line=reinterpret_cast<QRgb *>(dst+row*pitch);
@@ -753,10 +806,11 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     QByteArray pixels(xyz?0:n*3*(bits/8),Qt::Uninitialized);
     const int length=std::max(w,h);
     std::optional<FilmPass> film;
-    if(!xyz && edit.film.enabled)film.emplace(FilmKey(edit,catalog));
-    const bool spatial=!xyz && output.spatial();
-    const int stride=spatial?output.equalizer.alignment(length):1;
-    const int pad=spatial?std::max(output.localTone.padding(length),3*(stride-1)):0;
+    if(!xyz && edit.film.enabled)film.emplace(FilmKey(edit));
+    const SceneGrade grade(edit,catalog);
+    const bool spatial=!xyz && grade.spatial();
+    const int stride=spatial?grade.equalizer.alignment(length):1;
+    const int pad=spatial?std::max(grade.localTone.padding(length),3*(stride-1)):0;
     const int batch=std::max(512,2*pad);
     double extended=0;
     qint64 outOfRange=0;
@@ -783,18 +837,14 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
                 continue;
             }
             std::optional<SceneBuffer> printed;
-            if(film)printed.emplace(camera,*film,metal);
+            if(film)printed.emplace(camera,grade,*film,metal);
             const auto &strip=printed?*printed:camera;
-            if(metal && film && !strip.metalFilm)return false;
+            if(metal && film && (!strip.metalFilm || (spatial && !strip.metalSpatial)))return false;
             auto *dst=reinterpret_cast<uchar *>(pixels.data())+qsizetype(top)*w*3*(bits/8);
 #ifdef Q_OS_MACOS
             if(metal) {
-                std::shared_ptr<MetalInput> gains;
-                if(spatial) {
-                    gains=spatialMetal(strip.metal,w,area.height(),length,output.correction,
-                                       output.tone,output.localTone,output.equalizer);
-                    if(!gains)return false;
-                }
+                auto gains=output.spatialGains(strip);
+                if(output.spatial() && !gains)return false;
                 PreviewPass pass{strip.clean,{},gains,w,part,edit,output.tone,output.correction,
                                  output.levels,target,0,0,nullptr};
                 if(!exportMetal(strip.metal,pass,options,dst,outOfRange))return false;

@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.11.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.12.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -75,7 +75,7 @@ Origin remembers the last successful export folder and format, renderer, TIFF sc
 
 **AP1 / ACEScct** is available under **Export → TIFF → Color space**. It saves the scene in a full-range 16-bit RGB TIFF for Trichromate or a grading application. Choose ACEScct as the input encoding in the receiving application. The toolbar and preview retain their sRGB or Display P3 setting.
 
-The exported scene includes camera white balance, recovery, Profile EV, the camera transform and all enabled scene edits, including film, post-conversion CAT and scene curves. It stops before OpenDRT, Auto Curves and manual Display curves. The [ACEScct transfer](https://docs.acescentral.com/encodings/acescct/) preserves small negative values and above-white highlights. Encoded values outside 0–1 are clipped when written. The accompanying JSON counts each affected pixel once in `outOfRangePixels`. TIFF tags describe the encoding, AP1 primaries and ACES white. This scene TIFF has no display ICC profile.
+The exported scene includes camera white balance, recovery, Profile EV, the camera transform and all enabled scene edits, including post-conversion CAT, film and scene curves. It stops before OpenDRT, Auto Curves and manual Display curves. The [ACEScct transfer](https://docs.acescentral.com/encodings/acescct/) preserves small negative values and above-white highlights. Encoded values outside 0–1 are clipped when written. The accompanying JSON counts each affected pixel once in `outOfRangePixels`. TIFF tags describe the encoding, AP1 primaries and ACES white. This scene TIFF has no display ICC profile.
 
 For **sRGB** and **Display P3**, the toolbar and Export share one saved setting. Choosing **sRGB** or **Display P3** updates the preview immediately, even if you later close the dialog. Linear DNG always uses XYZ D50. On macOS, Origin converts the display copy to the window's tagged Display P3 space. The operating system handles the monitor profile. The file, scopes, Auto Curves and clipping thresholds all use the selected output space. Compare at 100% in a color-managed viewer for a check without Fit resampling.
 
@@ -97,13 +97,13 @@ Switches follow the photo through undo, redo, copy and paste, sidecars and expor
 
 ## Film
 
-Open **Film** between **Adjust** and **Info**. **Post-conversion CAT** sits above the film selectors. CAT, Auto Curves and Curves share their settings and switches with Adjust. All three operate on the simulated result.
+Open **Film** between **Adjust** and **Info**. **Post-conversion CAT** sits above the film selectors. CAT, Auto Curves and Curves share their settings and switches with Adjust. The shared CAT runs once on the camera conversion. Scene tone, Shadows & Highlights, Frequency Equalizer and Saturation all feed the film simulation. Auto Curves and manual curves stay downstream.
 
 Use **Enable film** between Post-conversion CAT and Film Simulation to turn the entire film stage on or off. New photos start with Film off and Kodak Gold 200 on Kodak Portra Endura selected. Turning Film off bypasses the look and disables its controls. Turning it back on restores the selected pair, slider values, curves and individual section switches. CAT, Auto Curves and Curves remain independently adjustable in both states.
 
 | Section | What it does |
 |---|---|
-| Pre-simulation curve | Shape the scene in stops before the film response, using RGB and individual channel curves. The histogram shows the camera conversion before film. |
+| Pre-simulation curve | Shape the scene in stops before the film response, using RGB and individual channel curves. The histogram shows the graded input to this curve. |
 | Print curve tuning | Adjust Gamma, Shadows and Highlights from the measured print response. This section starts open. |
 | Look preset | Choose Stock default, Print absolute or Normalized. Adjust Shaper, Color, Tone scale, Density and Taper. |
 | Trims | Refine black, white and gamma overall or adjust red and blue relative to green. |
@@ -112,7 +112,9 @@ Use **Enable film** between Post-conversion CAT and Film Simulation to turn the 
 
 Origin 0.10.1 ignores the former Symmetric, Exposure and Black out offsets in saved Look Presets. Other settings and the pair’s own calibration are preserved. Profile EV and Scene tone Exposure remain available under Adjust.
 
-Origin uses Trichromate's 17 films and four print media. Its Metal pass renders the pre-curve, print shaper, Oklab 33³ LUT with tricubic interpolation, look controls and trims. It runs on linear AP1 after RAW conversion and before creative CAT and scene grading. The manual scene curves precede OpenDRT. Auto Curves and manual display curves follow it. The same film transform runs for Fit, zoom, filmstrip and RGB export. The CPU renderer is available as a reference and fallback. Linear DNG stops at camera conversion.
+Origin uses Trichromate's 17 films and four print media. Its Metal pass takes the graded linear AP1 image through the pre-simulation curve, the look preset’s shaper with print tuning, the Oklab 33³ LUT with tricubic interpolation and finally trims. The manual Scene curves follow the print. OpenDRT, Auto Curves and manual Display curves finish the image in that order. The same film transform runs for Fit, zoom, filmstrip and RGB export. The CPU renderer is available as a reference and fallback. Linear DNG stops at camera conversion.
+
+**Existing edits in 0.12.0.** Saved values and curve coordinates are preserved. Film edits with active CAT or scene adjustments can look different because those controls now change the light reaching the simulated film. The curve axes still use −8 to +4 stops around 18% gray. The [scene controls study](research/scene-transfer/README.md) compares this grid with ACEScct and DaVinci Intermediate.
 
 ## Scene tone and color
 

@@ -83,16 +83,19 @@ void verify() {
     auto rgb=run("rgb.tif");
     check(rgb["autoLevels"].toObject()==cpu.levels.json(),"Auto endpoint changed");
     const auto packed=read(temp.filePath("rgb.tif")).right(size.width()*size.height()*6);
-    int maxDelta=0;
-    for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x) {
-        auto px=cpu.pixels.pixel(x,y);
-        const int color[]={qRed(px),qGreen(px),qBlue(px)};
-        for(int k=0;k<3;++k) {
-            int v=qFromLittleEndian<quint16>(packed.constData()+6*(y*size.width()+x)+2*k);
-            maxDelta=std::max(maxDelta,std::abs(color[k]-qRound(v/257.)));
+    auto checkStrips=[&](const QByteArray &strip,const Frame &frame) {
+        int maxDelta=0;
+        for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x) {
+            auto px=frame.pixels.pixel(x,y);
+            const int color[]={qRed(px),qGreen(px),qBlue(px)};
+            for(int k=0;k<3;++k) {
+                int v=qFromLittleEndian<quint16>(strip.constData()+6*(y*size.width()+x)+2*k);
+                maxDelta=std::max(maxDelta,std::abs(color[k]-qRound(v/257.)));
+            }
         }
-    }
-    check(maxDelta<=1,"Native spatial strip differs from the full render");
+        check(maxDelta<=1,"Native spatial strip differs from the full render");
+    };
+    checkStrips(packed,cpu);
     o.gpu=false;run("reference.tif");
     auto reference=read(temp.filePath("reference.tif")).right(packed.size());
     int peak=0;
@@ -115,6 +118,7 @@ void verify() {
     check(printed["settings"].toObject()["filmOn"].toBool(),"Film missing from RGB record");
     auto filmBytes=read(temp.filePath("film.tif")).right(bytes);
     check(filmBytes!=packed,"Film missing from RGB export");
+    checkStrips(filmBytes,raw.render(e,c,1,true));
     o.gpu=false;run("film-reference.tif");
     auto filmCPU=read(temp.filePath("film-reference.tif")).right(bytes);
     double filmError=0;

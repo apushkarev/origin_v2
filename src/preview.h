@@ -35,6 +35,9 @@ struct MetalPixels {
     std::shared_ptr<MetalInput> buffer;
     std::span<ScenePixel> pixels;
 };
+// Materialize the camera grade only when a film pass needs its output.
+MetalPixels gradeFilmInput(const std::shared_ptr<MetalInput> &input,size_t count,
+                           const SceneTone &tone,Matrix correction,const std::shared_ptr<MetalInput> &gains);
 struct SensorSource;
 struct RawPhoto;
 enum class Recovery;

@@ -1,3 +1,4 @@
+#include "film.h"
 #include "raw.h"
 #include "scopes.h"
 #include "wave_kernel.h"
@@ -361,6 +362,64 @@ void skinPreview(const RawPhoto &raw,Edit e,const Catalog &c) {
     }
 }
 
+// Test the order independently of the preview and export implementations.
+// This raster has one scene scope sample per pixel. Decode unclipped traces
+// with film off and pass them directly through the reference film renderer.
+void filmOrder(const RawPhoto &raw,const Catalog &catalog,Edit e) {
+    e.curves=catalog.defaults.curves;
+    QImage last;
+    const FilmPass pass{FilmKey(e)};
+    auto test=[&] {
+        auto bypass=e;
+        bypass.film.enabled=false;
+        const auto graded=raw.renderFit(bypass,catalog,0,raw.size());
+        const auto printed=raw.renderFit(e,catalog,0,raw.size(),RenderMode::Preview);
+        const auto input=graded.scopeValues(),output=printed.scopeValues();
+        check(input.size()==output.size() && !input.empty(),"Film order sample shape");
+        const size_t step=(input.size()+32767)/32768;
+        check(size_t(printed.preFilm.size())==(input.size()+step-1)/step,"Film histogram size");
+        int checked=0;
+        for(size_t i=0;i<input.size();i+=step*11) {
+            const auto &sample=input[i].scene;
+            for(int c=0;c<4;++c)
+                check(std::abs(printed.preFilm[i/step].scene[c]-sample[c])<.001,"Incorrect pre-film histogram");
+            if(std::min({sample[0],sample[1],sample[2]})<=0 ||
+               std::max({sample[0],sample[1],sample[2]})>=1)continue;
+            Vec v;
+            for(int c=0;c<3;++c)v[c]=.18*std::exp2(double(sample[c])*12-8);
+            auto expected=pass.apply(v);
+            for(int c=0;c<3;++c) {
+                double stops=std::clamp((std::log2(std::max(.000703125,expected[c])/.18)+8)/12,0.,1.);
+                check(std::abs(output[i].scene[c]-stops)<.001,"Expected scene grade before film");
+            }
+            ++checked;
+        }
+        check(checked>200 && printed.pixels!=last,"Stale film result after changing a scene control");
+        last=printed.pixels;
+    };
+    test();
+    e.values["temp"]=8350;e.values["tint"]=33;test();
+    e.values["ev"]=-.4;test();
+    e.values["rgbContrast"]=15;e.values["contrast"]=-25;test();
+    e.values["subSat"]=41;e.values["addSat"]=22;test();
+    e.values["shadowAmount"]=-.35;e.values["highlightAmount"]=.7;test();
+    e.values["eq055"]=-38;test();
+
+    const auto printed=raw.renderFit(e,catalog,0,raw.size(),RenderMode::Preview);
+    e.curves[0][1]={{0,0},{.5,.62},{1,1}};
+    const auto scene=raw.renderFit(e,catalog,0,raw.size(),RenderMode::Preview);
+    e.autoCurve=AutoCurve::PerChannel;
+    e.curves[1][0]={{0,0},{.5,.42},{1,1}};
+    const auto display=raw.renderFit(e,catalog,0,raw.size(),RenderMode::Preview);
+    check(scene.pixels!=printed.pixels && display.pixels!=scene.pixels,"Missing final curve");
+    auto a=printed.scopeValues(),b=scene.scopeValues(),d=display.scopeValues();
+    for(size_t i=0;i<a.size();i+=197)for(int c=0;c<3;++c) {
+        double expected=c==0?evaluate(e.curves[0][1],a[i].scene[0]):a[i].scene[c];
+        check(std::abs(expected-b[i].scene[c])<.001,"Manual Scene curve belongs after film");
+        check(std::abs(b[i].scene[c]-d[i].scene[c])<1e-6,"Display curves affected scene");
+    }
+}
+
 void integration(const Catalog &c) {
     QTemporaryDir temp;
     RawPhoto raw;
@@ -402,6 +461,7 @@ void integration(const Catalog &c) {
     raw.refine(printed,film,c,0,{native,{31,27,303,200}});
     check(difference(printed.pixels.copy(31,27,303,200),printed.detail.pixels)<=1,"Film tile mismatch");
     check(printed.detail.metalFilm==printed.metalFilm,"Film zoom renderer");
+    filmOrder(raw,c,film);
     film.film.enabled=false;
     check(raw.renderFit(film,c,0,native,RenderMode::Preview).pixels==before.pixels,"Film bypass");
     bypass(raw,c,e);
