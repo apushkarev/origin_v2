@@ -14,6 +14,7 @@ kernel void rankCodes(constant AnalysisParams &a [[buffer(0)]],
         atomic_store_explicit(invalid,1u,memory_order_relaxed);
         code=0;
     }
+    code=displayCurves(code,p,segments);
     if(a.channels==1) {
         float3 weights=p.target?float3(.22897f,.69174f,.07929f):float3(.2126f,.7152f,.0722f);
         code.x=dot(code,weights);

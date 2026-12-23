@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.12.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.12.1) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -75,11 +75,11 @@ Origin remembers the last successful export folder and format, renderer, TIFF sc
 
 **AP1 / ACEScct** is available under **Export → TIFF → Color space**. It saves the scene in a full-range 16-bit RGB TIFF for Trichromate or a grading application. Choose ACEScct as the input encoding in the receiving application. The toolbar and preview retain their sRGB or Display P3 setting.
 
-The exported scene includes camera white balance, recovery, Profile EV, the camera transform and all enabled scene edits, including post-conversion CAT, film and scene curves. It stops before OpenDRT, Auto Curves and manual Display curves. The [ACEScct transfer](https://docs.acescentral.com/encodings/acescct/) preserves small negative values and above-white highlights. Encoded values outside 0–1 are clipped when written. The accompanying JSON counts each affected pixel once in `outOfRangePixels`. TIFF tags describe the encoding, AP1 primaries and ACES white. This scene TIFF has no display ICC profile.
+The exported scene includes camera white balance, recovery, Profile EV, the camera transform and all enabled scene edits, including post-conversion CAT, film and scene curves. It stops before OpenDRT, manual Display curves and Auto Curves. The [ACEScct transfer](https://docs.acescentral.com/encodings/acescct/) preserves small negative values and above-white highlights. Encoded values outside 0–1 are clipped when written. The accompanying JSON counts each affected pixel once in `outOfRangePixels`. TIFF tags describe the encoding, AP1 primaries and ACES white. This scene TIFF has no display ICC profile.
 
 For **sRGB** and **Display P3**, the toolbar and Export share one saved setting. Choosing **sRGB** or **Display P3** updates the preview immediately, even if you later close the dialog. Linear DNG always uses XYZ D50. On macOS, Origin converts the display copy to the window's tagged Display P3 space. The operating system handles the monitor profile. The file, scopes, Auto Curves and clipping thresholds all use the selected output space. Compare at 100% in a color-managed viewer for a check without Fit resampling.
 
-For display exports Origin applies the complete grade, OpenDRT and display curves, then embeds the selected profile. The examples in `--gallery` support PNG and JSON only.
+For display exports Origin applies the complete grade, OpenDRT, manual Display curves and Auto Curves, then embeds the selected profile. The examples in `--gallery` support PNG and JSON only.
 
 **Linear DNG** writes a single XYZ D50 file after demosaicing, selected recovery, camera WB, Profile EV, conversion tint, NN-B and the JzAzBz LUT. For matrix-only files, the embedded conversion takes the place of the camera profile. Origin opens its exports via the XYZ matrix to avoid applying the SSF twice.
 
@@ -112,7 +112,7 @@ Use **Enable film** between Post-conversion CAT and Film Simulation to turn the 
 
 Origin 0.10.1 ignores the former Symmetric, Exposure and Black out offsets in saved Look Presets. Other settings and the pair’s own calibration are preserved. Profile EV and Scene tone Exposure remain available under Adjust.
 
-Origin uses Trichromate's 17 films and four print media. Its Metal pass takes the graded linear AP1 image through the pre-simulation curve, the look preset’s shaper with print tuning, the Oklab 33³ LUT with tricubic interpolation and finally trims. The manual Scene curves follow the print. OpenDRT, Auto Curves and manual Display curves finish the image in that order. The same film transform runs for Fit, zoom, filmstrip and RGB export. The CPU renderer is available as a reference and fallback. Linear DNG stops at camera conversion.
+Origin uses Trichromate's 17 films and four print media. Its Metal pass takes the graded linear AP1 image through the pre-simulation curve, the look preset’s shaper with print tuning, the Oklab 33³ LUT with tricubic interpolation and finally trims. The manual Scene curves follow the print. OpenDRT, manual Display curves and Auto Curves finish the image in that order. The same film transform runs for Fit, zoom, filmstrip and RGB export. The CPU renderer is available as a reference and fallback. Linear DNG stops at camera conversion.
 
 **Existing edits in 0.12.0.** Saved values and curve coordinates are preserved. Film edits with active CAT or scene adjustments can look different because those controls now change the light reaching the simulated film. The curve axes still use −8 to +4 stops around 18% gray. The [scene controls study](research/scene-transfer/README.md) compares this grid with ACEScct and DaVinci Intermediate.
 
@@ -144,7 +144,7 @@ Older sidecars with nonzero Shadows or Highlights reopen with their [fixed zones
 
 ## Auto Curves
 
-In **Adjust → Auto Curves**, the two buttons work in the selected display space after OpenDRT. Turn on one, switch directly to the other, or click the active button to bypass. Both start off. Use the separate **Curves** section to edit manual Scene and Display points.
+In **Adjust** and **Film**, **Auto Curves** follows **Curves**. Both automatic modes analyze the image after OpenDRT and all enabled manual Display curves, then apply the final adjustment in the selected output space. Turn on one, switch directly to the other, or click the active button to bypass. Both start off. Use the separate **Curves** section to edit manual Scene and Display points.
 
 | Mode | How Origin sets the black and white inputs |
 | --- | --- |
@@ -153,7 +153,9 @@ In **Adjust → Auto Curves**, the two buttons work in the selected display spac
 
 For analysis, Origin uses 4096 bins and a fixed whole-photo sample at one quarter of each native dimension for photos over 2048 pixels on the long edge. Smaller images use native resolution. Channels spanning less than 1% pass through unchanged. These are Origin's implementations of [Adobe's documented modes](https://helpx.adobe.com/nz/photoshop/using/making-quick-tonal-adjustments.html), using the [0.1% convention](https://helpx.adobe.com/photoshop/desktop/adjust-color/color-corrections/apply-auto-tone-auto-contrast-and-auto-color.html). There is no separate midpoint neutralization.
 
-Scene edits, framing and display target can change the levels. Pan, zoom, window size and manual Display curves leave them fixed. Display scopes, preview and rendered RGB exports include the result. The sidecar saves the mode. An active correction also records normalized endpoints in the export JSON. Pasting an edit recalculates them from the destination photo. Older edits open with Auto Curves off.
+Changing or bypassing a manual curve recalculates the levels. Scene edits, framing and display target can also change them. Panning, zooming and resizing the window leave them fixed. Display scopes, preview and rendered RGB exports include the result. The sidecar saves the mode. An active correction also records normalized endpoints in the export JSON. Pasting an edit recalculates them from the destination photo. Edits without a saved mode open with Auto Curves off.
+
+**Existing edits in 0.12.1.** Photos with both a manual Display curve and Auto Curves enabled can render differently. Setting the white point to 90% input first stretches the manual curve. Auto Curves now measures that result. A straight stretch can largely cancel out when the automatic correction normalizes the range. Neither mode can recover detail already clipped by a manual curve.
 
 ## Preview performance
 

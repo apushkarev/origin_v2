@@ -420,6 +420,46 @@ void filmOrder(const RawPhoto &raw,const Catalog &catalog,Edit e) {
     }
 }
 
+// A white point moved left along the top edge stretches this ramp, but
+// the manual output still has headroom. Auto must not stretch it twice.
+void galleryOrder(const Catalog &catalog) {
+    QImage ramp(180,10,QImage::Format_RGB32);
+    for(int x=0;x<ramp.width();++x)for(int y=0;y<ramp.height();++y)
+        ramp.setPixel(x,y,qRgb(x+20,x+20,x+20));
+    auto edit=catalog.defaults;
+    edit.curves[1][0]={{0,0},{.9,1}};
+    const auto manual=render(ramp,catalog,edit,0);
+    const int top=qRed(manual.pixels.pixel(ramp.width()-1,0));
+    check(top<245,"Test ramp needs headroom");
+    for(auto mode:{AutoCurve::PerChannel,AutoCurve::DarkLight}) {
+        edit.autoCurve=mode;
+        const auto final=render(ramp,catalog,edit,0);
+        check(std::abs(final.levels.white.x*255-top)<1,"Gallery ignored manual white point");
+        int clipped=0;
+        for(int x=0;x<ramp.width();++x)
+            clipped+=qRed(final.pixels.pixel(x,0))==255;
+        check(clipped==1,"Auto Curves clipped the gallery ramp twice");
+    }
+}
+
+// For this small native raster the whole-photo grid and scope samples
+// coincide. Derive the expected endpoints from the actual manual-only pass.
+void manualFirst(const RawPhoto &raw,const Catalog &c,const Edit &edit,const Frame &result) {
+    auto manual=edit;
+    manual.autoCurve=AutoCurve::Off;
+    const auto before=raw.render(manual,c,0,true);
+    AutoHistogram reference(edit.autoCurve,0);
+    for(const auto &p:before.scopeValues())reference.add({p.display[0],p.display[1],p.display[2]});
+    const auto levels=reference.levels();
+    check(levels.json()==result.levels.json(),"Automatic endpoints must include manual Display curves");
+    const auto a=before.scopeValues(),b=result.scopeValues();
+    check(a.size()==b.size() && !a.empty(),"Missing display samples");
+    for(size_t i=0;i<a.size();i+=37)for(int k=0;k<3;++k) {
+        check(std::abs(levels.map(a[i].display[k],k)-b[i].display[k])<1e-5,"Auto must be last");
+        check(a[i].scene[k]==b[i].scene[k],"Auto changed the scene master");
+    }
+}
+
 void integration(const Catalog &c) {
     QTemporaryDir temp;
     RawPhoto raw;
@@ -489,10 +529,17 @@ void integration(const Catalog &c) {
         e.autoCurve=mode;
         auto automatic=raw.render(e,c,0,true);
         check(automatic.pixels!=initial.pixels,"Auto mode ineffective");
-        e.curves[1][0]={{0,0},{.51,.6},{1,.98}};
+        e.curves[1][0]={{0,0},{.9,1}};
+        const auto stretched=raw.render(e,c,0,true);
+        check(stretched.levels.json()!=automatic.levels.json(),"Stale levels after moving the white point");
+        manualFirst(raw,c,e,stretched);
+        // Move one channel without changing the master. This can change
+        // which pixels supply the darkest and lightest colors.
+        e.curves[1][2]={{0,.04},{.51,.6},{1,.95}};
         const auto result=raw.render(e,c,0,true);
-        check(result.levels.json()==automatic.levels.json(),"Display curve changed input analysis");
-        check(result.pixels!=automatic.pixels,"Lost manual display curve");
+        check(result.levels.json()!=stretched.levels.json(),"Stale levels after editing one channel");
+        manualFirst(raw,c,e,result);
+        check(result.pixels!=automatic.pixels,"Lost manual Display curve");
         verify(raw,e,c,native,0);
         verify(raw,e,c,{389,247},1);
         auto path=temp.filePath(mode==AutoCurve::PerChannel?"A.tif":"B.tif");
@@ -518,6 +565,6 @@ void integration(const Catalog &c) {
 
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    try {Catalog c;skinAngles();waveformColors();endpoints(c);signedInputs(c);cameraChanges(c);integration(c);}
+    try {Catalog c;skinAngles();waveformColors();endpoints(c);galleryOrder(c);signedInputs(c);cameraChanges(c);integration(c);}
     catch(const std::exception &e) {fprintf(stderr,"%s\n",e.what());return 1;}
 }

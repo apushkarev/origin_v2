@@ -393,7 +393,8 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
             const double z=evaluate(a[c+1],evaluate(a[0],stops(3*x)));
             scene[j][c]=straight ? 3*x : z<=0 ? 0 : .18*std::exp2(z*12-8);
             const double code=x<=.0031308 ? 12.92*x : 1.055*std::pow(x,1/2.4)-.055;
-            display[j][c]=automatic?code:255*evaluate(b[c+1],evaluate(b[0],code));
+            const double manual=evaluate(b[c+1],evaluate(b[0],code));
+            display[j][c]=automatic?manual:255*manual;
         }
     }
     result.sampleColumns=input.width();
@@ -430,13 +431,12 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
     }
     if(automatic) {
         result.levels=histogram.levels();
-        const auto &curves=edit.curves[1];
         for(int y=0;y<input.height();++y) {
             auto *row=reinterpret_cast<QRgb *>(result.pixels.scanLine(y));
             for(int x=0;x<input.width();++x) {
                 int i=y*input.width()+x;
-                Vec out;
-                for(int c=0;c<3;++c)out[c]=evaluate(curves[c+1],evaluate(curves[0],result.levels.map(encoded[i][c],c)));
+                const auto &q=encoded[i];
+                const Vec out=result.levels.map({q[0],q[1],q[2]});
                 row[x]=qRgba(qRound(out.x*255),qRound(out.y*255),qRound(out.z*255),qAlpha(row[x]));
                 result.samples[i].display={float(out.x),float(out.y),float(out.z),float(weights.dot(out))};
             }

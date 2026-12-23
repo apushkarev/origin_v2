@@ -247,6 +247,7 @@ private slots:
         auto *scroll=item<QScrollArea>("controls")->verticalScrollBar();
         QVERIFY(!w->findChild<QPushButton *>("conversionOn"));
         QVERIFY(btn("autoCurve")->isChecked() && !btn("curves")->isChecked());
+        QVERIFY(btn("curves")->mapTo(inspector,QPoint()).y()<btn("autoCurve")->mapTo(inspector,QPoint()).y());
         for(const auto &id:gradingSections) {
             auto *toggle=btn(id+"On");
             const auto panel=id=="cat"?QString("adaptation"):id;

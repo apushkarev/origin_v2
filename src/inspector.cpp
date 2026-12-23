@@ -108,8 +108,8 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     addSliders(section("saturation"),"saturation");
     addSliders(section("equalizer",false),"equalizer");
     stack=common;
-    autoCurves();
     curves();
+    autoCurves();
     stack->addStretch();
     setEdit(catalog.defaults);
 }

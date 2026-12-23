@@ -30,7 +30,7 @@ struct SliderSpec {
 
 using Curve = QList<QPointF>;
 // These IDs also name the persisted switches. "catOn" predates section bypass.
-inline const QStringList gradingSections{"cat","tone","localTone","saturation","equalizer","autoCurve","curves"};
+inline const QStringList gradingSections{"cat","tone","localTone","saturation","equalizer","curves","autoCurve"};
 struct FilmSettings {
     bool enabled=false;
     QString stock="kg200_2016", paper="kodak_portra_endura";

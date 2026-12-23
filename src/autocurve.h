@@ -14,7 +14,7 @@ struct AutoLevels {
     QJsonObject json() const;
 };
 
-// Analyze encoded RGB ahead of the editable display curves. In DarkLight
+// Analyze encoded RGB after the editable display curves. In DarkLight
 // mode each selected pixel contributes its entire color to the endpoint.
 class AutoHistogram {
 public:

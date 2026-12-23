@@ -173,12 +173,16 @@ struct Output : SceneGrade {
         }
         return v;
     }
-    Vec display(Vec ap1) const {
+    // The histogram and the final stretch must see the same manual grade.
+    Vec beforeAuto(Vec ap1) const {
         auto out=openDrt(ap1,target);
-        if(edit.autoCurve!=AutoCurve::Off)out=levels.map(out);
         const auto &curves=edit.curves[1];
         for(int i=0;i<3;++i)if(active[1][i])out[i]=evaluate(curves[i+1],evaluate(curves[0],out[i]));
         return out;
+    }
+    Vec display(Vec ap1) const {
+        const Vec rgb=beforeAuto(ap1);
+        return edit.autoCurve==AutoCurve::Off?rgb:levels.map(rgb);
     }
 };
 struct InputKey {
@@ -539,8 +543,7 @@ std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const 
 
 AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int target,bool *accelerated) const {
     if(edit.autoCurve==AutoCurve::Off)return {};
-    Edit upstream=edit;
-    upstream.curves[1]=catalog.defaults.curves[1];
+    // All effective curves affect endpoint selection, including Display.
     bool preview=false;
 #ifdef Q_OS_MACOS
     preview=accelerated && !qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU") &&
@@ -548,7 +551,7 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
 #endif
     {
         QMutexLocker guard(&cacheLock);
-        if(analyzed && *analyzed==upstream && analyzedTarget==target && preview==analysisPreview) {
+        if(analyzed && *analyzed==edit && analyzedTarget==target && preview==analysisPreview) {
             if(accelerated)*accelerated=analysisMetal;
             return endpoints;
         }
@@ -558,27 +561,27 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
     // the reference neighborhood before we can rank the display samples.
     auto grid=size();
     if(std::max(grid.width(),grid.height())>2048)grid=grid/4;
-    const Output output(upstream,catalog,target);
+    const Output output(edit,catalog,target);
     auto mode=preview && !output.spatial()?RenderMode::Preview:RenderMode::Reference;
-    auto clean=sceneBuffer(upstream,catalog,grid,{},mode,true);
+    auto clean=sceneBuffer(edit,catalog,grid,{},mode,true);
     auto gains=output.detail(*clean);
     const int population=int(clean->clean.size());
     std::vector<unsigned> selected;
     bool tails=false;
 #ifdef Q_OS_MACOS
     if(preview) {
-        const PreviewPass pass{clean->clean,gains,{},clean->width,QRect(QPoint(),grid),upstream,
+        const PreviewPass pass{clean->clean,gains,{},clean->width,QRect(QPoint(),grid),edit,
                                output.tone,output.correction,output.levels,target,0,0,nullptr};
         tails=autoCandidates(clean->metal,pass,selected);
         if(!tails && clean->metalCamera) {
-            clean=sceneBuffer(upstream,catalog,grid,{},RenderMode::Reference,true);
+            clean=sceneBuffer(edit,catalog,grid,{},RenderMode::Reference,true);
             gains=output.detail(*clean);
         }
     }
 #endif
     // The rank pass returns both tails plus a guard band. Evaluate those
     // samples in original raster order for exact fractional luma ties.
-    const CameraTransform convert(*this,upstream,catalog);
+    const CameraTransform convert(*this,edit,catalog);
     const SceneBuffer::Sampler sampler(*this,convert,clean->key);
     const int count=tails?int(selected.size()):population;
     std::vector<ScenePixel> codes(count);
@@ -595,13 +598,13 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
                 rgb=convert(sampler.at(i%grid.width(),y,row,hit),extended);
             }
             auto ap1=output.scene(rgb,gains.empty()?1:gains[i]);
-            codes[j]=ScenePixel(openDrt(ap1,target));
+            codes[j]=ScenePixel(output.beforeAuto(ap1));
         }
     });
     AutoHistogram histogram(edit.autoCurve,target);
     for(const auto &p:codes)histogram.add(p.rgb());
     QMutexLocker guard(&cacheLock);
-    analyzed=upstream;analyzedTarget=target;
+    analyzed=edit;analyzedTarget=target;
     analysisPreview=preview;analysisMetal=tails;
     if(accelerated)*accelerated=tails;
     endpoints=histogram.levels(population);

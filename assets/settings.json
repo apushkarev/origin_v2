@@ -477,7 +477,7 @@
       "text": "Click the graph to add a point. Drag it up to brighten that input tone or down to darken it. Choose RGB for all channels or Red, Green or Blue for one channel.",
       "options": {
         "Scene": "Adjust tones after film and before the display transform.",
-        "Display": "Adjust the rendered image after Auto Curves."
+        "Display": "Adjust the rendered image before Auto Curves."
       },
       "note": "Drag black right along the bottom or white left along the top to increase contrast. Move vertically along the sides to change output levels. Right-click an interior point to remove it. The switch bypasses all Scene and Display curves together and keeps your points."
     },
@@ -570,12 +570,12 @@
     },
     "autoCurve": {
       "title": "Auto curves",
-      "text": "Choose one correction. Click it again to switch off. Both analyze the whole image in the selected display space before your manual Display curve.",
+      "text": "Choose one correction. Click it again to switch off. Both analyze the whole image after manual Display curves and apply the final adjustment in the selected display space.",
       "options": {
         "Per Channel Contrast": "Set the black and white points of each RGB channel independently, trimming 0.1% from each end. This can change the color balance.",
         "Find Dark/Light Colors": "Average the RGB values of the darkest and lightest 0.1% of pixels by display brightness. Use those two colors as black and white."
       },
-      "note": "The switch bypasses Auto Curves and remembers your mode. Manual curves remain independent. Enabling it recalculates the correction for the current image."
+      "note": "The switch bypasses Auto Curves and remembers your mode. Changing or bypassing a manual curve recalculates the correction. A manual curve that already flattens highlights loses detail before this step."
     },
     "film": {
       "title": "Film simulation",

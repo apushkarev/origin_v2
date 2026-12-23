@@ -94,11 +94,16 @@ inline float3 acesCctEncode(float3 v) {
 
 inline float3 displayCurves(float3 rgb,constant const PreviewUniforms &p,
                             device const PreviewSegment *segments) {
-    for(int c=0;c<3;++c) {
-        float u=saturate((rgb[c]-p.black[c])*p.inverseRange[c]);
-        rgb[c]=curve(curve(u,4,p,segments),c+5,p,segments);
-    }
+    for(int c=0;c<3;++c)
+        rgb[c]=curve(curve(rgb[c],4,p,segments),c+5,p,segments);
     return saturate(rgb);
+}
+
+inline float3 finishDisplay(float3 rgb,constant const PreviewUniforms &p,
+                            device const PreviewSegment *segments) {
+    rgb=displayCurves(rgb,p,segments);
+    for(int c=0;c<3;++c)rgb[c]=saturate((rgb[c]-p.black[c])*p.inverseRange[c]);
+    return rgb;
 }
 
 kernel void exportRGB(constant const PreviewUniforms &p [[buffer(0)]],
@@ -119,7 +124,7 @@ kernel void exportRGB(constant const PreviewUniforms &p [[buffer(0)]],
     if(p.acesCct) {
         if(any(rgb<0.f) || any(rgb>1.f))atomic_fetch_add_explicit(stats+1,1u,memory_order_relaxed);
         rgb=saturate(rgb);
-    } else rgb=displayCurves(rgb,p,segments);
+    } else rgb=finishDisplay(rgb,p,segments);
     if(p.bits==16) {
         ushort3 code=ushort3(rgb*65535.f+.5f);
         for(uint c=0;c<3;c++) {
@@ -149,7 +154,7 @@ kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
         atomic_store_explicit(invalid,1u,memory_order_relaxed);
         return;
     }
-    rgb=displayCurves(rgb,p,segments);
+    rgb=finishDisplay(rgb,p,segments);
     uint3 q=uint3(rgb*255.f+.5f);
     pixels[tid]=0xff000000u|(q.r<<16)|(q.g<<8)|q.b;
     if(p.monitor) {
