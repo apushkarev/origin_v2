@@ -14,8 +14,8 @@ def pack(dest):
     library = dest / 'trichromate'
     export_look.export(root, dest, library, include_metal=False)
     manifest = json.loads((library / 'manifest.json').read_text())
-    if manifest['version'] != 3 or manifest['encoding'] != 'Oklab-D65-v1':
-        raise ValueError('This version of Origin requires Trichromate v3 Oklab-D65-v1 data.')
+    if manifest['version'] != 4 or manifest['encoding'] != 'Oklab-D65-v1':
+        raise ValueError('This version of Origin requires Trichromate v4 Oklab-D65-v1 data.')
     if len(manifest['looks']) != len(manifest['films']) * len(manifest['prints']):
         raise ValueError('The film and print catalog is incomplete.')
     return library

@@ -168,7 +168,7 @@ private slots:
             QVERIFY2(popup,qPrintable(key));
             QCOMPARE(popup->layout()->contentsMargins().top(),popup->layout()->contentsMargins().right());
             if(key=="place") QVERIFY(popup->findChild<QLabel *>("paragraph")->text().contains("stays visible"));
-            if(key=="densityOffset")QVERIFY(popup->findChild<QLabel *>("paragraph")->text().contains("before the color LUT"));
+            if(key=="densityOffset")QVERIFY(popup->findChild<QLabel *>("paragraph")->text().contains("after the color LUT"));
             popup->reject();
         }
         btn("undo")->click();QTRY_VERIFY(w->ready());
@@ -1025,7 +1025,7 @@ private slots:
         choose(mode,0);
         choose(stock,catalog.stocks.indexOf("kp400_2016"));
         choose(paper,catalog.papers.indexOf("kodak_portra_endura"));
-        verifyControls(false);
+        verifyControls(true);
         choose(paper,catalog.papers.indexOf("kodak_2383"));
         verifyControls(true);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);

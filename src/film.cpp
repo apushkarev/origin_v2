@@ -28,7 +28,7 @@ struct FilmLibrary {
             return f.readAll();
         };
         manifest=QJsonDocument::fromJson(read("manifest.json")).object();
-        if(manifest["version"]!=3 || manifest["encoding"]!="Oklab-D65-v1")
+        if(manifest["version"]!=4 || manifest["encoding"]!="Oklab-D65-v1")
             fail("Unsupported Trichromate catalog in "+dir.path());
         auto menu=[&](QString name,QString initial) {
             QSet<QString> ids;

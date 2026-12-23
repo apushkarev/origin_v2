@@ -11,7 +11,9 @@ static void check(bool ok,const char *message) {if(!ok)fail(message);}
 
 static void checkLookSettings(const Catalog &catalog) {
     auto saved=catalog.defaults;
+    check(saved.values["shaperStrength"]==.35,"Shaper default");
     saved.film.enabled=true;
+    saved.values["shaperStrength"]=.16; // a saved grade keeps its own strength
     saved.film.mode=2;
     saved.values["densityOffset"]=.4;
     saved.bypassed.insert("trims");
@@ -25,6 +27,11 @@ static void checkLookSettings(const Catalog &catalog) {
     for(auto name:{"filmEV","symmetricEV","blackOut"})
         check(!catalog.sliders.contains(name) && !loaded.json().contains(name),"Retired setting still saved");
 
+    auto reset=loaded;
+    catalog.resetGrade(reset,"lookPreset");
+    check(reset.values["shaperStrength"]==.35 && loaded.values["shaperStrength"]==.16,
+          "Reset and restoration must distinguish the new default from saved values");
+
     // Density changes normalized print luminance. Absolute mode ignores it.
     auto render=[&](int mode,double density) {
         loaded.film.mode=mode;
@@ -33,6 +40,38 @@ static void checkLookSettings(const Catalog &catalog) {
     };
     check(render(1,1.)==render(1,-1.),"Absolute print affected by density");
     check(render(2,1.)>render(2,0.) && render(2,0.)>render(2,-1.),"Normalized density direction");
+}
+
+// A change in presentation must leave the color lookup fixed on a given
+// input. Check shadow chromaticity, residual luminance and the zero endpoint.
+static void checkPresentation(Edit grade) {
+    grade.film.enabled=true;
+    grade.film.mode=0;
+    check(grade.film.normalizedTone(),"Shipped print should enable Density");
+    const Vec dark{.012,.018,.035};
+    auto render=[&](double strength,double density) {
+        grade.values["shaperStrength"]=strength;
+        grade.values["densityOffset"]=density;
+        return FilmPass(FilmKey(grade)).apply(dark);
+    };
+    const Vec zero=render(0,0),normal=render(.35,0),full=render(1,0),bright=render(.35,1);
+    // The complete normalized print luminance, including the LUT correction,
+    // must blend in stops. D50 Y is the second row of the film input matrix.
+    auto luma=[](Vec v){return .2845279994850491*v.x+.6716655209017762*v.y+.04380647961317462*v.z;};
+    check(std::abs(luma(zero)-luma(dark))<1e-7,"Zero strength altered scene Y");
+    check(std::abs(luma(normal)-std::pow(luma(dark),.65)*std::pow(luma(full),.35))<1e-7,
+          "Partial strength retained full LUT luminance");
+    check(normal.y>0 && std::abs(zero.y-full.y)>1e-6,"Flat print response");
+    grade.values["printGamma"]=.3;
+    grade.values["printShadows"]=.4;
+    const Vec tuned=render(.35,0);
+    const Vec black=FilmPass(FilmKey(grade)).apply({0,0,0});
+    for(int c=0;c<3;++c) {
+        for(auto test:{zero,full,tuned})
+            check(std::abs(test[c]/test.y-normal[c]/normal.y)<1e-5,"Print contrast moved the LUT lookup");
+        check(std::abs(bright[c]-2*normal[c])<1e-6,"Density should act after the color LUT");
+        check(black[c]==0,"Print added a black floor");
+    }
 }
 
 static void checkLooks(const Catalog &catalog) {
@@ -59,6 +98,9 @@ static void checkLooks(const Catalog &catalog) {
     double peak=0,mean=0;
     for(auto &stock:catalog.stocks)for(auto &paper:catalog.papers) {
         e.film.stock=stock;e.film.paper=paper;e.film.mode=count++%3;
+        auto defaults=catalog.defaults;
+        defaults.film.stock=stock;defaults.film.paper=paper;
+        checkPresentation(defaults);
         auto original=e.film;
         for(int mode:{0,1,2}) {
             original.mode=mode;

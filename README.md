@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.12.1) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.14.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -108,11 +108,17 @@ Use **Enable film** between Post-conversion CAT and Film Simulation to turn the 
 | Look preset | Choose Stock default, Print absolute or Normalized. Adjust Shaper, Color, Tone scale, Density and Taper. |
 | Trims | Refine black, white and gamma overall or adjust red and blue relative to green. |
 
-**Density** offsets the normalized print response in stops before the color LUT. +1 EV doubles the curve’s output luminance and −1 EV halves it. The final image also passes through the LUT and display transform. Density applies in Normalized mode and in Stock default for pairs with normalization enabled. In Print absolute, or when a stock and paper pair defaults to it, Density and Tone scale are dimmed. Choose **Normalized** to use those controls again. Their values are preserved.
+**Shaper** starts at 0.35 on new edits. Saved edits keep their explicit strength. Double-click the Shaper slider to reset that control alone. Film colour always uses the full absolute print response F(Y) at the original scene luminance. In Stock default and Normalized, the slider blends the complete print luminance with scene luminance in stops. This includes the brightness change from the LUT. With neutral tuning, 0 keeps scene luminance and film colour, and 1 gives full normalized print contrast. Print absolute keeps its previous response. With stock settings, the deepest shadows fade toward D50 between Y = 2⁻⁷ and 2⁻⁹ while preserving their luminance.
+
+**Density** works in normalized mode, including all 68 stock defaults. +1 EV doubles luminance after the LUT and before output trims. −1 EV halves it. Print absolute disables Density and Tone scale and keeps their values for the next switch back.
+
+**Existing edits in 0.14.0.** Normalized film grades can look different at the same saved strength. The previous rendering applied the LUT’s entire brightness effect even with Shaper set to zero. For a direct comparison see the [Vyborg study](build/research/shaper-vyborg/index.html) on the development Mac.
+
+**Existing edits in 0.13.0.** The film controls and saved edits retain their values. Film-enabled images can look different with the calibrated lookup and the new multi-exposure cubes. The new app requires catalog v4 (TCLOOK03). To reproduce an earlier grade, use the previous app with its matching catalog.
 
 Origin 0.10.1 ignores the former Symmetric, Exposure and Black out offsets in saved Look Presets. Other settings and the pair’s own calibration are preserved. Profile EV and Scene tone Exposure remain available under Adjust.
 
-Origin uses Trichromate's 17 films and four print media. Its Metal pass takes the graded linear AP1 image through the pre-simulation curve, the look preset’s shaper with print tuning, the Oklab 33³ LUT with tricubic interpolation and finally trims. The manual Scene curves follow the print. OpenDRT, manual Display curves and Auto Curves finish the image in that order. The same film transform runs for Fit, zoom, filmstrip and RGB export. The CPU renderer is available as a reference and fallback. Linear DNG stops at camera conversion.
+Origin uses Trichromate's 17 films and four print media. Its Metal pass takes the graded linear AP1 image through the pre-simulation curve, the calibrated shaper, the Oklab 33³ LUT with tricubic interpolation, print presentation and trims. The manual Scene curves follow the print. OpenDRT, manual Display curves and Auto Curves finish the image in that order. The same film transform runs for Fit, zoom, filmstrip and RGB export. The CPU renderer is available as a reference and fallback. Linear DNG stops at camera conversion.
 
 **Existing edits in 0.12.0.** Saved values and curve coordinates are preserved. Film edits with active CAT or scene adjustments can look different because those controls now change the light reaching the simulated film. The curve axes still use −8 to +4 stops around 18% gray. The [scene controls study](research/scene-transfer/README.md) compares this grid with ACEScct and DaVinci Intermediate.
 

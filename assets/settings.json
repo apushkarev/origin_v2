@@ -265,7 +265,7 @@
         0,
         1,
         0.01,
-        0.16
+        0.35
       ],
       [
         "colorStrength",
@@ -595,7 +595,7 @@
     },
     "printCurve": {
       "title": "Print curve tuning",
-      "text": "Shift the calibrated print response and tune its two ends. Zero leaves the measured curve unchanged."
+      "text": "Shift print brightness and tune the shadows and highlights. The color lookup stays at its calibrated exposure."
     },
     "lookPreset": {
       "title": "Look preset",
@@ -623,7 +623,7 @@
     },
     "shaperStrength": {
       "title": "Shaper",
-      "text": "Set print shaper strength. The OFX default is 0.16."
+      "text": "Blend scene contrast at 0 with full print contrast at 1. Color always uses the calibrated print curve. The default is 0.35."
     },
     "colorStrength": {
       "title": "Color",
@@ -635,7 +635,7 @@
     },
     "densityOffset": {
       "title": "Density",
-      "text": "Shift the normalized print curve in stops before the color LUT. Positive values brighten the print. Negative values darken it.",
+      "text": "Change normalized print brightness in stops after the color LUT and before output trims. Positive values brighten the print. Negative values darken it.",
       "note": "At +1 EV the curve outputs twice the luminance. At −1 EV it outputs half. Density works in Normalized mode and in Stock default when the pair uses normalization. Print absolute ignores it."
     },
     "chromaTaper": {
