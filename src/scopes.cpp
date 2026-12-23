@@ -212,7 +212,7 @@ Scopes::Scopes() {
     setObjectName("scopes");
     auto *v=column(this);
     auto *top=row(nullptr,15);
-    types=new Segments("scope",{"Histogram","Waveform","Vectorscope"});
+    types=new Segments("scope",{"Histogram","Waveform","Vectorscope"},1);
     top->addWidget(types);
     v->addSpacing(8);v->addLayout(top);v->addSpacing(9);
     plot=new QLabel;

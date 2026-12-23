@@ -92,7 +92,7 @@ void compare(const Frame &cpu,const Frame &gpu) {
 
 void signedInputs(const Catalog &catalog) {
     RawPhoto raw;
-    raw.profile=std::make_shared<Profile>(Profile::installed(":/config/data"));
+    raw.profile=std::make_shared<Profile>(Profile::installed(dataRoot()));
     raw.asShot={1,1,1};
     raw.linear=true;
     raw.crop=QRect(0,0,513,173);
@@ -143,7 +143,7 @@ void signedInputs(const Catalog &catalog) {
 // after a WB change while recovery is enabled.
 void cameraChanges(const Catalog &catalog) {
     RawPhoto raw;
-    raw.profile=std::make_shared<Profile>(Profile::installed(":/config/data"));
+    raw.profile=std::make_shared<Profile>(Profile::installed(dataRoot()));
     raw.asShot={1.2,1,1.5};
     raw.linear=true;
     raw.crop=QRect(0,0,107,79);
@@ -364,7 +364,7 @@ void skinPreview(const RawPhoto &raw,Edit e,const Catalog &c) {
 void integration(const Catalog &c) {
     QTemporaryDir temp;
     RawPhoto raw;
-    raw.profile=std::make_shared<Profile>(Profile::installed(":/config/data"));
+    raw.profile=std::make_shared<Profile>(Profile::installed(dataRoot()));
     raw.asShot={1.3,1,1.75};
     raw.linear=true;
     raw.crop=QRect(0,0,689,437);

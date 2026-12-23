@@ -13,10 +13,6 @@
 #include <algorithm>
 #include <cmath>
 
-static void registerFilmCatalog() {
-    Q_INIT_RESOURCE(origin_film);
-}
-
 namespace origin {
 
 QByteArray resource(const QString &name) {
@@ -36,10 +32,7 @@ static QVector3D triple(const QJsonArray &a) {
 }
 
 Catalog::Catalog() {
-    static const auto manifest=[]{
-        registerFilmCatalog();
-        return jsonResource("film/manifest.json").object();
-    }();
+    const auto &manifest=filmManifest();
     auto menu=[&](QString name,QStringList &keys,QStringList &labels) {
         for(const auto &item:manifest[name].toArray()) {
             const auto obj=item.toObject();

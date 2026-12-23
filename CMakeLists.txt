@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.10.2 LANGUAGES CXX)
+project(Origin VERSION 0.11.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -34,8 +34,8 @@ if(APPLE)
         src/spatial_kernel.h src/sensor_kernel.h src/analysis_kernel.h src/scope_kernel.h)
 endif()
 file(GLOB samples CONFIGURE_DEPENDS assets/previews/*.jpg)
-file(GLOB_RECURSE camera_files CONFIGURE_DEPENDS config/data/* licenses/*)
-qt_add_resources(origin_ui cameras PREFIX "/" BASE . FILES ${camera_files})
+file(GLOB_RECURSE notices CONFIGURE_DEPENDS licenses/*)
+qt_add_resources(origin_ui notices PREFIX "/" BASE . FILES ${notices})
 qt_add_resources(origin_ui studio PREFIX "/" BASE assets
     FILES assets/Origin.png assets/lights.json assets/settings.json assets/photos.json
           assets/icons.png assets/icons.json assets/style.qss ${samples})
@@ -57,6 +57,23 @@ set_target_properties(origin PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER "local.origin.v2"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
 )
+
+# Keep the two data libraries out of the executable. A standalone Mac bundle
+# carries a factory copy. An adjacent config/data overrides it per library.
+if(APPLE)
+    set(runtime_data "$<TARGET_BUNDLE_CONTENT_DIR:origin>/Resources/config/data")
+else()
+    set(runtime_data "$<TARGET_FILE_DIR:origin>/resources/config/data")
+endif()
+file(GLOB_RECURSE camera_files CONFIGURE_DEPENDS config/data/cameras/* config/data/capture/*)
+set_property(TARGET origin APPEND PROPERTY LINK_DEPENDS
+    ${camera_files} "${CMAKE_CURRENT_SOURCE_DIR}/config/data/d3500-reference.json" "${generated}/trichromate/manifest.json")
+add_custom_command(TARGET origin POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/config/data/cameras" "${runtime_data}/cameras"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/config/data/capture" "${runtime_data}/capture"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/config/data/d3500-reference.json" "${runtime_data}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${generated}/trichromate" "${runtime_data}/trichromate"
+    VERBATIM)
 if(BUILD_TESTING)
     # Explicit offline experiments only. Keep source photos and renders out of application resources.
     if(APPLE)
@@ -129,4 +146,7 @@ if(BUILD_TESTING)
     if(ORIGIN_D3500_DIR)
         set_property(TEST native_ui APPEND PROPERTY ENVIRONMENT "ORIGIN_D3500_TEST=${ORIGIN_D3500_DIR}/dng/DSC_9435.dng")
     endif()
+    get_property(test_names DIRECTORY PROPERTY TESTS)
+    set_property(TEST ${test_names} APPEND PROPERTY ENVIRONMENT
+        "ORIGIN_DATA=${CMAKE_CURRENT_SOURCE_DIR}/config/data" "ORIGIN_TRICHROMATE=${generated}/trichromate")
 endif()

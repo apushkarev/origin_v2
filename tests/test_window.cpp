@@ -119,7 +119,9 @@ private slots:
     }
 
     void waveformWindow() {
-        btn("scope1")->click();
+        QVERIFY(btn("scope1")->isChecked());
+        QVERIFY(btn("expandWaveform")->isVisible());
+        snapshot("defaultScope");
         auto *expand=btn("expandWaveform");
         auto *plot=item<QLabel>("plot");
         QTest::mouseClick(expand,Qt::LeftButton);
@@ -674,6 +676,20 @@ private slots:
         auto *output=item<QComboBox>("output");
         QCOMPARE(dialog->target(),0);
         btn("exportBits0")->click();btn("exportCompression0")->click();
+        btn("exportColor2")->click();
+        QCOMPARE(output->currentIndex(),0);
+        QVERIFY(dialog->options().acesCct());
+        QCOMPARE(dialog->options().bits(),16);
+        QVERIFY(!btn("exportBits0")->isVisible());
+        type->setCurrentText("PNG");
+        QVERIFY(!btn("exportColor2")->isVisible());
+        QVERIFY(!dialog->options().acesCct());
+        QCOMPARE(dialog->target(),0);
+        type->setCurrentText("TIFF");
+        QCOMPARE(dialog->target(),2);
+        btn("exportColor0")->click();
+        QCOMPARE(dialog->options().bits(),8);
+        btn("exportColor2")->click();
         type->setCurrentText("JPEG");
         item<QSlider>("exportQuality")->setValue(87);
         btn("exportSubsampling2")->click();
@@ -749,6 +765,9 @@ private slots:
             QVERIFY(!options.lossless);QCOMPARE(options.distance,2.3);QCOMPARE(options.effort,3);
         }
         item<QComboBox>("exportType")->setCurrentText("TIFF");
+        QVERIFY(reopened->options().acesCct());
+        QCOMPARE(reopened->options().bits(),16);
+        QCOMPARE(item<QComboBox>("output")->currentIndex(),1);
         btn("cancel")->click();
         QCOMPARE(ExportDialog::lastUsed().format,FileFormat::Jpeg);
         w.reset();
@@ -797,7 +816,20 @@ private slots:
         QVERIFY(button("exportBits1")->isChecked());QVERIFY(button("exportCompression1")->isChecked());
         QVERIFY(!dialog->findChild<QLabel *>("exportSize"));
         shot("tiff");
+        button("exportColor2")->click();
+        shot("acescct");
+        auto master=editor.findChild<ExportDialog *>()->options();
+        QCOMPARE(editor.exportSelection(out.path(),master,0),QString());
+        for(const auto &name:{"take-origin.tif","take-origin-2.tif"}) {
+            QFile record(out.filePath(QString(name)+".edits.json"));
+            QVERIFY(record.open(QIODevice::ReadOnly));
+            const auto meta=QJsonDocument::fromJson(record.readAll()).object();
+            QCOMPARE(meta["target"].toString(),"ACES AP1 / ACEScct");
+            QCOMPARE(meta["bits"].toInt(),16);
+            QCOMPARE(meta["compression"].toString(),"ZIP");
+        }
         type->setCurrentText("JPEG");
+        QVERIFY(!button("exportColor2")->isVisible());
         QVERIFY(!button("exportBits1")->isVisible() && button("exportSubsampling0")->isChecked());
         QVERIFY(dialog->findChild<QSlider *>("exportQuality")->isVisible());
         dialog->findChild<QCheckBox *>("exportProgressive")->click();

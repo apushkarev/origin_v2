@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.10.2) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.11.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -64,18 +64,22 @@ Click **Export** for one photo. The button stays available during slider changes
 
 | Format | Choices |
 | --- | --- |
-| TIFF | 8 or 16 bits per channel, uncompressed or ZIP. Defaults to 16-bit with ZIP compression. |
+| TIFF | sRGB and Display P3 support 8 or 16 bits. AP1 / ACEScct uses 16 bits. All three support ZIP or uncompressed output. Defaults to 16-bit with ZIP. |
 | JPEG | Quality 1–100, 4:4:4, 4:2:2 or 4:2:0 subsampling and a Progressive checkbox. Defaults to quality 95, 4:4:4 and baseline encoding. |
 | JPEG XL | 16-bit input. Lossless or lossy with distance 0.1–10 and effort 1–9. Smaller distances favor fidelity. Higher effort spends more time encoding. Defaults to lossless and effort 7. |
 | Linear DNG | 16-bit XYZ D50, upright with the selected crop, full-size LinearRaw subimage and separate thumbnail. |
 | PNG | 8 bits per channel at native size. |
 | Recipe JSON | Source identity, settings, framing and profile details. |
 
-Origin remembers the last successful export folder and format, renderer, TIFF depth and compression, JPEG quality, subsampling and progressive flag, and JPEG XL mode, distance and effort across launches. If the folder is unavailable, the source folder is used. Canceling an export keeps the previous file settings.
+Origin remembers the last successful export folder and format, renderer, TIFF scene export choice, display depth and compression, JPEG quality, subsampling and progressive flag, and JPEG XL mode, distance and effort across launches. If the folder is unavailable, the source folder is used. Canceling an export keeps the previous file settings.
 
-**Out color space** in the toolbar and **Color space** in Export change the same saved RGB setting. Choosing **sRGB** or **Display P3** updates the preview immediately, even if you later close the dialog. Linear DNG always uses XYZ D50. On macOS, Origin converts the display copy to the window's tagged Display P3 space. The operating system handles the monitor profile. The file, scopes, Auto Curves and clipping thresholds all use the selected output space. Compare at 100% in a color-managed viewer for a check without Fit resampling.
+**AP1 / ACEScct** is available under **Export → TIFF → Color space**. It saves the scene in a full-range 16-bit RGB TIFF for Trichromate or a grading application. Choose ACEScct as the input encoding in the receiving application. The toolbar and preview retain their sRGB or Display P3 setting.
 
-Origin applies the complete grade, OpenDRT and display curves to rendered RGB images and embeds the selected profile. The examples in `--gallery` support PNG and JSON only.
+The exported scene includes camera white balance, recovery, Profile EV, the camera transform and all enabled scene edits, including film, post-conversion CAT and scene curves. It stops before OpenDRT, Auto Curves and manual Display curves. The [ACEScct transfer](https://docs.acescentral.com/encodings/acescct/) preserves small negative values and above-white highlights. Encoded values outside 0–1 are clipped when written. The accompanying JSON counts each affected pixel once in `outOfRangePixels`. TIFF tags describe the encoding, AP1 primaries and ACES white. This scene TIFF has no display ICC profile.
+
+For **sRGB** and **Display P3**, the toolbar and Export share one saved setting. Choosing **sRGB** or **Display P3** updates the preview immediately, even if you later close the dialog. Linear DNG always uses XYZ D50. On macOS, Origin converts the display copy to the window's tagged Display P3 space. The operating system handles the monitor profile. The file, scopes, Auto Curves and clipping thresholds all use the selected output space. Compare at 100% in a color-managed viewer for a check without Fit resampling.
+
+For display exports Origin applies the complete grade, OpenDRT and display curves, then embeds the selected profile. The examples in `--gallery` support PNG and JSON only.
 
 **Linear DNG** writes a single XYZ D50 file after demosaicing, selected recovery, camera WB, Profile EV, conversion tint, NN-B and the JzAzBz LUT. For matrix-only files, the embedded conversion takes the place of the camera profile. Origin opens its exports via the XYZ matrix to avoid applying the SSF twice.
 
@@ -178,7 +182,7 @@ The [viewport and Metal study](research/preview/README.md) measures first zoom, 
 - Press **W** or the **Conversion Settings** pipette and click an evenly lit gray midtone. The picker averages a 5 × 5 patch of linear camera RGB before WB, recovery, the profile and creative edits. It rejects clipped donors and dark patches. **Sampled** stores gains `[G/R, 1, G/B]`. Changes to Scene light leave them fixed. Switch back to As shot and return to Sampled without picking again. Hover over Sampled or open Info to see the gains.
 - **Post-conversion CAT** independently adjusts warmth and tint in the developed scene. Sampling leaves its values and bypass state untouched. Reset CAT for a neutral view.
 - **Recovery** defaults to **Conservative** for new photos, conversion resets and command-line exports. Saved Off and Guided settings are preserved. Conservative estimates clipped channels from a surviving channel and the conversion white balance. Guided uses ratios from intact nearby pixels out to 32 pixels, falling back to the conservative estimate. Both preserve unmasked observations and the original clip mask. With either recovery mode, completely saturated pixels are treated as neutral reflections at the highest recorded WB-adjusted channel. This suppresses false color on specular highlights. True color, texture and peak brightness remain unknown. A colored emitter can appear white. These are estimates and can introduce color errors near edges. Use Compare and inspect at 100%. Rendered examples only simulate a highlight shoulder.
-- **Waveform** offers RGB, Luma and Parade in Scene or Display. RGB and Parade use the fixed Coral & blue + colors in both windows. Equal RGB density and Luma remain neutral. Click the two outward arrows beside **Low pass** or double-click the plot to open a separate live window. It starts centered at up to 70% of the available width and height, capped at 1040 × 680. Resize it freely. Escape closes it. **Low pass** starts enabled and filters the sampled image before interpolating scanlines and accumulating density. Switch it off to inspect fine extremes. The scope uses a shared Metal and CPU implementation. Set `ORIGIN_WAVEFORM_CPU=1` to force the CPU path. Scope processing never affects exports. Compare waveform levels only with matching input, grade and output transform.
+- **Waveform** opens by default and offers RGB, Luma and Parade in Scene or Display. RGB and Parade use the fixed Coral & blue + colors in both windows. Equal RGB density and Luma remain neutral. Click the two outward arrows beside **Low pass** or double-click the plot to open a separate live window. It starts centered at up to 70% of the available width and height, capped at 1040 × 680. Resize it freely. Escape closes it. **Low pass** starts enabled and filters the sampled image before interpolating scanlines and accumulating density. Switch it off to inspect fine extremes. The scope uses a shared Metal and CPU implementation. Set `ORIGIN_WAVEFORM_CPU=1` to force the CPU path. Scope processing never affects exports. Compare waveform levels only with matching input, grade and output transform.
 - **Vectorscope** has its own **Low pass** switch, enabled by default. It applies the same two-pass filter to the Scene or Display samples before plotting chroma. Switch it off to see fine color variation and noise. Magnification, the skin tone guide and the waveform filter are independent. Set `ORIGIN_SCOPES_CPU=1` to run histogram and vectorscope on the CPU.
 
 ### Monitor skin hues
@@ -207,7 +211,18 @@ The [camera library](config/data/cameras/index.json) contains the supplied 56-li
 
 [profile.cpp](src/profile.cpp) verifies the package and cube hashes, transform schema and embedded reference values. It applies NN-B, the normalized 33³ JzAzBz cube with replicated-edge Catmull–Rom interpolation, the signed range extension and D50 XYZ to AP1 transform. [develop.cpp](src/develop.cpp) caches clean float AP1 and applies post-CAT, Exposure, RGB and Y contrast, end trims and local luminance gains, saturation, scene curves, [OpenDRT 1.1.0 Standard](src/display.cpp), the target transfer and display curves. A preview change after conversion reuses the clean AP1 buffer. The viewer uses an sRGB presentation copy. A tagged P3 export retains the selected P3 output. The display transform follows the local Trichromate port of Jed Smith's OpenDRT. See [third-party notices](licenses/).
 
-The app prefers the adjacent `config/data` library, then its embedded copy. `ORIGIN_DATA` can point to a complete alternate data directory. Use SSF Works **Install in Origin…** or **File → Install existing profile in Origin…** and verify the destination. Reopen the folder after installation. An open RAW keeps its loaded profile until reloaded.
+## Updating cameras and film simulations
+
+The two libraries can be updated independently without compiling Origin.
+
+- **Camera profiles** live in [config/data/cameras](config/data/cameras/). Use **Install in Origin…** or **File → Install existing profile in Origin…** in SSF Works and choose this project. Reopen the photo folder to use the new profiles. Keep the index, revision directories and cube files together. The separate capture calibration remains in `config/data/capture` and `config/data/d3500-reference.json`.
+- **Film simulations** live in `config/data/trichromate`. After baking looks in the adjacent Trichromate v2 project, double-click [Update Trichromate.command](<Update Trichromate.command>) and restart Origin. It checks the catalog format, stages the complete update and backs up the previous folder under `build/trichromate-backup-*` when the contents change. On a fresh checkout, the command creates the folder. To use an already packed library, replace the folder with its `manifest.json` and all referenced `.bin` files together. Only the data changes. A new processing algorithm or incompatible schema still requires a new app build.
+
+Origin reads each library from `config/data` beside the app, then from the project, then from the bundled defaults. A standalone copy works on its own. Keep updates outside the signed app. The active film catalog is checked at startup and stays fixed until restart. If an update fails validation, move the external Trichromate folder aside to use the bundled copy or restore a backup.
+
+`ORIGIN_DATA` selects a data root containing `cameras/index.json` and optionally `trichromate/manifest.json`. `ORIGIN_TRICHROMATE` can select a separate film folder directly.
+
+### Camera notes
 
 The **Nikon Z f** profile was checked with `can-1.NEF`. The companion `can-1.dng` requires unsupported RAW image opcodes and stops before camera conversion.
 
@@ -224,6 +239,7 @@ src="$HOME/Documents/_profile_works/2026.12.17 ND3500 REV 1/src"
 "$app" --wb source --lamp Honeycomb-4690 --p3 --tiff /tmp/chart-p3.tif "$src/dng/DSC_9435.dng" > /tmp/chart-p3.json
 "$app" --lamp D50 --profile-ev 0 --exposure 0 --tiff /tmp/chart-nef.tif "$src/nef/DSC_9435.NEF"
 "$app" --crop camera --recovery Guided --tiff /tmp/5630.tif "$HOME/Documents/_buffer/D3500_test/sel/_ldng/DSC_5630.dng"
+"$app" --wb source --lamp Honeycomb-4690 --acescct --export /tmp/chart-aces.tif "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart-8.tif --bits 8 --zip "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart.jpg --quality 95 --subsampling 444 --progressive "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart.jxl --distance 1 --effort 7 "$src/dng/DSC_9435.dng"
@@ -236,13 +252,14 @@ CLI export requires a new output path. Use `--no-zip` for uncompressed TIFF, omi
 ```sh
 ../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart.tif
 ../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart-p3.tif --p3
+../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart-aces.tif --acescct
 ```
 
-Both outputs matched the independent decoder, SSF Works and Trichromate reference calculations within one 16-bit code at the 864 sampled sites per image. [reference.py](tests/reference.py) regenerates the committed CSV fixtures and calibration record from the adjacent projects and the original captures. It first checks that the supplemental D50 matches the installed package. These checks establish numerical parity. Physical color accuracy depends on the capture light, chart and calibration.
+All three outputs matched the independent decoder, SSF Works and Trichromate reference calculations within one 16-bit code at the 864 sampled sites per image. [reference.py](tests/reference.py) regenerates the committed CSV fixtures and calibration record from the adjacent projects and the original captures. It first checks that the supplemental D50 matches the installed package. These checks establish numerical parity. Physical color accuracy depends on the capture light, chart and calibration.
 
 ## Build on macOS
 
-CMake reads the adjacent Trichromate v2 checkout and its Python environment. Set `TRICHROMATE_ROOT` and `TRICHROMATE_PYTHON` to override those paths. The build packages the saved Oklab looks and compiles the OFX renderer into Origin. Rebuild after rebaking looks. The finished app needs neither Python nor an installed OFX plugin.
+CMake reads the adjacent Trichromate v2 checkout and its Python environment. Set `TRICHROMATE_ROOT` and `TRICHROMATE_PYTHON` to override those paths. The build packages the default Oklab looks as ordinary data files and compiles the OFX renderer into Origin. Use the [library updater](#updating-cameras-and-film-simulations) for subsequent look changes. The finished app needs neither Python nor an installed OFX plugin.
 
 For JPEG and ZIP use libjpeg-turbo with the TurboJPEG 3.1 ICC API and zlib. To enable JPEG XL on a fresh checkout, see [codec setup](research/preview/export.md#build). The installed app includes the encoders.
 
@@ -259,4 +276,4 @@ open "build/dev/Origin 2.app"
 
 ## Scope of this build
 
-Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, and AP1/ACEScct master exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.
+Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, and floating-point linear AP1 exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.

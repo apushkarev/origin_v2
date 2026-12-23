@@ -1,4 +1,5 @@
 #include "raw.h"
+#include "preview_kernel.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QTemporaryDir>
@@ -16,10 +17,15 @@ QByteArray read(const QString &path) {
     return file.readAll();
 }
 void verify() {
+    check(std::abs(acesCctEncode(-.001)-.062365296454181)<1.e-12 &&
+          std::abs(acesCctEncode(0)-.0729055341958355)<1.e-12 &&
+          std::abs(acesCctEncode(.0078125)-.155251141552511)<1.e-12 &&
+          std::abs(acesCctEncode(.18)-.4135884024924423)<1.e-12 &&
+          std::abs(acesCctEncode(1)-.5547945205479452)<1.e-12,"ACEScct reference values");
     Catalog c;
     QTemporaryDir temp;
     RawPhoto raw;
-    raw.profile=std::make_shared<Profile>(Profile::installed(":/config/data"));
+    raw.profile=std::make_shared<Profile>(Profile::installed(dataRoot()));
     raw.linear=true;
     raw.sensorSize={541,1049};
     raw.crop={2,4,535,1039};
@@ -117,6 +123,50 @@ void verify() {
                             int(qFromLittleEndian<quint16>(filmCPU.constData()+i)));
     std::printf("Film export vs CPU mean %.6f in 16 bits\n",filmError/(bytes/2));
     check(filmError/(bytes/2)<1,"Film export differed from reference");
+    // A scene master includes the film, CAT and spatial grade, independent
+    // of display target, Auto Curves and the display-referred curve.
+    const auto filmGrade=e;
+    o.tiffAces=true;
+    o.tiffBits=8;
+    const auto aces=run("scene.tif");
+    check(aces["target"]=="ACES AP1 / ACEScct" && aces["bits"]==16 &&
+          !aces.contains("autoLevels") && aces.contains("outOfRangePixels"),"Scene TIFF metadata");
+    const auto master=read(temp.filePath("scene.tif"));
+    check(master.left(master.size()-bytes).contains("ACES AP1 / ACEScct") &&
+          master.right(bytes)!=filmCPU,"ACEScct was tagged or encoded for display");
+    e.autoCurve=AutoCurve::Off;
+    e.curves[1]=c.defaults.curves[1];
+    run("no-display.tif",0);
+    check(read(temp.filePath("no-display.tif"))==master,"Display edits changed ACEScct");
+    e.curves[0][0]={{0,0},{.4,.7},{1,1}};
+    run("scene-curve.tif");
+    check(read(temp.filePath("scene-curve.tif"))!=master,"Missing scene curve in ACEScct");
+    e=filmGrade;
+    e.film.enabled=false;
+    run("no-film.tif");
+    check(read(temp.filePath("no-film.tif"))!=master,"Missing film in ACEScct");
+    e=filmGrade;
+    o.gpu=true;
+    run("scene-metal.tif",0);
+    const auto gpuMaster=read(temp.filePath("scene-metal.tif")).right(bytes);
+    const auto cpuMaster=master.right(bytes);
+    double acesError=0;
+    for(int i=0;i<bytes;i+=2)
+        acesError+=std::abs(int(qFromLittleEndian<quint16>(gpuMaster.constData()+i))-
+                            int(qFromLittleEndian<quint16>(cpuMaster.constData()+i)));
+    std::printf("ACEScct with film vs CPU mean %.6f in 16 bits\n",acesError/(bytes/2));
+    check(acesError/(bytes/2)<1,"ACEScct Metal parity");
+    // Synthetic extreme values exercise each renderer's out-of-range counter.
+    e=raw.defaults(c);
+    e.values["ev"]=14;
+    for(bool gpu:{true,false}) {
+        o.gpu=gpu;
+        const auto clipped=run("over.tif")["outOfRangePixels"].toInteger();
+        check(clipped>0 && clipped<=size.width()*size.height(),"Missing clipped-pixel count");
+    }
+    e=filmGrade;
+    o.tiffAces=false;
+    o.tiffBits=16;
     o.gpu=true;o.format=FileFormat::Dng;
     const auto record=run("conversion.dng");
     check(!record.contains("autoLevels") && record["conversionOnly"].toBool(),"DNG included Auto Curves");

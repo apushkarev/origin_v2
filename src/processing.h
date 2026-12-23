@@ -71,6 +71,7 @@ struct Catalog {
 };
 
 QByteArray resource(const QString &name);
+const QJsonObject &filmManifest();
 QJsonDocument jsonResource(const QString &name);
 std::array<double,2> curveSlopes(const Curve &curve,int interval);
 double evaluate(const Curve &curve, double x);

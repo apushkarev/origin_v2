@@ -1,6 +1,7 @@
 #include "raw.h"
 #include "skin_kernel.h"
 #include "preview.h"
+#include "preview_kernel.h"
 #include "film.h"
 #include "edits.h"
 #include "display.h"
@@ -715,6 +716,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     if(QFileInfo(dest)==QFileInfo(path) || QFileInfo(dest).isSymLink())
         fail("Choose a different path to protect the source.");
     const bool xyz=options.format==FileFormat::Dng;
+    const bool aces=options.acesCct();
     const bool recipe=options.format==FileFormat::Recipe;
     if(xyz && QFileInfo::exists(dest))fail("Choose a new DNG filename to protect existing RAW files.");
     if(!recipe && !xyz)checkExportRecord(dest);
@@ -725,7 +727,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     report["width"]=w;report["height"]=h;
     report["source"]=QFileInfo(path).fileName();
     report["framing"]=int(framing);
-    report["target"]=xyz?"XYZ D50":target?"Display P3":"sRGB";
+    report["target"]=xyz?"XYZ D50":aces?"ACES AP1 / ACEScct":target?"Display P3":"sRGB";
     const CameraTransform convert(*this,edit,catalog,xyz);
     Output output(edit,catalog,target);
     bool gpu=options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU");
@@ -733,7 +735,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     gpu=false;
 #endif
     bool gpuAnalysis=false;
-    if(!xyz && edit.autoCurve!=AutoCurve::Off) {
+    if(!xyz && !aces && edit.autoCurve!=AutoCurve::Off) {
         output.levels=autoLevels(edit,catalog,target,gpu && !recipe?&gpuAnalysis:nullptr);
         report["autoLevels"]=output.levels.json();
     }
@@ -757,8 +759,10 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     const int pad=spatial?std::max(output.localTone.padding(length),3*(stride-1)):0;
     const int batch=std::max(512,2*pad);
     double extended=0;
+    qint64 outOfRange=0;
     auto renderStrips=[&](bool metal) {
         extended=0;
+        outOfRange=0;
         for(int top=0;top<h;top+=batch) {
             const int rowsOut=std::min(batch,h-top);
             const int y0=std::max(0,top-pad)/stride*stride;
@@ -793,15 +797,21 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
                 }
                 PreviewPass pass{strip.clean,{},gains,w,part,edit,output.tone,output.correction,
                                  output.levels,target,0,0,nullptr};
-                if(!exportMetal(strip.metal,pass,bits,dst))return false;
+                if(!exportMetal(strip.metal,pass,options,dst,outOfRange))return false;
                 continue;
             }
 #endif
             const auto gains=output.detail(strip);
+            std::atomic<int> clipped{0};
             rows(rowsOut,[&](int y){
+                int count=0;
                 for(int x=0;x<w;++x) {
                     const int i=(part.top()+y)*w+x;
-                    auto rgb=output.display(output.scene(strip.clean[i],gains.empty()?1:gains[i]));
+                    auto rgb=output.scene(strip.clean[i],gains.empty()?1:gains[i]);
+                    if(aces) {
+                        rgb={acesCctEncode(rgb.x),acesCctEncode(rgb.y),acesCctEncode(rgb.z)};
+                        if(rgb.x<0 || rgb.y<0 || rgb.z<0 || rgb.x>1 || rgb.y>1 || rgb.z>1)++count;
+                    } else rgb=output.display(rgb);
                     for(int c=0;c<3;++c) {
                         const qsizetype k=3*(qsizetype(y)*w+x)+c;
                         const double value=std::clamp(rgb[c],0.,1.);
@@ -809,7 +819,9 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
                         else dst[k]=uchar(qRound(value*255));
                     }
                 }
+                if(count)clipped.fetch_add(count,std::memory_order_relaxed);
             });
+            outOfRange+=clipped.load();
         }
         return true;
     };
@@ -826,6 +838,12 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     report["bits"]=bits;
     report["outputFormat"]=options.suffix().mid(1);
     report["rangeExtensionFraction"]=extended/h;
+    if(aces) {
+        report["primaries"]="AP1";
+        report["transfer"]="ACEScct";
+        report["sceneReferred"]=true;
+        report["outOfRangePixels"]=outOfRange;
+    }
     if(xyz) {
         report["conversionOnly"]=true;
         encodeDng(dest,size(),linear,report);

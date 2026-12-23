@@ -1,5 +1,6 @@
 #include "metal_support.h"
 #include "preview.h"
+#include "output.h"
 #include "preview_kernel.h"
 #include "camera_kernel.h"
 #include "display.h"
@@ -265,7 +266,8 @@ MetalPixels cameraToLinear(const MetalPixels &input,const std::shared_ptr<const 
     }
 }
 
-bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,int bits,uchar *dst) {
+bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,
+                 const ExportOptions &options,uchar *dst,qint64 &outOfRange) {
     @autoreleasepool {
         static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h"});
         static auto rgb=metal::kernel(lib,@"exportRGB");
@@ -273,15 +275,17 @@ bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pas
         PreviewUniforms p{};
         std::vector<PreviewSegment> segments;
         configure(pass,p,segments);
-        p.bits=bits;
-        size_t count=size_t(p.width)*p.height,bytes=count*3*(bits/8);
+        p.bits=options.bits();
+        p.acesCct=options.acesCct();
+        size_t count=size_t(p.width)*p.height,bytes=count*3*(p.bits/8);
         auto blank=metal::allocate(64);
         auto curves=segments.empty()?blank:metal::copy(segments.data(),segments.size()*sizeof(PreviewSegment));
-        auto output=metal::allocate(bytes,true),invalid=metal::allocate(4,true);
+        auto output=metal::allocate(bytes,true),stats=metal::allocate(2*sizeof(unsigned),true);
         metal::Batch batch(@"Origin · native export");
-        batch.clear(invalid);
-        batch.pass(rgb,p,count,{cache->rgb,pass.gpuGains?pass.gpuGains->rgb:blank,curves,output,invalid});
-        if(!batch.finish() || *static_cast<unsigned *>(invalid.contents))return false;
+        batch.clear(stats);
+        batch.pass(rgb,p,count,{cache->rgb,pass.gpuGains?pass.gpuGains->rgb:blank,curves,output,stats});
+        if(!batch.finish() || static_cast<unsigned *>(stats.contents)[0])return false;
+        outOfRange+=static_cast<unsigned *>(stats.contents)[1];
         std::memcpy(dst,output.contents,bytes);
         return true;
     }

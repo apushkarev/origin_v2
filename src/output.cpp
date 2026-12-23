@@ -26,7 +26,7 @@ bool ExportOptions::hasJxl() {
 #endif
 }
 int ExportOptions::bits() const {
-    if(format==FileFormat::Tiff)return tiffBits;
+    if(format==FileFormat::Tiff)return acesCct()?16:tiffBits;
     return format==FileFormat::Jpeg || format==FileFormat::Png?8:16;
 }
 QString ExportOptions::suffix() const {
@@ -191,7 +191,12 @@ void tiff(QSaveFile &out,QSize size,const QByteArray &pixels,const QByteArray &i
     }
     if(quint64(data.size())+icc.size()+1024>UINT32_MAX)fail("Image exceeds classic TIFF limits.");
     Directory dir(size,o.bits(),data.size(),2,o.zip?8:1);
-    dir.tags[34675]={7,quint32(icc.size()),icc};
+    if(o.acesCct()) {
+        // Scene codes have no display ICC. Write the ACES white and AP1 xy primaries.
+        dir.text(270,"ACES AP1 / ACEScct, scene-referred, full range, 16-bit RGB");
+        dir.fractions(318,{32168,100000,33767,100000});
+        dir.fractions(319,{713,1000,293,1000,165,1000,830,1000,128,1000,44,1000});
+    } else dir.tags[34675]={7,quint32(icc.size()),icc};
     dir.longs(273,{quint32(8+dir.serialize(8).size())});
     write(out,tiffStart);write(out,dir.serialize(8));write(out,data);
 }
@@ -201,9 +206,9 @@ void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int t
                const QByteArray &pixels,QJsonObject &record) {
     QSaveFile out(file);
     if(!out.open(QIODevice::WriteOnly))fail(out.errorString());
-    const auto space=targetSpace(target);
+    const auto space=options.acesCct()?QColorSpace():targetSpace(target);
     const auto icc=space.iccProfile();
-    if(icc.isEmpty())fail("Missing RGB profile.");
+    if(!options.acesCct() && icc.isEmpty())fail("Missing RGB profile.");
     if(pixels.size()!=qsizetype(size.width())*size.height()*3*options.bits()/8)fail("Incomplete RGB image.");
     switch(options.format) {
     case FileFormat::Tiff:

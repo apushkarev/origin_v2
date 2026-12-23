@@ -23,6 +23,9 @@ int develop(const QCommandLineParser &parser) {
         }
         o.gpu=!parser.isSet("cpu-export");
         o.tiffBits=parser.value("bits").toInt();
+        o.tiffAces=parser.isSet("acescct");
+        if(o.tiffAces && (o.format!=F::Tiff || o.tiffBits!=16 || parser.isSet("p3")))
+            origin::fail("Use --acescct with 16-bit TIFF and without --p3.");
         if(parser.isSet("zip") && parser.isSet("no-zip"))origin::fail("Choose one TIFF compression mode.");
         o.zip=!parser.isSet("no-zip");
         o.quality=parser.value("quality").toInt();
@@ -89,12 +92,21 @@ int main(int argc,char **argv) {
     parser.addOption({"profile-ev","Pre-profile exposure for export.","stops","0"});
     parser.addOption({"exposure","Scene exposure for export.","stops","0"});
     parser.addOption({"p3","Use Display P3 for export."});
+    parser.addOption({"acescct","Export a 16-bit AP1 / ACEScct TIFF before the display transform."});
     parser.addOption({"cpu-preview","Use CPU processing for the RAW preview, including zoomed regions."});
     parser.addOption({"gallery","Start in the rendered examples."});
     parser.addPositionalArgument("images","RAW folder, ORF, NEF, Bayer DNG or Linear DNG files.","[images…]");
     parser.process(app);
     if(parser.isSet("cpu-preview"))qputenv("ORIGIN_PREVIEW_CPU","1");
     if(parser.isSet("tiff") || parser.isSet("export"))return develop(parser);
+    try {
+        origin::filmManifest();
+    } catch(const std::exception &ex) {
+        const auto message=QString::fromUtf8(ex.what())+"\n\nRestore the Trichromate folder or move the incomplete update aside.";
+        if(parser.isSet("snapshot"))qCritical().noquote()<<message;
+        else QMessageBox::critical(nullptr,"Could not load film simulations",message);
+        return 1;
+    }
     origin::Window window(parser.isSet("gallery"));
     QStringList paths=parser.positionalArguments();
     if(paths.isEmpty() && !parser.isSet("gallery")) {

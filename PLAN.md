@@ -10,7 +10,7 @@ The [interactive mockup](mockup.html) is the reference for layout, default expan
 
 **Available now.** The native developer opens Nikon D3500 NEF and DNG, Nikon Z f NEF, Olympus Stylus 1 and XZ-2 ORF and DNG, and three-channel integer Linear DNG. All four installed profiles start at As shot and Measured daylight → Sun. Choose Honeycomb 4690 K with Follow source to reproduce the DSC_9435 baseline. Other compatible Linear DNGs use the embedded matrix and as-shot neutral. The app provides individual and folder import, automatic source sidecars, RGB export records, batch paste, Guarded Guided shadows and highlights, two saturation controls, a six-band frequency equalizer, device-pixel Fit, incremental zoom rendering, two Auto Curves modes, input and display clipping, highlight recovery, camera RGB white balance sampling, a Metal preview and waveform, and full-resolution batch export to TIFF, JPEG, JPEG XL, PNG and conversion-only Linear DNG. See [current controls and limits](README.md).
 
-**Next milestone.** Validate the broader decoder set and characterize exposure scale beyond the two measured files. Float DNG, more camera profiles, recovery validation, interpolation between anchors, standalone recipe import and AP1 master export are pending. Keep CPU rendering as the numeric reference for Metal and future backends.
+**Next milestone.** Validate the broader decoder set and characterize exposure scale beyond the two measured files. Float DNG, more camera profiles, recovery validation, interpolation between anchors, standalone recipe import and floating-point linear AP1 export are pending. Keep CPU rendering as the numeric reference for Metal and future backends.
 
 ## Decisions and first RAW deliverable
 
@@ -34,7 +34,7 @@ The initial GPU backend uses native Metal compute on macOS behind the Qt worker 
 | Image header | Previous and next, filename, position, camera model, shutter speed, aperture, ISO, Linear DNG framing, hold-to-Compare, clipping and grid. Omit missing capture data. On narrow windows put the capture details under the filename inside the same bar. Put numerical pixel information in Info. |
 | Viewer | Fit to the physical image area with a small margin. At 100% map one image pixel to one device pixel. Support pan, wheel zoom about the pointer, double-click to toggle Fit and 100%. Preserve framing when comparing. |
 | Lower toolbar | Filmstrip and hand on the left. Center zoom out, Fit, 100% and zoom in. The filmstrip opens beneath the viewer with an outlined selection and an edit mark. |
-| Right sidebar | A fixed scope area above Adjust, Film and Info, 85% as tall as the sidebar is wide. Only the controls beneath the tabs scroll. Keep scope selection and the active tab when changing photos. |
+| Right sidebar | Waveform opens by default in a fixed scope area above Adjust, Film and Info, 85% as tall as the sidebar is wide. The tab row uses the same background as the controls. Only the controls beneath the tabs scroll. Keep scope selection and the active tab when changing photos. |
 | Adjust | Camera profile first. Then **Conversion Settings**, **Post-conversion CAT**, **Scene tone**, **Shadows & Highlights**, **Saturation**, **Frequency equalizer**, **Auto Curves** and **Curves**, in that order. Frequency equalizer and Curves start closed. The rest start open. Conversion Settings contains the WB pipette and stays active. Every grading header has a bypass switch. Right-click an interior curve point to remove it. Collapsing a section preserves its effect. |
 | Film | Shared **Post-conversion CAT** first, then **Enable film**, film and print selection, **Pre-simulation curve**, **Print curve tuning**, **Look preset**, **Trims** and the two shared curve sections. Only Print curve tuning opens initially among the four film sections. |
 | Info | Source and preview sizes, file and camera details, profile, selected light, balance mode, exposures and display path. Hover the RAW viewer for camera RGB before white balance and exposure. |
@@ -221,6 +221,8 @@ Use a panel with a height of 85% of its width at the top of the right sidebar wi
 **Acceptance checks** — use neutral ramps including negative and above-white values, primary and secondary bars, and skin patches. Check horizontal alignment, center neutrality, chroma axes, the skin guide and sRGB/P3 switching. Compare CPU and GPU bins. Measure latency for each view with Curves open, verify identity curves leave exports unchanged and test that an active display curve never reaches AP1 or DNG output.
 
 ## O5 · Deliverables and validation
+
+Version 0.11.0 supports edited AP1 / ACEScct TIFF on CPU and Metal. This 16-bit scene output bypasses all display processing and leaves the preview target unchanged. The [camera and Trichromate libraries](README.md#updating-cameras-and-film-simulations) are separate folders with independent update paths and bundled defaults.
 
 **Exposure and white balance in exports.** Clean AP1 and ACEScct masters include Profile EV. Edited masters and rendered RGB outputs retain it and add scene exposure. Linear DNG delivers one standalone file after camera conversion through XYZ D50. Verify identical samples across different creative grades.
 

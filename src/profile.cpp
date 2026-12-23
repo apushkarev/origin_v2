@@ -17,16 +17,38 @@ namespace origin {
 QString sha256(const QByteArray &data) {
     return QString::fromLatin1(QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex());
 }
+// Resolve each library independently, so installing a new set of looks never
+// hides the camera library (or vice versa). Never depend on the launch cwd.
+static QString libraryRoot(const QString &index) {
+    const QDir bin(QCoreApplication::applicationDirPath());
+    QDir dir=bin;
+#ifdef Q_OS_MACOS
+    const bool bundle=bin.path().endsWith(".app/Contents/MacOS");
+    if(bundle)dir=QDir(QDir::cleanPath(bin.absoluteFilePath("../../..")));
+#endif
+    const auto adjacent=dir.absoluteFilePath("config/data");
+    if(QFileInfo::exists(adjacent+"/"+index))return adjacent;
+    // build/Origin 2.app and build/dev/Origin 2.app share the SSF Works install path.
+    for(int i=0;i<2 && dir.cdUp();++i) {
+        if(dir.exists("CMakeLists.txt") && dir.exists("src/main.cpp") && dir.exists("config/data/"+index))
+            return dir.absoluteFilePath("config/data");
+    }
+#ifdef Q_OS_MACOS
+    if(bundle)return QDir::cleanPath(bin.absoluteFilePath("../Resources/config/data"));
+#endif
+    return bin.absoluteFilePath("resources/config/data");
+}
 QString dataRoot() {
     const auto path=qEnvironmentVariable("ORIGIN_DATA");
-    if (!path.isEmpty())return QDir(path).absolutePath();
-    // Prefer an explicitly installed library alongside the checkout's executable.
-    auto dir=QDir(QCoreApplication::applicationDirPath());
-    for(int i=0;i<7;++i) {
-        if (dir.exists("config/data/cameras/index.json")) return dir.absoluteFilePath("config/data");
-        if (!dir.cdUp()) break;
-    }
-    return ":/config/data";
+    return path.isEmpty()?libraryRoot("cameras/index.json"):QDir(path).absolutePath();
+}
+QString filmRoot() {
+    const auto path=qEnvironmentVariable("ORIGIN_TRICHROMATE");
+    if(!path.isEmpty())return QDir(path).absolutePath();
+    const auto root=qEnvironmentVariable("ORIGIN_DATA");
+    if(!root.isEmpty() && QDir(root).exists("trichromate/manifest.json"))
+        return QDir(root).absoluteFilePath("trichromate");
+    return libraryRoot("trichromate/manifest.json")+"/trichromate";
 }
 Matrix Matrix::inverse() const {
     auto cross=[](Vec u,Vec v)->Vec{return {u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x};};

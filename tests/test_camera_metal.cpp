@@ -20,7 +20,7 @@ constexpr Vec one{1,1,1};
 QJsonObject probes(const QString &directory,const QString &camera,const QString &revision) {
     QJsonObject result;
     if(revision.isEmpty())return result;
-    QFile file(":/config/data/"+directory+"/"+camera+"/"+revision+"/manifest.json");
+    QFile file(dataRoot()+"/"+directory+"/"+camera+"/"+revision+"/manifest.json");
     if(!file.open(QIODevice::ReadOnly))fail("Missing profile manifest");
     const auto list=QJsonDocument::fromJson(file.readAll()).object()["anchors"].toArray();
     for(auto lamp:list) {
@@ -118,7 +118,7 @@ void sensorCases() {
 }
 
 void verify(const QString &camera) {
-    auto p=Profile::installed(":/config/data",camera);
+    auto p=Profile::installed(dataRoot(),camera);
     auto samples=probes("cameras",camera,p.revision);
     auto extra=probes("capture",camera,p.captureRevision);
     Errors errors;

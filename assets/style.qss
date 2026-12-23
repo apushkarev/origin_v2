@@ -4,7 +4,7 @@ QFrame#header { background: #232427; border-bottom: 1px solid #101113; }
 QFrame#imageBar, QFrame#tools { background: #1e1f22; border-bottom: 1px solid #303135; }
 QFrame#tools { border-top: 1px solid #292a2e; border-bottom: 1px solid #101113; }
 QFrame#stripPanel { background: #202124; border-top: 1px solid #2a2b2e; }
-QFrame#tabs { border-top: 1px solid #35363a; border-bottom: 1px solid #35363a; }
+QFrame#tabs { background: #202124; border-top: 1px solid #35363a; border-bottom: 1px solid #35363a; }
 QFrame#section { border-top: 1px solid #36373b; }
 QFrame#filmMaster { background: #191a1d; border-top: 1px solid #36373b; border-bottom: 1px solid #36373b; }
 QPushButton#toggleFilm { text-align: left; padding: 0 2px; font-weight: 600; color: #e6e7ea; }

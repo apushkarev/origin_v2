@@ -17,6 +17,8 @@ public:
 signals:
     void spaceChanged(int target);
 private:
+    int displaySpace;
+    bool tiffAces;
     QComboBox *format;
     Segments *color,*depth,*compression,*sampling,*mode,*processor;
     QSlider *quality,*effort,*distance;

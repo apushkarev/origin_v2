@@ -13,6 +13,7 @@ struct ExportOptions {
     FileFormat format=FileFormat::Tiff;
     bool gpu=true;
     int tiffBits=16;
+    bool tiffAces=false;
     bool zip=true;
     int quality=95,subsampling=0; // 444, 422, 420
     bool progressive=false;
@@ -20,6 +21,7 @@ struct ExportOptions {
     int effort=7;
     double distance=1.;
     static bool hasJxl();
+    bool acesCct() const {return format==FileFormat::Tiff && tiffAces;}
     int bits() const;
     QString suffix() const;
     QString filter() const;

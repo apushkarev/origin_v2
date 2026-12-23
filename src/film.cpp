@@ -4,7 +4,9 @@
 #include <QJsonArray>
 #include <algorithm>
 #include <cmath>
-#include <mutex>
+#include <QDir>
+#include <QFile>
+#include <QRegularExpression>
 #include <map>
 #include <sstream>
 
@@ -12,24 +14,64 @@ namespace origin {
 namespace {
 #include "film_matrices.inc"
 
-const trichromate::Look &loadLook(const FilmSettings &film) {
-    static const auto catalog=jsonResource("film/manifest.json").object();
-    static std::mutex lock;
-    static std::map<QString,trichromate::Look> cache;
-    std::lock_guard guard(lock);
-    const QString key=film.stock+"__"+film.paper;
-    if(auto it=cache.find(key);it!=cache.end())return it->second;
-    if(catalog["encoding"]!="Oklab-D65-v1" || catalog["version"]!=3)fail("Unknown film catalog.");
-    for(const auto &entry:catalog["looks"].toArray()) {
-        const auto r=entry.toObject();
-        if(r["film"]!=film.stock || r["media"]!=film.paper)continue;
-        const auto name=r["resource"].toString();
-        const auto bytes=resource("film/"+name);
-        if(sha256(bytes)!=r["resource_sha256"].toString())fail("Invalid film data for "+key);
-        std::istringstream file(bytes.toStdString(),std::ios::binary);
-        return cache.emplace(key,trichromate::Look::read(file,name.toStdString())).first->second;
+// Validate and pin the complete catalog before exposing any menu items. An
+// update on disk cannot splice new tables into an in-progress render or batch.
+struct FilmLibrary {
+    using Pair=std::pair<QString,QString>;
+    QJsonObject manifest;
+    std::map<Pair,trichromate::Look> looks;
+    explicit FilmLibrary(const QDir &dir) {
+        auto read=[&](const QString &name) {
+            QFile f(dir.filePath(name));
+            if(QFileInfo(f).isSymLink() || !f.open(QIODevice::ReadOnly) || f.size()>32*1024*1024)
+                fail("Cannot read "+f.fileName());
+            return f.readAll();
+        };
+        manifest=QJsonDocument::fromJson(read("manifest.json")).object();
+        if(manifest["version"]!=3 || manifest["encoding"]!="Oklab-D65-v1")
+            fail("Unsupported Trichromate catalog in "+dir.path());
+        auto menu=[&](QString name,QString initial) {
+            QSet<QString> ids;
+            for(const auto entry:manifest[name].toArray()) {
+                const auto obj=entry.toObject();
+                const auto id=obj["id"].toString();
+                if(id.isEmpty() || ids.contains(id) || obj["label"].toString().isEmpty())
+                    fail("Invalid "+name+" in "+dir.path());
+                ids.insert(id);
+            }
+            if(!ids.contains(manifest[initial].toString()))fail("Missing "+initial+" in "+dir.path());
+            return ids;
+        };
+        const auto stocks=menu("films","default_film"),papers=menu("prints","default_print");
+        const QRegularExpression filename("^[A-Za-z0-9_.-]+[.]bin$");
+        for(const auto entry:manifest["looks"].toArray()) {
+            const auto r=entry.toObject();
+            Pair pair{r["film"].toString(),r["media"].toString()};
+            const auto name=r["resource"].toString();
+            if(r["chain"]!="print" || !stocks.contains(pair.first) || !papers.contains(pair.second) || looks.contains(pair)
+               || !filename.match(name).hasMatch())
+                fail("Invalid Trichromate entry in "+dir.path());
+            const auto bytes=read(name);
+            if(sha256(bytes)!=r["resource_sha256"].toString())fail("Invalid film data in "+dir.filePath(name));
+            std::istringstream file(bytes.toStdString(),std::ios::binary);
+            auto look=trichromate::Look::read(file,name.toStdString());
+            if(int(look.size)!=r["grid_size"].toInt())fail("Invalid grid in "+name);
+            looks.emplace(pair,std::move(look));
+        }
+        if(looks.size()!=size_t(stocks.size()*papers.size()))fail("Incomplete Trichromate catalog in "+dir.path());
     }
-    fail("Missing film and print combination "+key);
+};
+
+const FilmLibrary &library() {
+    static const FilmLibrary data{QDir(filmRoot())};
+    return data;
+}
+
+const trichromate::Look &loadLook(const FilmSettings &film) {
+    const auto &looks=library().looks;
+    auto it=looks.find({film.stock,film.paper});
+    if(it==looks.end())fail("Missing film and print combination "+film.stock+" / "+film.paper);
+    return it->second;
 }
 
 trichromate::Controls parameters(const FilmKey &key) {
@@ -50,6 +92,8 @@ trichromate::Controls parameters(const FilmKey &key) {
     return c;
 }
 } // namespace
+
+const QJsonObject &filmManifest() {return library().manifest;}
 
 bool FilmSettings::normalizedTone() const {
     // Stock default follows the film/print pair's packed OFX tone flag.

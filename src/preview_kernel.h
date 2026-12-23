@@ -3,11 +3,16 @@
 #ifndef __METAL_VERSION__
 #pragma once
 #include "curve_kernel.h"
+#include <cmath>
 namespace origin {
+// Encode signed linear AP1 before quantizing. Negative values use the toe.
+inline double acesCctEncode(double v) {
+    return v<=.0078125?10.5402377416545*v+.0729055341958355:(std::log2(v)+9.72)/17.52;
+}
 #endif
 struct PreviewUniforms {
     int width,height,offset,stride;
-    int sx,sy,target,hasGains,bits,monitor;
+    int sx,sy,target,hasGains,bits,monitor,acesCct;
     float correction[9],toP3[9],to709[9];
     float exposure,pivot,contrast,rgbContrast;
     float blacks,shadows,highlights,whites,add,subtract;
@@ -53,15 +58,26 @@ inline float3 grade(float3 v,float gain,constant const PreviewUniforms &p) {
     return v;
 }
 
-inline float3 beforeDisplay(float3 ap1,float gain,constant const PreviewUniforms &p,
-                            device const PreviewSegment *segments,thread float3 &v) {
-    v=matrixRGB(p.correction,ap1);
+inline float3 sceneGrade(float3 ap1,float gain,constant const PreviewUniforms &p,
+                         device const PreviewSegment *segments) {
+    float3 v=matrixRGB(p.correction,ap1);
     v=grade(v,gain,p);
     for(int c=0;c<3;++c)if(p.count[0] || p.count[c+1]) {
         float u=stops(v[c]),z=curve(curve(u,0,p,segments),c+1,p,segments);
         v[c]*=exp2((z-u)*12.f);
     }
+    return v;
+}
+
+inline float3 beforeDisplay(float3 ap1,float gain,constant const PreviewUniforms &p,
+                            device const PreviewSegment *segments,thread float3 &v) {
+    v=sceneGrade(ap1,gain,p,segments);
     return standard(matrixRGB(p.toP3,v),p.target,p.to709);
+}
+
+inline float3 acesCctEncode(float3 v) {
+    return select(10.5402377416545f*v+.0729055341958355f,
+                  (log2(max(v,.0078125f))+9.72f)/17.52f,v>.0078125f);
 }
 
 inline float3 displayCurves(float3 rgb,constant const PreviewUniforms &p,
@@ -78,17 +94,20 @@ kernel void exportRGB(constant const PreviewUniforms &p [[buffer(0)]],
                       device const float *gains [[buffer(2)]],
                       device const PreviewSegment *segments [[buffer(3)]],
                       device uchar *output [[buffer(4)]],
-                      device atomic_uint *invalid [[buffer(5)]],
+                      device atomic_uint *stats [[buffer(5)]],
                       uint tid [[thread_position_in_grid]]) {
     if(tid>=uint(p.width*p.height))return;
     int i=p.offset+(tid/p.width)*p.stride+tid%p.width;
-    float3 v;
-    float3 rgb=beforeDisplay(float3(input[i]),p.hasGains?gains[i]:1.f,p,segments,v);
+    float3 v=sceneGrade(float3(input[i]),p.hasGains?gains[i]:1.f,p,segments);
+    float3 rgb=p.acesCct?acesCctEncode(v):standard(matrixRGB(p.toP3,v),p.target,p.to709);
     if(!all(isfinite(v)) || !all(isfinite(rgb))) {
-        atomic_store_explicit(invalid,1u,memory_order_relaxed);
+        atomic_store_explicit(stats,1u,memory_order_relaxed);
         return;
     }
-    rgb=displayCurves(rgb,p,segments);
+    if(p.acesCct) {
+        if(any(rgb<0.f) || any(rgb>1.f))atomic_fetch_add_explicit(stats+1,1u,memory_order_relaxed);
+        rgb=saturate(rgb);
+    } else rgb=displayCurves(rgb,p,segments);
     if(p.bits==16) {
         ushort3 code=ushort3(rgb*65535.f+.5f);
         for(uint c=0;c<3;c++) {

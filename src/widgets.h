@@ -17,6 +17,7 @@ class Segments : public QWidget {
     Q_OBJECT
 public:
     Segments(QString key, QStringList options, int initial=0);
+    QPushButton *option(int index) const {return static_cast<QPushButton *>(group->button(index));}
     void select(int index);
     int index() const;
 signals:

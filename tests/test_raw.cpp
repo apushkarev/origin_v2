@@ -224,7 +224,7 @@ int rows(QString file,F function) {
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     try {
-        auto p=Profile::installed(":/config/data");
+        auto p=Profile::installed(dataRoot());
         const auto &a=p.at("Honeycomb-4690");
         require(p.anchors.size()==57,"Expected 56 camera anchors and one capture anchor");
         Error xyz,ap1,srgb,p3;

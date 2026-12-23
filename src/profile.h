@@ -52,6 +52,7 @@ struct Profile {
     const Anchor &at(const QString &light) const;
 };
 QString dataRoot();
+QString filmRoot();
 QString sha256(const QByteArray &bytes);
 [[noreturn]] void fail(const QString &message);
 }

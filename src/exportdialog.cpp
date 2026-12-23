@@ -23,6 +23,7 @@ ExportOptions ExportDialog::lastUsed() {
     };
     o.gpu=s.value("metal",o.gpu).toBool();
     if(s.value("tiff/bits").toInt()==8)o.tiffBits=8;
+    o.tiffAces=s.value("tiff/acescct",false).toBool();
     o.zip=s.value("tiff/zip",o.zip).toBool();
     o.quality=number("jpeg/quality",o.quality,1,100);
     const auto index=samplingNames.indexOf(s.value("jpeg/sampling").toString());
@@ -46,6 +47,7 @@ void ExportDialog::remember(const ExportOptions &o,const QString &folder) {
     s.setValue("format",o.suffix());
     s.setValue("metal",o.gpu);
     s.setValue("tiff/bits",o.tiffBits);
+    s.setValue("tiff/acescct",o.tiffAces);
     s.setValue("tiff/zip",o.zip);
     s.setValue("jpeg/quality",o.quality);
     s.setValue("jpeg/sampling",samplingNames.at(o.subsampling));
@@ -94,7 +96,7 @@ QSlider *ExportDialog::slider(QString name,int low,int high,int value,int scale)
 }
 
 ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const ExportOptions &o)
-    :QDialog(parent) {
+    :QDialog(parent),displaySpace(space),tiffAces(o.tiffAces) {
     setObjectName("exportDialog");
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle("Export");
@@ -124,13 +126,16 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     add("PNG",FileFormat::Png);add("Recipe JSON",FileFormat::Recipe);
     format->setCurrentIndex(std::max(0,format->findData(int(o.format))));
     line("Format",format);
-    color=new Segments("exportColor",{"sRGB","Display P3"},space);
-    connect(color,&Segments::selected,this,&ExportDialog::spaceChanged);
+    color=new Segments("exportColor",{"sRGB","Display P3","AP1 / ACEScct"},space);
+    color->option(2)->setToolTip("16-bit scene TIFF including film and scene edits, before OpenDRT and display curves.");
     auto *colorLine=line("Color space",color);
     auto *xyzLine=line("Color space",new QLabel("XYZ D50  ·  16-bit linear"));
     depth=new Segments("exportBits",{"8-bit","16-bit"},o.tiffBits==16);
     compression=new Segments("exportCompression",{"None","ZIP"},o.zip);
     auto *depthLine=line("Bit depth",depth);
+    auto *fixedDepth=new QLabel("16-bit");
+    fixedDepth->setFixedHeight(depth->height());
+    auto *acesDepth=line("Bit depth",fixedDepth);
     auto *zipLine=line("Compression",compression);
     quality=slider("Quality",1,100,o.quality);
     sampling=new Segments("exportSubsampling",{"4:4:4","4:2:2","4:2:0"},o.subsampling);
@@ -157,10 +162,14 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     auto updateForm=[=,this] {
         const auto f=FileFormat(format->currentData().toInt());
         const bool jpeg=f==FileFormat::Jpeg,jxl=f==FileFormat::Jxl;
+        const bool tiff=f==FileFormat::Tiff;
+        color->option(2)->setVisible(tiff);
+        color->select(tiff && tiffAces?2:displaySpace);
         colorLine->setVisible(f!=FileFormat::Dng && f!=FileFormat::Recipe);
         xyzLine->setVisible(f==FileFormat::Dng);
-        depthLine->setVisible(f==FileFormat::Tiff);
-        zipLine->setVisible(f==FileFormat::Tiff);
+        depthLine->setVisible(tiff && !tiffAces);
+        acesDepth->setVisible(tiff && tiffAces);
+        zipLine->setVisible(tiff);
         quality->parentWidget()->parentWidget()->setVisible(jpeg);
         samplingLine->setVisible(jpeg);progressiveLine->setVisible(jpeg);
         modeLine->setVisible(jxl);
@@ -174,6 +183,14 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         layout()->activate();
         setFixedHeight(layout()->sizeHint().height());
     };
+    connect(color,&Segments::selected,this,[this,updateForm](int index){
+        if(FileFormat(format->currentData().toInt())==FileFormat::Tiff)tiffAces=index==2;
+        if(index!=2) {
+            displaySpace=index;
+            emit spaceChanged(index);
+        }
+        updateForm();
+    });
     connect(format,&QComboBox::currentIndexChanged,this,updateForm);
     connect(mode,&Segments::selected,this,updateForm);
     updateForm();
@@ -182,6 +199,7 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
 ExportOptions ExportDialog::options() const {
     ExportOptions o;
     o.format=FileFormat(format->currentData().toInt());
+    o.tiffAces=tiffAces;
     o.gpu=processor->index()==0;
     o.tiffBits=depth->index()==1?16:8;o.zip=compression->index()==1;
     o.quality=quality->value();o.subsampling=sampling->index();o.progressive=progressive->isChecked();

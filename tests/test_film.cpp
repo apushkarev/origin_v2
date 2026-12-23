@@ -37,7 +37,9 @@ static void checkLookSettings(const Catalog &catalog) {
 
 static void checkLooks(const Catalog &catalog) {
     auto e=catalog.defaults;
-    check(!e.film.enabled && catalog.stocks.size()==17 && catalog.papers.size()==4,"Default catalog");
+    check(!e.film.enabled && catalog.stocks.size()>=17 && catalog.papers.size()>=4 &&
+          catalog.stocks.contains(e.film.stock) && catalog.papers.contains(e.film.paper),
+          "Default catalog");
     e.film.enabled=true;
     e.film.before[0]={{0,0},{.34,.43},{.65,.58},{1,1}};
     e.film.before[2]={{0,0},{.2,.24},{1,1}};
