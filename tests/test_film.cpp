@@ -11,9 +11,9 @@ static void check(bool ok,const char *message) {if(!ok)fail(message);}
 
 static void checkLookSettings(const Catalog &catalog) {
     auto saved=catalog.defaults;
-    check(saved.values["shaperStrength"]==.35,"Shaper default");
+    check(saved.values["shaperStrength"]==.5,"Shaper default");
     saved.film.enabled=true;
-    saved.values["shaperStrength"]=.16; // a saved grade keeps its own strength
+    saved.values["shaperStrength"]=.35; // a saved grade keeps its own strength
     saved.film.mode=2;
     saved.values["densityOffset"]=.4;
     saved.bypassed.insert("trims");
@@ -29,7 +29,7 @@ static void checkLookSettings(const Catalog &catalog) {
 
     auto reset=loaded;
     catalog.resetGrade(reset,"lookPreset");
-    check(reset.values["shaperStrength"]==.35 && loaded.values["shaperStrength"]==.16,
+    check(reset.values["shaperStrength"]==.5 && loaded.values["shaperStrength"]==.35,
           "Reset and restoration must distinguish the new default from saved values");
 
     // Density changes normalized print luminance. Absolute mode ignores it.
