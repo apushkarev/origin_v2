@@ -39,7 +39,7 @@ struct FilmSettings {
     bool normalizedTone() const;
     bool operator==(const FilmSettings &) const = default;
 };
-inline const QStringList filmSections{"preCurve","printCurve","lookPreset","trims"};
+inline const QStringList filmSections{"preCurve","printCurve","presentation","lookPreset","trims"};
 struct Edit {
     FilmSettings film;
     QMap<QString, double> values;

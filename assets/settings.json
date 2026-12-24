@@ -258,7 +258,15 @@
         0
       ]
     ],
-    "lookPreset": [
+    "presentation": [
+      [
+        "presentationGray",
+        "Grey anchor",
+        0.01,
+        1,
+        0.01,
+        0.18
+      ],
       [
         "shaperStrength",
         "Shaper",
@@ -266,7 +274,9 @@
         1,
         0.01,
         0.50
-      ],
+      ]
+    ],
+    "lookPreset": [
       [
         "colorStrength",
         "Color",
@@ -579,7 +589,7 @@
     },
     "film": {
       "title": "Film simulation",
-      "text": "Select a film stock and print medium. Enable film switches the simulation, pre-simulation curve, print tuning, look preset and trims together. CAT, Auto Curves and Curves stay independent."
+      "text": "Select a film stock and print medium. Enable film switches the simulation, pre-simulation curve, print tuning, presentation, look preset and trims together. CAT, Auto Curves and Curves stay independent."
     },
     "filmStock": {
       "title": "Film stock",
@@ -597,13 +607,23 @@
       "title": "Print curve tuning",
       "text": "Shift print brightness and tune the shadows and highlights. The color lookup stays at its calibrated exposure."
     },
+    "presentation": {
+      "title": "Presentation",
+      "text": "Experiment with how the measured print curve sets brightness and contrast. The film LUT always receives the full calibrated response.",
+      "note": "Switch off to compare with the defaults of 0.18 grey and 0.50 Shaper. Switch back on to restore your settings."
+    },
+    "presentationGray": {
+      "title": "Grey anchor",
+      "text": "Set the linear scene luminance that the normalized print curve holds steady before the LUT’s brightness correction, Density and print tuning. The default of 0.18 represents 18% grey.",
+      "note": "Moving the anchor shifts the brightness of the whole print. The effect depends on the stock, paper and Shaper strength. At zero Shaper the anchor has no effect."
+    },
     "lookPreset": {
       "title": "Look preset",
       "text": "Adjust the tone and color response of the selected film and print medium."
     },
     "filmMode": {
       "title": "Tone mode",
-      "text": "Stock default uses the saved recipe. Print absolute follows the measured print. Normalized anchors middle gray and enables tone scale and density adjustments."
+      "text": "Stock default uses the saved recipe. Print absolute follows the measured print. Normalized enables Grey anchor, Tone scale and Density."
     },
     "trims": {
       "title": "Trims",
@@ -623,7 +643,7 @@
     },
     "shaperStrength": {
       "title": "Shaper",
-      "text": "Blend scene contrast at 0 with full print contrast at 1. Color always uses the calibrated print curve. The default is 0.50."
+      "text": "Shaper sets the exponent s in the presentation curve. In Normalized mode, 0 keeps scene luminance and 1 gives the full print response. The default of 0.50 blends them halfway in stops. Tone scale can reduce the blend."
     },
     "colorStrength": {
       "title": "Color",

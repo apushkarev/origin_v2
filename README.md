@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Nikon D3500 NEF and
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.14.1) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.15.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Subfolders and sidecars are skipped. There is one progress dialog for the batch. Embedded previews keep the filmstrip light. Origin unpacks the selected RAW before processing or exporting it. The app reads the originals without changing them.
 
@@ -105,12 +105,17 @@ Use **Enable film** between Post-conversion CAT and Film Simulation to turn the 
 |---|---|
 | Pre-simulation curve | Shape the scene in stops before the film response, using RGB and individual channel curves. The histogram shows the graded input to this curve. |
 | Print curve tuning | Adjust Gamma, Shadows and Highlights from the measured print response. This section starts open. |
-| Look preset | Choose Stock default, Print absolute or Normalized. Adjust Shaper, Color, Tone scale, Density and Taper. |
+| Presentation | Experiment with Grey anchor and Shaper. Switch off to compare against 0.18 and 0.50, then on to restore both edits. |
+| Look preset | Choose Stock default, Print absolute or Normalized. Adjust Color, Tone scale, Density and Taper. |
 | Trims | Refine black, white and gamma overall or adjust red and blue relative to green. |
 
-**Shaper** starts at 0.50 on new edits. Saved edits keep their explicit strength. Double-click the Shaper slider to reset that control alone. Film colour always uses the full absolute print response F(Y) at the original scene luminance. In Stock default and Normalized, the slider blends the complete print luminance with scene luminance in stops. This includes the brightness change from the LUT. With neutral tuning, 0 keeps scene luminance and film colour, and 1 gives full normalized print contrast. Print absolute keeps its previous response. With stock settings, the deepest shadows fade toward D50 between Y = 2⁻⁷ and 2⁻⁹ while preserving their luminance.
+**Grey anchor** sets the linear luminance a from 0.01 to 1.00. At the default of 0.18, the normalized presentation curve holds 18% grey steady before the LUT’s brightness contribution. With neutral print tuning, Tone scale 1 and Density 0, its equation is `H(Y) = Y × [a F(Y) / (Y F(a))]^s`, where s is Shaper. Changing a scales brightness across the curve. The size and direction of the change depend on the print response F and the strength. The effect disappears at zero strength. Print absolute ignores the anchor.
 
-**Density** works in normalized mode, including all 68 stock defaults. +1 EV doubles luminance after the LUT and before output trims. −1 EV halves it. Print absolute disables Density and Tone scale and keeps their values for the next switch back.
+For example, with Agfa Vista 200 on Fuji Crystal Archive DPII and Shaper 0.50, moving from 0.18 to 0.09 raises print luminance by about 0.50 stops. Moving to 0.36 lowers it by about 0.54 stops. Compare with Auto Curves off to see the shift before automatic level correction.
+
+**Shaper** moved from Look preset to Presentation in 0.15.0. It starts at 0.50 on new edits. Saved edits keep their explicit strength. Double-click the Shaper slider to reset that control alone. Film colour always uses the full absolute print response F(Y) at the original scene luminance. In Stock default and Normalized, the slider blends the complete print luminance with scene luminance in stops. This includes the brightness change from the LUT. With neutral tuning, 0 keeps scene luminance and film colour, and 1 gives full normalized print contrast. Print absolute keeps its previous response. With stock settings, the deepest shadows fade toward D50 between Y = 2⁻⁷ and 2⁻⁹ while preserving their luminance.
+
+**Density** works in normalized mode, including all 68 stock defaults. +1 EV doubles luminance after the LUT and before output trims. −1 EV halves it. Print absolute disables Grey anchor, Density and Tone scale and keeps their values for the next switch back.
 
 **Existing edits in 0.14.0.** Normalized film grades can look different at the same saved strength. The previous rendering applied the LUT’s entire brightness effect even with Shaper set to zero. For a direct comparison see the [Vyborg study](build/research/shaper-vyborg/index.html) on the development Mac.
 

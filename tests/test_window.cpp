@@ -1005,11 +1005,17 @@ private slots:
             QCOMPARE(slider->isEnabled(),enabled);
             QCOMPARE(value->isEnabled(),enabled);
             QCOMPARE(num("toneOffset")->isEnabled(),enabled);
+            QCOMPARE(num("presentationGray")->isEnabled(),enabled);
+            QVERIFY(num("shaperStrength")->isEnabled());
             QVERIFY(btn("help-densityOffset")->isEnabled());
             QVERIFY(num("colorStrength")->isEnabled());
             QCOMPARE(value->value(),1.);
         };
         choose(mode,1);
+        verifyControls(false);
+        btn("lookPresetOn")->click();
+        QVERIFY(num("presentationGray")->isEnabled()); // stock mode restored
+        btn("lookPresetOn")->click();
         verifyControls(false);
         btn("help-densityOffset")->click();
         auto *popup=qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -1046,6 +1052,9 @@ private slots:
         auto *editor=item<CurveEditor>("curve");
         btn("filmTab")->click();QTest::qWait(100);
         QVERIFY(!btn("filmOn")->isChecked() && btn("printCurve")->isChecked());
+        QVERIFY(btn("presentation")->isChecked());
+        QCOMPARE(num("presentationGray")->value(),.18);
+        QCOMPARE(num("shaperStrength")->value(),.50);
         for(auto key:{"preCurve","lookPreset","trims"})QVERIFY(!btn(key)->isChecked());
         QVERIFY(!btn("conversion")->isVisible() && !btn("tone")->isVisible());
         QVERIFY(btn("adaptation")->isVisible() && btn("autoCurve")->isVisible() && btn("curves")->isVisible());
@@ -1061,7 +1070,10 @@ private slots:
             QCOMPARE(stock->isEnabled(),on);QCOMPARE(paper->isEnabled(),on);
             QCOMPARE(num("printGamma")->isEnabled(),on);
             QCOMPARE(num("densityOffset")->isEnabled(),on);
-            for(auto id:{"preCurveOn","printCurveOn","lookPresetOn","trimsOn"})QCOMPARE(btn(id)->isEnabled(),on);
+            QCOMPARE(num("presentationGray")->isEnabled(),on);
+            QCOMPARE(num("shaperStrength")->isEnabled(),on);
+            for(auto id:{"preCurveOn","printCurveOn","presentationOn","lookPresetOn","trimsOn"})
+                QCOMPARE(btn(id)->isEnabled(),on);
             QVERIFY(temp->isEnabled() && editor->isEnabled() && btn("autoPerChannel")->isEnabled());
         };
         checkMaster(false);
@@ -1074,6 +1086,18 @@ private slots:
         QVERIFY(frame.metalFilm || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"));
         snapshot("filmActive");
         const auto printed=frame.pixels;
+        btn("presentation")->click();btn("presentation")->click();
+        QTest::qWait(60);snapshot("filmPresentation");
+        num("presentationGray")->setValue(.07);QTRY_VERIFY(w->ready());
+        const auto anchored=frame.pixels;
+        QVERIFY(anchored!=printed);
+        btn("presentationOn")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(frame.pixels,printed);
+        QVERIFY(!num("presentationGray")->isEnabled() && !num("shaperStrength")->isEnabled());
+        btn("presentationOn")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(frame.pixels,anchored);
+        btn("reset-presentation")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(frame.pixels,printed);
         num("printGamma")->setValue(.25);QTRY_VERIFY(w->ready());
         QVERIFY(frame.pixels!=printed);
         btn("printCurveOn")->click();QTRY_VERIFY(w->ready());
@@ -1088,6 +1112,8 @@ private slots:
         auto choose=[](QComboBox *box,int i){box->setCurrentIndex(i);box->activated(i);};
         choose(stock,11);choose(paper,1);choose(item<QComboBox>("filmMode"),2);
         num("densityOffset")->setValue(.16);
+        num("presentationGray")->setValue(.32);
+        num("shaperStrength")->setValue(.62);
         QTRY_VERIFY(w->ready());QTest::qWait(60);
         snapshot("filmLook");
         num("trimBlackR")->setValue(.123);
@@ -1119,6 +1145,9 @@ private slots:
         QCOMPARE(data["filmStock"].toString(),"fp400h");
         QCOMPARE(data["filmPrint"].toString(),"kodak_2383");
         QCOMPARE(data["filmMode"].toInt(),2);
+        QVERIFY(data["presentationOn"].toBool());
+        QCOMPARE(data["presentationGray"].toDouble(),.32);
+        QCOMPARE(data["shaperStrength"].toDouble(),.62);
         QCOMPARE(data["trimBlackR"].toDouble(),.123);
         QCOMPARE(data["preScene"].toArray()[0].toArray().size(),3);
         QCOMPARE(data["scene"].toArray()[0].toArray().size(),3);

@@ -112,6 +112,7 @@ void verify() {
     e.film.enabled=true;
     e.film.before[0]={{0,0},{.4,.33},{1,1}};
     e.values["printGamma"]=.33;
+    e.values["presentationGray"]=.12;
     e.values["trimBlack"]=-1;
     o.gpu=true;
     auto printed=run("film.tif");

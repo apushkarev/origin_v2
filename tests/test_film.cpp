@@ -12,25 +12,38 @@ static void check(bool ok,const char *message) {if(!ok)fail(message);}
 static void checkLookSettings(const Catalog &catalog) {
     auto saved=catalog.defaults;
     check(saved.values["shaperStrength"]==.5,"Shaper default");
+    check(saved.values["presentationGray"]==.18,"Presentation anchor default");
     saved.film.enabled=true;
     saved.values["shaperStrength"]=.35; // a saved grade keeps its own strength
     saved.film.mode=2;
     saved.values["densityOffset"]=.4;
     saved.bypassed.insert("trims");
     auto legacy=saved.json();
+    legacy.remove("presentationGray");
+    legacy.remove("presentationOn");
     legacy["symmetricEV"]=1.;
     legacy["filmEV"]=-.5;
     legacy["blackOut"]=.04;
     Edit loaded=catalog.defaults;
+    loaded.values["presentationGray"]=.6;
     restoreSettings({{"settings",legacy}},catalog,loaded,{});
     check(loaded==saved,"Retired sliders affected restoration");
     for(auto name:{"filmEV","symmetricEV","blackOut"})
         check(!catalog.sliders.contains(name) && !loaded.json().contains(name),"Retired setting still saved");
 
     auto reset=loaded;
-    catalog.resetGrade(reset,"lookPreset");
-    check(reset.values["shaperStrength"]==.5 && loaded.values["shaperStrength"]==.35,
-          "Reset and restoration must distinguish the new default from saved values");
+    reset.values["presentationGray"]=.6;
+    catalog.resetGrade(reset,"presentation");
+    check(reset.values["shaperStrength"]==.5 && reset.values["presentationGray"]==.18 &&
+          reset.values["densityOffset"]==.4 && loaded.values["shaperStrength"]==.35,
+          "Presentation reset must be independent of Look preset");
+    legacy["lookPresetOn"]=false;
+    restoreSettings({{"settings",legacy}},catalog,reset,{});
+    check(reset.bypassed.contains("presentation") && reset.values["shaperStrength"]==.35 &&
+          catalog.effective(reset).values["shaperStrength"]==.5,"Legacy Shaper bypass");
+    reset.bypassed.remove("presentation");
+    restoreSettings({{"settings",reset.json()}},catalog,reset,{});
+    check(catalog.effective(reset).values["shaperStrength"]==.35,"Independent Presentation bypass");
 
     // Density changes normalized print luminance. Absolute mode ignores it.
     auto render=[&](int mode,double density) {
@@ -62,6 +75,26 @@ static void checkPresentation(Edit grade) {
     check(std::abs(luma(normal)-std::pow(luma(dark),.65)*std::pow(luma(full),.35))<1e-7,
           "Partial strength retained full LUT luminance");
     check(normal.y>0 && std::abs(zero.y-full.y)>1e-6,"Flat print response");
+    // At two calibration knots, the change must equal the ratio of a/F(a)
+    // raised to Shaper × Tone scale. This factor is independent of the pixel.
+    const FilmPass stock{FilmKey(grade)};
+    const auto &look=stock.look;
+    const double a=std::exp2(look.SH_X[6]),b=std::exp2(look.SH_X[9]);
+    grade.values["toneOffset"]=-.25;
+    grade.values["presentationGray"]=a;
+    const Vec atA=render(.5,0);
+    grade.values["presentationGray"]=b;
+    const Vec atB=render(.5,0);
+    const double gain=std::pow((b*look.SH_Y[6])/(a*look.SH_Y[9]),.5*.75);
+    for(int c=0;c<3;++c)
+        check(std::abs(atB[c]-gain*atA[c])<1e-7,"Unexpected normalized anchor response");
+    check(std::abs(render(0,0).y-zero.y)<1e-9,"Zero strength should ignore the anchor");
+    grade.film.mode=1;
+    const auto absolute=render(.5,0);
+    grade.values["presentationGray"]=.01;
+    check(render(.5,0).y==absolute.y,"Absolute print used the anchor");
+    grade.film.mode=0;
+    grade.values["toneOffset"]=0;
     grade.values["printGamma"]=.3;
     grade.values["printShadows"]=.4;
     const Vec tuned=render(.35,0);
@@ -98,6 +131,8 @@ static void checkLooks(const Catalog &catalog) {
     double peak=0,mean=0;
     for(auto &stock:catalog.stocks)for(auto &paper:catalog.papers) {
         e.film.stock=stock;e.film.paper=paper;e.film.mode=count++%3;
+        constexpr double anchors[]={.01,1.,.18,.34};
+        e.values["presentationGray"]=anchors[count%4];
         auto defaults=catalog.defaults;
         defaults.film.stock=stock;defaults.film.paper=paper;
         checkPresentation(defaults);

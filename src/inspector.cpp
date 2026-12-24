@@ -3,6 +3,10 @@
 
 namespace origin {
 namespace {
+bool requiresNormalization(const QString &key) {
+    return key=="presentationGray" || key=="densityOffset" || key=="toneOffset";
+}
+
 QScrollArea *scrollPane(QWidget *w) {
     auto *s=new QScrollArea;
     s->setFrameShape(QFrame::NoFrame);
@@ -333,6 +337,7 @@ void Inspector::simulation() {
         emit edited(e);
     });
     addSliders(section("printCurve"),"printCurve");
+    addSliders(section("presentation"),"presentation");
     auto *look=section("lookPreset",false);
     filmMode=combo("filmMode",{"Stock default","Print absolute","Normalized"});
     setting(look,"filmMode","Tone mode",filmMode);
@@ -458,14 +463,15 @@ void Inspector::setEdit(const Edit &e) {
         switches[id]->setChecked(on);
         bodies[id]->setEnabled(on);
     }
-    const bool normalized=e.film.enabled && e.film.normalizedTone();
+    // Bypassing Look preset restores the stock tone mode, including for Presentation.
+    const bool normalized=e.film.enabled && catalog.effective(e).film.normalizedTone();
     const bool legacy=e.toneFilter==ToneFilter::Legacy;
     legacyTone->setVisible(legacy);
     for (const auto &key:catalog.sections.value("planck")) controls[key]->setVisible(lamp.group=="Planckian");
     for (auto it=controls.cbegin();it!=controls.cend();++it) {
         const bool enabled=(!legacy || (!it.key().endsWith("Width") && !it.key().endsWith("Radius"))) &&
             (it.key()!="cct" || !e.locked) &&
-            (normalized || (it.key()!="densityOffset" && it.key()!="toneOffset"));
+            (normalized || !requiresNormalization(it.key()));
         it.value()->updateValue(e.values[it.key()],enabled);
     }
     refreshCurve();
@@ -488,10 +494,13 @@ void Inspector::reset(QString key) {
 
 void Inspector::showHelp(QString key) {
     auto content=catalog.help[key].toObject();
-    if((key=="densityOffset" || key=="toneOffset") && !current.film.normalizedTone()) {
-        const auto reason=current.film.mode==0 ?
-            "This film and print pair defaults to Print absolute." : "Print absolute is selected.";
-        content["detail"]=QString("<b>%1</b> Choose Normalized under Tone mode to enable this control.").arg(reason);
+    if(requiresNormalization(key)) {
+        const auto film=catalog.effective(current).film;
+        if(!film.normalizedTone()) {
+            const auto reason=film.mode==0 ?
+                "This film and print pair defaults to Print absolute." : "Print absolute is selected.";
+            content["detail"]=QString("<b>%1</b> Choose Normalized under Look preset → Tone mode to enable this control.").arg(reason);
+        }
     }
     if(raw) {
         if(key=="profile")content["note"]="Matched to this camera’s RAW metadata. The Info panel lists the installed SSF Works revision.";

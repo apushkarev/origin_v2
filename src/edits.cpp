@@ -96,6 +96,11 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
         check(on.isUndefined() || on.isBool());
         if(!on.toBool(true))next.bypassed.insert(id);
     }
+    // Older edits stored Shaper under Look preset. Mirror its saved bypass once.
+    if(!obj.contains("presentationOn") && next.bypassed.contains("lookPreset"))
+        next.bypassed.insert("presentation");
+    if(!obj.contains("presentationGray"))
+        next.values["presentationGray"]=catalog.defaults.values["presentationGray"];
     // The six finer bands have a new definition. Don't reinterpret any
     // earlier coefficients, including keys shared across scale changes.
     const bool currentEq=obj["eqVersion"].toInt()==3;
