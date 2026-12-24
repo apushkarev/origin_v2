@@ -37,7 +37,7 @@ private:
     QWidget *filmMaster();
     void simulation();
     Scopes *scopes;
-    QComboBox *camera,*family,*recovery;
+    QComboBox *family,*recovery;
     Segments *wbMode;
     bool picking=false;
     void refreshWhiteBalance();

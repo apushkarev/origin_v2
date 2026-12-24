@@ -5,7 +5,11 @@
 #include <QFileOpenEvent>
 #include <utility>
 
+#include <QtConcurrent/QtConcurrentMap>
 #include <QtConcurrent/QtConcurrentRun>
+#include <QSemaphore>
+#include <QThreadPool>
+#include <vector>
 #include <algorithm>
 #include <atomic>
 
@@ -814,12 +818,12 @@ void Window::sync() {
     const auto edit=data.effective(p.edit);
     const auto &v=edit.values;
     inspector->describe(QString("<b>%1</b><p>%2<br>%3 × %4 &nbsp;·&nbsp; %5<br>%6 × %7 preview</p>"
-        "<p><b>Conversion Settings</b><br>%8<br>%9 &nbsp;·&nbsp; %10<br>Profile EV &nbsp;%11<br>Exposure &nbsp;%12 EV</p>"
-        "<p><b>%13</b><br>%14</p><p style='color:#babdc5'>Bundled examples use rendered pixels. The profile selection is saved in the recipe. "
+        "<p><b>Conversion Settings</b><br>%8 &nbsp;·&nbsp; %9<br>Profile EV &nbsp;%10<br>Exposure &nbsp;%11 EV</p>"
+        "<p><b>%12</b><br>%13</p><p style='color:#babdc5'>Bundled examples use rendered pixels. "
         "Scene scopes, recovery and clipping are preview estimates.</p>")
         .arg(p.title.toHtmlEscaped(),p.name.toHtmlEscaped()).arg(p.size.width()).arg(p.size.height())
         .arg("Reference").arg(input.width()).arg(input.height())
-        .arg(p.edit.camera,data.light(p.edit).id,p.edit.wb)
+        .arg(data.light(p.edit).id,p.edit.wb)
         .arg(v["place"],0,'f',2).arg(v["ev"],0,'f',2).arg(output->currentText(),
              "OpenDRT 1.1.0 reference image"));
     requestRender();
@@ -1176,31 +1180,43 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
              QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Discard)return;
         pending.clear();
     }
-    struct Imported {Photo photo;QImage image;bool placeholder;};
-    QList<Imported> imported;
-    QStringList bad;
-    int upgraded=0;
+    struct Imported {
+        QString path;
+        Photo photo;
+        QImage image;
+        QString error;
+        bool placeholder=false,upgraded=false;
+    };
+    // Each job owns one stable slot. Publish results in input order only after
+    // every job has finished, regardless of decode times or individual failures.
+    std::vector<Imported> imported;
     std::atomic_int completed=0;
     auto error=fileJob(this,replace?"Opening folder…":"Opening photographs…",[&,t=target,catalog=allLights]{
-        for(const auto &path:paths) {
-            QFileInfo file(path);
-            Photo p;
-            p.name=file.fileName();p.paths={file.absoluteFilePath()};p.title=file.completeBaseName();
-            p.base=catalog.defaults;
-            auto &record=p.lastSaved;
-            std::optional<QByteArray> snapshot;
+        imported.reserve(paths.size());
+        for(const auto &path:paths)imported.push_back({path});
+        // Missing embedded previews require a full unpack and render. Bound
+        // those separately so a folder of large Linear DNGs cannot exhaust RAM.
+        QSemaphore decodes(2);
+        auto load=[&](Imported &entry,bool first) {
+            const auto &path=entry.path;
+            auto &p=entry.photo;
             try {
-                record=readSidecar(p.paths.first(),&snapshot);
-                p.framing=Framing(record.value("framing").toInt());
-            } catch(const std::exception &) {p.rejectedSidecar=snapshot;}
-            QImage image;
-            try {
+                QFileInfo file(path);
+                p.name=file.fileName();p.paths={file.absoluteFilePath()};p.rawFile=true;
+                p.base=catalog.defaults;
+                std::optional<QByteArray> snapshot;
+                try {
+                    p.lastSaved=readSidecar(p.paths.first(),&snapshot);
+                    p.framing=Framing(p.lastSaved.value("framing").toInt());
+                } catch(const std::exception &) {p.rejectedSidecar=snapshot;}
                 QString matrixCamera;
-                p.rawFile=true;
-                if(!imported.isEmpty())image=RawPhoto::thumbnail(path,p.base,p.lights,matrixCamera);
+                if(!first)entry.image=RawPhoto::thumbnail(path,p.base,p.lights,matrixCamera);
+                entry.placeholder=!entry.image.isNull();
+                QSemaphoreReleaser permit;
                 std::shared_ptr<RawPhoto> raw;
-                const bool placeholder=!image.isNull();
-                if(!placeholder) {
+                if(!entry.placeholder) {
+                    decodes.acquire();
+                    permit=QSemaphoreReleaser(decodes);
                     raw=RawPhoto::open(path,dataRoot(),p.framing);
                     p.size=raw->size();p.base=raw->defaults(catalog);
                     matrixCamera=raw->matrixCamera;
@@ -1208,24 +1224,43 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
                 }
                 p.title=p.base.camera;
                 p.edit=p.base;
-                try {upgraded+=restoreSettings(record,catalog,p.edit,p.lights,matrixCamera);}
+                try {entry.upgraded=restoreSettings(p.lastSaved,catalog,p.edit,p.lights,matrixCamera);}
                 catch(const std::exception &) {p.rejectedSidecar=snapshot;}
                 if(raw) {
-                    // A file without an embedded JPEG has already been decoded.
-                    // Apply its sidecar now and avoid a second background open.
-                    auto frame=raw->render(imported.isEmpty()?p.base:p.edit,catalog,t,false,RenderMode::Preview);
-                    image=frame.screen;
-                    if(imported.isEmpty()) {
+                    auto frame=raw->render(first?p.base:p.edit,catalog,t,false,RenderMode::Preview);
+                    entry.image=frame.screen.scaled(320,320,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+                    if(first) {
                         p.raw=std::move(raw);p.initial=std::move(frame);p.initialTarget=t;
                     }
                 }
-                imported.append({std::move(p),image.scaled(320,320,Qt::KeepAspectRatio,Qt::SmoothTransformation),placeholder});
-            } catch(const std::exception &ex) {bad<<p.name+" — "+QString::fromUtf8(ex.what());}
+            } catch(const std::exception &ex) {
+                entry.error=QFileInfo(path).fileName()+" — "+QString::fromUtf8(ex.what());
+            }
             ++completed;
+        };
+
+        // Keep the first decodable RAW for the viewer and its profile alive
+        // for the rest of the batch. A failed first file never wins selection.
+        auto next=imported.begin();
+        while(next!=imported.end()) {
+            auto &entry=*next++;
+            load(entry,true);
+            if(entry.error.isEmpty())break;
         }
+        if(next==imported.end())return;
+        QThreadPool pool;
+        pool.setMaxThreadCount(std::clamp(QThread::idealThreadCount(),1,6));
+        QtConcurrent::blockingMap(&pool,next,imported.end(),[&](Imported &entry){load(entry,false);});
     },&completed,paths.size());
     if(!error.isEmpty()) {if(!silent)QMessageBox::warning(this,"Open photographs",error);return;}
-    if(!imported.isEmpty()) {
+    QStringList bad;
+    int upgraded=0;
+    for(const auto &entry:imported) {
+        if(!entry.error.isEmpty())bad<<entry.error;
+        else upgraded+=entry.upgraded;
+    }
+    const auto opened=paths.size()-bad.size();
+    if(opened) {
         if(replace) {
             for(auto &photo:photos) {
                 if(!photo.sample())histories[photo.paths.first()]=static_cast<const History &>(photo);
@@ -1237,6 +1272,7 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
         }
         int first=photos.size();
         for(auto &entry:imported) {
+            if(!entry.error.isEmpty())continue;
             auto &p=entry.photo;
             auto saved=histories.constFind(p.paths.front());
             if(saved!=histories.cend() && saved->edit==p.edit) {
@@ -1247,10 +1283,19 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
         select(first);
         if(replace && index>=0)QSettings().setValue("lastFolder",QFileInfo(photos[index].paths.first()).absolutePath());
     }
-    if(upgraded)notifyUser(
-        QString("Restored earlier edits with the installed SSF profile. Color may differ on %1 %2.").arg(upgraded).arg(upgraded==1?"photo":"photos"),12000);
-    if(!bad.isEmpty() && !silent)QMessageBox::warning(this,"Unsupported or unreadable images",
-        "Supported inputs are EOS R5 Mark II and R6 Mark II CR3, Olympus ORF, profiled NEF or Bayer DNG, and integer RGB Linear DNG.\n\n"+bad.mid(0,8).join("\n"));
+    QStringList messages;
+    if(upgraded)messages<<QString("Restored earlier edits with the installed SSF profile. Color may differ on %1 %2.")
+        .arg(upgraded).arg(upgraded==1?"photo":"photos");
+    if(!bad.isEmpty() && !silent) {
+        const auto details=bad.mid(0,8).join("\n");
+        if(!opened) {
+            QMessageBox::warning(this,"Open photographs","No supported photos could be opened.\n\n"+details);
+            return;
+        }
+        messages.prepend(QString("Opened %1 · Skipped %2").arg(opened).arg(bad.size()));
+        notifyUser(messages.join(" · "),12000);
+        notification->setToolTip(details);
+    } else if(upgraded)notifyUser(messages.first(),12000);
 }
 
 namespace {

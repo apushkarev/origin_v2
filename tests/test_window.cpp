@@ -7,7 +7,7 @@ using namespace origin;
 
 // Small uncompressed RGB LinearRaw input. No image assets or external decoder
 // are required to exercise import, export and sidecar behavior in every build.
-static bool makeDng(const QString &path,quint16 red=6500) {
+static bool makeDng(const QString &path,quint16 red=6500,bool rgbPreview=false) {
     QFile file(path);
     if(!file.open(QIODevice::WriteOnly))return false;
     QDataStream out(&file);
@@ -29,6 +29,20 @@ static bool makeDng(const QString &path,quint16 red=6500) {
     for(int i=0;i<3;++i)out<<quint32(1)<<quint32(1);
     if(file.pos()!=strip)return false;
     for(int i=0;i<w*h;++i)out<<red<<quint16(5500)<<quint16(5000);
+    if(rgbPreview) {
+        // Append a reduced RGB IFD, as used for the M9's packed bitmap.
+        constexpr quint32 thumb=strip+w*h*6,entries=11,tw=64,th=40;
+        constexpr quint32 depth=thumb+2+entries*12+4,pixels=depth+6;
+        if(!file.seek(bits-4))return false;
+        out<<thumb;
+        if(!file.seek(thumb))return false;
+        out<<quint16(entries);
+        tag(254,4,1,1);tag(256,4,1,tw);tag(257,4,1,th);tag(258,3,3,depth);
+        tag(259,3,1,1);tag(262,3,1,2);tag(273,4,1,pixels);tag(277,3,1,3);
+        tag(278,4,1,th);tag(279,4,1,tw*th*3);tag(284,3,1,1);
+        out<<quint32(0)<<quint16(8)<<quint16(8)<<quint16(8);
+        for(int i=0;i<tw*th;++i)out<<quint8(203)<<quint8(71)<<quint8(35);
+    }
     return out.status()==QDataStream::Ok;
 }
 
@@ -605,6 +619,68 @@ private slots:
         QVERIFY(readSidecar(dir.filePath("3.dng"))["settings"].toObject()["eq005"]==0.);
     }
 
+    void mixedImport() {
+        QTemporaryDir dir,bad;
+        QVERIFY(dir.isValid() && bad.isValid());
+        // First, middle and last failures, including a nonempty corrupt RAW.
+        for(auto name:{"00.NEF","03.orf","06.cr3"}) {
+            QFile f(dir.filePath(name));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            if(f.fileName().endsWith(".orf"))f.write("broken");
+        }
+        QVERIFY(QFile::copy(dir.filePath("03.orf"),bad.filePath("broken.orf")));
+        QVERIFY(makeDng(dir.filePath("05.dng")));
+        QVERIFY(makeDng(dir.filePath("01.DNG")));
+        const auto saved=dir.filePath("02.dng");
+        QVERIFY(makeDng(saved,4500,true));
+        Catalog catalog;
+        auto base=catalog.defaults;
+        QStringList lights;
+        QString matrix;
+        const auto preview=RawPhoto::thumbnail(saved,base,lights,matrix);
+        QCOMPARE(preview.size(),QSize(64,40));
+        QCOMPARE(preview.pixelColor(30,20),QColor(203,71,35));
+        QCOMPARE(base,RawPhoto::open(saved)->defaults(catalog));
+        base.values["ev"]=.75;
+        const auto record=writeSidecar(saved,base,Framing::Camera,{});
+
+        // Close unexpected dialogs so a regression reports a failure instead of hanging.
+        QTimer dismiss;
+        int warnings=0;
+        connect(&dismiss,&QTimer::timeout,&dismiss,[&]{
+            if(auto *box=qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                ++warnings;box->accept();
+            }
+        });
+        dismiss.start(20);
+        w=std::make_unique<Window>();w->show();w->openFolder(dir.path());
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(warnings,0);
+        QCOMPARE(item<QLabel>("count")->text(),"01 / 3");
+        QCOMPARE(item<QLabel>("filename")->text(),"01.DNG");
+        QCOMPARE(btn("thumb1")->accessibleName(),"02.dng");
+        QCOMPARE(btn("thumb2")->accessibleName(),"05.dng");
+        QVERIFY(!w->findChild<QPushButton *>("thumb3"));
+        auto *notice=item<QLabel>("notification");
+        QCOMPARE(notice->text(),"Opened 3 · Skipped 3");
+        for(auto name:{"00.NEF","03.orf","06.cr3"})QVERIFY(notice->toolTip().contains(name));
+        btn("thumb1")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(num("ev")->value(),.75);
+        w->openFolder(bad.path());
+        QCOMPARE(warnings,1);
+        QCOMPARE(item<QLabel>("filename")->text(),"02.dng");
+        QCOMPARE(QSettings().value("lastFolder").toString(),dir.path());
+        w.reset();
+
+        w=std::make_unique<Window>();w->show();w->restoreFolder();
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(item<QLabel>("count")->text(),"01 / 3");
+        QCOMPARE(warnings,1);
+        QVERIFY(item<QLabel>("notification")->text().isEmpty());
+        QCOMPARE(readSidecar(saved),record);
+        w.reset();
+    }
+
     void editedFilmstrip() {
         QTemporaryDir dir;
         for(int i=0;i<10;++i)
@@ -1113,7 +1189,8 @@ private slots:
         auto *master=btn("filmOn");
         auto *resetAll=btn("revert");
         auto y=[&](QWidget *control){return control->mapTo(inspector,QPoint()).y();};
-        QVERIFY(resetAll->isVisible() && y(resetAll)<y(item<QComboBox>("profile")));
+        QVERIFY(!w->findChild<QComboBox *>("profile"));
+        QVERIFY(resetAll->isVisible() && y(resetAll)<y(btn("conversion")));
         QVERIFY(master->isVisible() && y(item<QComboBox>("recovery"))<y(master));
         QVERIFY(y(master)<y(btn("adaptation")));
         snapshot("adjustFilmSwitch");
@@ -1557,12 +1634,12 @@ private slots:
         }
         w=std::make_unique<Window>();w->resize(1440,950);w->show();
         const auto count=QString("01 / %1").arg(originals.size());
-        auto *camera=item<QComboBox>("profile"),*light=item<QComboBox>("family");
+        auto *light=item<QComboBox>("family");
         for(auto folder:{dir.path(),dir.filePath("_ldng")}) {
             w->openFolder(folder);
             QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
             QCOMPARE(item<QLabel>("count")->text(),count);
-            QCOMPARE(camera->currentText(),"Olympus Stylus 1");
+            QVERIFY(item<QLabel>("capture")->text().startsWith("Olympus Stylus 1"));
             QCOMPARE(light->currentText(),"Measured daylight");
             QVERIFY(light->isEnabled());
             QCOMPARE(light->count(),6);
@@ -1576,12 +1653,12 @@ private slots:
             auto file=dir.filePath(example);
             QVERIFY(QFile::copy(source+"/"+example+".origin.json",file+".origin.json"));
             w=std::make_unique<Window>();w->resize(1440,950);w->show();
-            camera=item<QComboBox>("profile");light=item<QComboBox>("family");
+            light=item<QComboBox>("family");
             auto record=readSidecar(file);
             auto saved=record["settings"].toObject();
             w->openFiles({file});QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
             QCOMPARE(item<QLabel>("filename")->text(),QFileInfo(file).fileName());
-            QCOMPARE(camera->currentText(),"Olympus Stylus 1");
+            QVERIFY(item<QLabel>("capture")->text().startsWith("Olympus Stylus 1"));
             QVERIFY(light->isEnabled());
             if(saved["wbMode"]=="sampled")QCOMPARE(item<Segments>("wbMode")->index(),2);
             QCOMPARE(num("temp")->value(),saved["temp"].toDouble());
@@ -1603,7 +1680,7 @@ private slots:
         QFileOpenEvent finder(alias);
         QApplication::sendEvent(qApp,&finder);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QCOMPARE(item<QComboBox>("profile")->currentText(),"Olympus XZ-2");
+        QVERIFY(item<QLabel>("capture")->text().startsWith("Olympus XZ-2"));
         QCOMPARE(item<QComboBox>("family")->currentText(),"Measured daylight");
         QCOMPARE(item<Segments>("wbMode")->index(),0);
         QVERIFY(item<QComboBox>("family")->isEnabled());
@@ -1747,7 +1824,7 @@ private slots:
         num("ev")->setValue(.75);
         QTest::keyClick(w.get(),Qt::Key_C,Qt::ControlModifier);
         btn("next")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QCOMPARE(item<QComboBox>("profile")->currentText(),"Olympus Stylus 1");
+        QVERIFY(item<QLabel>("capture")->text().startsWith("Olympus Stylus 1"));
         QCOMPARE(family->findText("Honeycomb 4690 K"),-1);
         QTest::keyClick(w.get(),Qt::Key_V,Qt::ControlModifier);
         QCOMPARE(num("ev")->value(),.75);
@@ -1775,7 +1852,7 @@ private slots:
         auto *family=item<QComboBox>("family");
         QCOMPARE(family->currentText(),"Measured daylight");
         QCOMPARE(item<LightGrid>("swatches")->accessibleName(),"Light presets, Sun-50");
-        QCOMPARE(item<QComboBox>("profile")->currentText(),"Nikon D3500");
+        QVERIFY(!w->findChild<QComboBox *>("profile"));
         QVERIFY(item<QComboBox>("recovery")->isEnabled());
         auto *view=item<ImageView>("viewer");
         auto initial=view->grab().toImage();
@@ -1816,7 +1893,7 @@ private slots:
         QCOMPARE(info["sensorClipped"].toInt(),0);
         btn("fit")->click();btn("prev")->click();
         QTRY_VERIFY(w->ready());
-        QVERIFY(item<QComboBox>("profile")->isEnabled());
+        QVERIFY(!w->findChild<QComboBox *>("profile"));
         QCOMPARE(family->count(),6);
     }
 };

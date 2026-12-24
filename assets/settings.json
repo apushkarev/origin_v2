@@ -396,10 +396,6 @@
     ]
   },
   "help": {
-    "profile": {
-      "text": "Choose the camera that captured the image. Its profile describes how the sensor responds to color under different lights.",
-      "note": "This preview saves your selection in the recipe. It uses an already rendered photograph, so switching profiles leaves the pixels unchanged."
-    },
     "conversion": {
       "title": "Conversion Settings",
       "text": "Scene light selects a profile transform. Choose white balance separately. Press W and click an evenly lit, unclipped gray patch to sample RGB gains.",
@@ -408,7 +404,7 @@
         "Pick": "After you sample a neutral, choose Sampled to recall it. Click Sampled again or press W to take a new sample.",
         "Follow source": "Link white balance to the selected light."
       },
-      "note": "The lock holds Scene light fixed. Post-conversion CAT keeps its own creative adjustments."
+      "note": "Origin matches the camera profile automatically. See Info for the profile revision. The lock holds Scene light fixed."
     },
     "family": {
       "text": "Choose the spectrum illuminating the subject. The profile changes how colors are rendered. As shot and Sampled keep RGB gains fixed. Click the Kelvin readout for the spectrum.",

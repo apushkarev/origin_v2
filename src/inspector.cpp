@@ -102,15 +102,6 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     });
 
     stack=column(cameraBlock);
-    auto *first=new QWidget;
-    auto *p=column(first);
-    p->setContentsMargins(18,17,18,17);
-    camera=combo("profile",catalog.cameras);
-    setting(p,"profile","Camera profile",camera);
-    connect(camera,&QComboBox::textActivated,this,[this](QString id){
-        auto e=current;e.camera=id;emit edited(e);
-    });
-    stack->addWidget(first);
     conversion();
     stack=column(catBlock);
     addSliders(section("adaptation"),"cat");
@@ -155,9 +146,7 @@ void Inspector::refreshWhiteBalance() {
 }
 void Inspector::source(const Edit &base,bool sensor) {
     defaults=base;raw=sensor;
-    camera->setEnabled(!raw);
     const bool embedded=base.matrixOnly();
-    camera->clear();camera->addItems(embedded?QStringList{base.camera}:catalog.cameras);
     lock->setVisible(!embedded);spectrum->setVisible(!embedded);
     recovery->setToolTip(raw?"Estimate clipped channels before conversion. J shows the original clipping.":"");
     pixel->setVisible(raw);
@@ -474,7 +463,6 @@ void Inspector::setEdit(const Edit &e) {
     current=e;
     perChannel->setChecked(e.autoCurve==AutoCurve::PerChannel);
     darkLight->setChecked(e.autoCurve==AutoCurve::DarkLight);
-    camera->setCurrentText(e.camera);
     const auto lamp=catalog.light(e);
     family->setCurrentText(lamp.group);family->setEnabled(!e.locked && !e.matrixOnly());
     swatches->refresh(lamp.group,lamp.id,target,e.locked);
@@ -534,7 +522,6 @@ void Inspector::showHelp(QString key) {
         }
     }
     if(raw) {
-        if(key=="profile")content["note"]="Matched to this camera’s RAW metadata. The Info panel lists the installed SSF Works revision.";
         if(key=="place")content["note"]="The gain is applied directly to balanced camera RGB before NN-B and the JzAzBz LUT. The original sensor clip mask stays fixed.";
         if(key=="family") {
             auto options=content["options"].toObject();
@@ -558,7 +545,7 @@ void Inspector::showHelp(QString key) {
                 {"Guided","Use color ratios from nearby unclipped pixels. Fall back to a neutral estimate when no usable neighbors remain."}};
             content["note"]="Both modes treat fully clipped pixels as neutral reflections. The original brightness, color and texture there are unknown. J still shows the recorded clipping.";
         }
-        if(defaults.matrixOnly() && (key=="profile" || key=="family" || key=="conversion")) {
+        if(defaults.matrixOnly() && (key=="family" || key=="conversion")) {
             const auto reason=defaults.lamp=="Embedded DNG"?
                 "Origin uses the DNG color matrix when no matching profile is installed or the file indicates that WB may already be applied.":
                 "No SSF Works profile is installed for this Olympus camera. Origin is using LibRaw’s camera matrix.";
@@ -566,13 +553,12 @@ void Inspector::showHelp(QString key) {
                      {"note","Scene light choices require a matching camera profile and unbalanced RGB. As shot uses the recorded neutral. Press W to sample a new one. Creative CAT stays independent."}};
         }
     }
-    const QMap<QString,QString> names={{"family","Scene light"},{"profile","Camera profile"},{"recovery","Recovery"}};
+    const QMap<QString,QString> names={{"family","Scene light"},{"recovery","Recovery"}};
     const auto s=catalog.sliders.value(key);
     const auto title=content["title"].toString(names.value(key,s.name));
     QString html=content["text"].toString();
     auto add=[&](QString text){if(!text.isEmpty())html+="<p>"+text+"</p>";};
     add(content["detail"].toString());
-    if (key=="profile" && !raw) add("<b>Available cameras</b><br>"+catalog.cameras.join(" · "));
     auto options=content["options"].toObject();
     if (content.contains("select")) {
         auto *box=findChild<QComboBox *>(content["select"].toString());

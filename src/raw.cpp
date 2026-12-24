@@ -219,6 +219,38 @@ Matrix fallbackMatrix(const libraw_data_t &d) {
     return Matrix{row(0),row(1),row(2)}.inverse();
 }
 
+// A valid embedded preview alone does not make its parent RAW usable.
+void checkHeader(const libraw_data_t &d,const QString &key) {
+    const auto &id=d.idata;
+    const auto &s=d.sizes;
+    if(!linearDng(id) && ((key.isEmpty() && !olympus(id)) || id.filters<=1000 || id.colors!=3)) {
+        const auto name=QString::fromLatin1(id.make).trimmed()+" "+QString::fromLatin1(id.model).simplified();
+        fail("Expected a supported Bayer camera or a three-channel Linear DNG. Detected "+name+".");
+    }
+    if(s.width<16 || s.height<16 || quint64(s.raw_width)*s.raw_height>80000000 ||
+       s.width+s.left_margin>s.raw_width || s.height+s.top_margin>s.raw_height)
+        fail("Invalid or oversized RAW image.");
+    if(s.flip!=0 && s.flip!=3 && s.flip!=5 && s.flip!=6)fail("Unsupported camera orientation.");
+}
+
+bool checkOpcodes(const libraw_data_t &d,const QString &key) {
+    bool warp=false;
+    for(int list=0;list<3;++list) {
+        const auto &op=d.color.dng_levels.rawopcodes[list];
+        if(!op.len)continue;
+        // These Olympus chart DNGs have a single post-demosaic WarpRectilinear. Keep
+        // camera geometry as in its ORF. Never skip sensor corrections.
+        if((key=="olympus-stylus-1" || key=="olympus-xz-2") && !linearDng(d.idata) &&
+           list==2 && op.data && op.len>=20 &&
+           qFromBigEndian<quint32>(op.data)==1 &&
+           qFromBigEndian<quint32>(reinterpret_cast<const unsigned char *>(op.data)+4)==1 &&
+           qFromBigEndian<quint32>(reinterpret_cast<const unsigned char *>(op.data)+16)==op.len-20)
+            warp=true;
+        else fail("This DNG requires unsupported RAW image opcodes.");
+    }
+    return warp;
+}
+
 void sourceDefaults(Edit &edit,const Profile &profile) {
     edit.camera=profile.camera;
     edit.lamp=profile.defaultLight();
@@ -243,26 +275,47 @@ QImage RawPhoto::thumbnail(const QString &path,Edit &base,QStringList &lights,QS
     // Embedded previews are used only to populate the strip. The viewer,
     // sampler, scopes and export always use an unpacked RAW.
     auto decoder=std::make_unique<LibRaw>();
-    if(decoder->open_file(QFile::encodeName(path).constData()))return {};
+    const auto size=QFileInfo(path).size();
+    if(size<=0 || size>512ll*1024*1024)fail("Cannot read RAW input or it exceeds 512 MB.");
+    const auto code=decoder->open_file(QFile::encodeName(path).constData());
+    if(code!=LIBRAW_SUCCESS)fail("LibRaw · "+QString::fromUtf8(libraw_strerror(code)));
     const auto &d=decoder->imgdata;
+    const auto key=cameraKey(d.idata);
+    checkHeader(d,key);
+    checkOpcodes(d,key);
+    // Let the full decoder check uncommon layouts and gains populated at unpack.
+    if(decoder->is_floating_point() || d.color.cam_mul[0]<=0 || d.color.cam_mul[1]<=0 ||
+       d.color.cam_mul[2]<=0)return {};
     matrixCamera=matrixName(d.idata);
     if(auto profile=library(dataRoot(),d)) {
         sourceDefaults(base,*profile);
         lights=profile->anchors.keys();
     } else {
+        fallbackMatrix(d); // Validate matrix-only files before adding them to the strip.
         base.camera=matrixCamera;
         base.lamp=matrixLabel(d.idata);base.wb="As shot";
         lights={base.lamp};
     }
     if(decoder->unpack_thumb())return {};
     const auto &t=d.thumbnail;
-    if(t.tformat!=LIBRAW_THUMBNAIL_JPEG || !t.thumb || !t.tlength)return {};
-    QByteArray bytes=QByteArray::fromRawData(t.thumb,t.tlength);
-    QBuffer buffer(&bytes);
-    buffer.open(QIODevice::ReadOnly);
-    QImageReader reader(&buffer,"jpeg");
-    reader.setScaledSize(reader.size().scaled(320,320,Qt::KeepAspectRatio));
-    auto thumb=reader.read();
+    if(!t.thumb || !t.tlength)return {};
+    QImage thumb;
+    if(t.tformat==LIBRAW_THUMBNAIL_JPEG) {
+        QByteArray bytes=QByteArray::fromRawData(t.thumb,t.tlength);
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer,"jpeg");
+        reader.setScaledSize(reader.size().scaled(320,320,Qt::KeepAspectRatio));
+        thumb=reader.read();
+    } else if(t.tformat==LIBRAW_THUMBNAIL_BITMAP && t.tcolors==3 && t.twidth && t.theight &&
+              quint64(t.twidth)*t.theight*3==t.tlength) {
+        // Leica M9 DNGs contain an uncompressed RGB thumbnail. Copy even at
+        // native size because LibRaw owns the packed rows until decoder teardown.
+        QImage rgb(reinterpret_cast<const uchar *>(t.thumb),t.twidth,t.theight,
+                   t.twidth*3,QImage::Format_RGB888);
+        thumb=rgb.width()>320 || rgb.height()>320
+            ?rgb.scaled(320,320,Qt::KeepAspectRatio,Qt::SmoothTransformation):rgb.copy();
+    }
     const int flip=d.sizes.flip;
     return thumb.transformed(QTransform().rotate(flip==6?90:flip==5?-90:flip==3?180:0));
 }
@@ -293,28 +346,13 @@ std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root
     const auto key=cameraKey(id);
     const bool stylus=key=="olympus-stylus-1";
     r.linear=linearDng(id);
-    if(!r.linear && ((key.isEmpty() && !olympus(id)) || id.filters<=1000 || id.colors!=3))
-        fail("Expected a supported Bayer camera or a three-channel Linear DNG. Detected "+brand+" "+model+".");
-    if(s.width<16 || s.height<16 || quint64(s.raw_width)*s.raw_height>80000000 ||
-       s.width+s.left_margin>s.raw_width || s.height+s.top_margin>s.raw_height)
-        fail("Invalid or oversized RAW image.");
+    checkHeader(d,key);
     r.format=r.linear?"Linear DNG":id.dng_version?"DNG":brand=="CANON"?"CR3":olympus(id)?"ORF":"NEF";
     check(decoder.unpack()); // Unpack and linearize. Never run LibRaw's integer WB or RGB processing.
     const auto &color=d.color;
     if((!r.linear && !d.rawdata.raw_image) || s.raw_pitch<s.raw_width*2 || s.raw_pitch%2 || decoder.error_count())
         fail("Invalid or incomplete sensor data.");
-    for(int list=0;list<3;++list) {
-        const auto &op=color.dng_levels.rawopcodes[list];
-        if(!op.len)continue;
-        // These Olympus chart DNGs have a single post-demosaic WarpRectilinear. Keep
-        // camera geometry as in its ORF. Never skip sensor corrections.
-        if((stylus || key=="olympus-xz-2") && !r.linear && list==2 && op.data && op.len>=20 &&
-           qFromBigEndian<quint32>(op.data)==1 &&
-           qFromBigEndian<quint32>(reinterpret_cast<const unsigned char *>(op.data)+4)==1 &&
-           qFromBigEndian<quint32>(reinterpret_cast<const unsigned char *>(op.data)+16)==op.len-20)
-            r.warpPending=true;
-        else fail("This DNG requires unsupported RAW image opcodes.");
-    }
+    r.warpPending=checkOpcodes(d,key);
     r.decoder=QString::fromLatin1(LibRaw::version())+" · "+decoder.unpack_function_name();
     if(d.other.iso_speed>0 && d.other.iso_speed<1.e8f)r.iso=qRound(d.other.iso_speed);
     if(d.other.shutter>0 && std::isfinite(d.other.shutter))r.shutter=d.other.shutter;
@@ -325,7 +363,6 @@ std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root
         s.raw_width==s.width+16 && s.left_margin==0 && s.top_margin==0 && s.height==s.raw_height;
     const int width=dxoTrim?s.raw_width:s.width;
     r.sensorSize={width,s.height};r.orientation=s.flip;
-    if(s.flip!=0 && s.flip!=3 && s.flip!=5 && s.flip!=6)fail("Unsupported camera orientation.");
     const auto &c=s.raw_inset_crops[0];
     r.crop={0,0,width,s.height};
     if(c.cwidth && c.cheight && c.cleft!=65535 && c.ctop!=65535) {

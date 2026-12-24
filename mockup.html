@@ -129,7 +129,6 @@ button.wordmark:hover:not(:disabled){background:transparent}
 button.setting:hover:not(:disabled),.setting:focus-visible{background:none;color:var(--accent);text-decoration:underline dotted;text-underline-offset:4px}
 .slider .setting{touch-action:pan-y}
 .slider .setting:active{cursor:ew-resize}
-.profileRow{padding:12px var(--gutter);border-bottom:1px solid var(--line)}
 details{border-bottom:1px solid var(--line)}
 summary{display:flex;align-items:center;gap:8px;list-style:none;color:#bec1c9;padding:0 var(--gutter);min-height:calc(var(--unit) + 13px)}
 .section-name{font-size:11.5px;font-weight:620;letter-spacing:.065em;text-transform:uppercase;white-space:nowrap}
@@ -237,9 +236,9 @@ dialog p:first-child{margin:0}
 dialog small{color:var(--dim);font-size:11px}
 .noFilm #strip{display:none}
 .noFilm{--strip:0px}
-@media(min-height:945px){:root{--unit:34px;--gutter:19px}.profileRow{padding-block:15px}.group{padding-bottom:16px}.setting,.row label{font-size:12.5px}}
-@media(max-height:835px){:root{--unit:28px;--head:51px;--subhead:42px}.group{padding-bottom:9px}.profileRow{padding-block:10px}#swatches button span{width:min(100%,37px)}}
-@media(max-height:760px){:root{--unit:26px;--head:48px;--subhead:39px}#swatches{padding-top:8px}.profileRow{padding-block:6px}#swatches button span{width:min(100%,32px)}}
+@media(min-height:945px){:root{--unit:34px;--gutter:19px}.group{padding-bottom:16px}.setting,.row label{font-size:12.5px}}
+@media(max-height:835px){:root{--unit:28px;--head:51px;--subhead:42px}.group{padding-bottom:9px}#swatches button span{width:min(100%,37px)}}
+@media(max-height:760px){:root{--unit:26px;--head:48px;--subhead:39px}#swatches{padding-top:8px}#swatches button span{width:min(100%,32px)}}
 @media(max-width:1240px){:root{--right:310px;--gutter:13px}.small button{padding:0 7px}.viewer-foot{padding:0 8px}.mainbar{padding:0 12px}.slider{gap:8px}.row{grid-template-columns:32% 1fr}}
 @media(max-width:1080px){:root{--right:298px;--gutter:11px}.rule{margin-inline:6px}.mainbar{gap:6px}.display-target span,#index{display:none}.viewer-foot .line{gap:1px}.zoom button{padding:0 4px}.setting,.row label{font-size:11.5px}}
 @media(max-width:960px){
@@ -421,9 +420,6 @@ dialog small{color:var(--dim);font-size:11px}
    </div>
    <div id="controls">
     <section id="developControls">
-     <div class="row profileRow"><button class="setting" data-help="profile" id="name-profile">Camera profile</button><div class="pick box"><select id="profile" aria-labelledby="name-profile">
-       <option>Nikon Z f</option><option>Nikon D3500</option><option>Leica M9</option><option>Olympus Stylus 1</option><option>Olympus XZ-2</option>
-     </select></div></div>
      <details open id="rawPanel">
       <summary><span class="section-name">Conversion Settings</span><button class="icon section-help" data-help="conversion" data-icon="help" title="About Conversion Settings"></button><button class="icon" id="sampler" data-icon="pipette" title="Sample white balance from a neutral patch (W)"></button><button class="icon reset" data-reset="raw" data-icon="reset" title="Reset conversion settings"></button></summary>
       <div class="group">
@@ -531,7 +527,7 @@ const defaults=Object.fromEntries(fields.map(([key,,,,,val])=>[key,val]));
 function identityCurve(){return [[0,0],[1,1]]}
 const gradingSections=['cat','tone','localTone','saturation','equalizer','autoCurve','curves'];
 const gradeDefaults=Object.fromEntries(gradingSections.map(id=>[id+'On',true]));
-function fresh(){return {...defaults,...gradeDefaults,autoCurve:'off',lamp:'Sun-50',profile:'Nikon Z f',recovery:'Conservative',wbMode:'shot',sampledGains:null,
+function fresh(){return {...defaults,...gradeDefaults,autoCurve:'off',lamp:'Sun-50',recovery:'Conservative',wbMode:'shot',sampledGains:null,
  locked:false,scene:Array.from({length:4},identityCurve),display:Array.from({length:4},identityCurve)}}
 const resetKeys={raw:['lamp','wbMode','sampledGains','locked','cct','rawTint','place','recovery'],cat:['temp','tint'],autoCurve:['autoCurve'],curves:['scene','display'],...Object.fromEntries(["tone","shadow","highlight","saturation","equalizer"].map(k=>[k,sliderSpecs[k].map(a=>a[0])]))};
 resetKeys.localTone=[...resetKeys.shadow,...resetKeys.highlight];
@@ -567,7 +563,7 @@ function resetPart(section){
     resetKeys[section].forEach(k=>s[k]=base[k]);
     if(gradingSections.includes(section))s[section+'On']=true;
    }
-   else{s=gallery[index].settings={...base,profile:s.profile};curveIndex=null}
+   else{s=gallery[index].settings=base;curveIndex=null}
  });
  setPicker(false);
 }
@@ -677,7 +673,7 @@ function initSliders(){
 function sync(){
  updateButtons('auto',s.autoCurve);
  $('wbMode').querySelector('[value=sampled]').hidden=!s.sampledGains;
- for(const k of ['profile','recovery','wbMode'])$(k).value=s[k];
+ for(const k of ['recovery','wbMode'])$(k).value=s[k];
  swatches();fields.forEach(a=>setSlider(a[0]));
  icon($('lock'),s.locked?'lock':'unlock',s.locked?'Unlock scene light':'Lock scene light');press($('lock'),s.locked);
  for(const id of gradingSections){
@@ -1022,9 +1018,9 @@ function showInfo(){
  <dt>Original size</dt><dd>${p.w} × ${p.h}</dd>
  <dt>Preview renderer</dt><dd>Browser · rendered preview</dd>
  <dt>Preview size</dt><dd>${pxW} × ${pxH}</dd>
- <dt>Profile choice</dt><dd>${s.profile}</dd><dt>Scene light</dt><dd>${l.id}</dd><dt>White balance</dt><dd>${$('wbMode').selectedOptions[0].textContent}</dd>
+ <dt>Scene light</dt><dd>${l.id}</dd><dt>White balance</dt><dd>${$('wbMode').selectedOptions[0].textContent}</dd>
  <dt>Display target</dt><dd>${$('target').selectedOptions[0].textContent}</dd></dl><h2>Interface prototype</h2>
- <p>${p.local?'Using a browser-decoded image.':'Reference preview rendered with OpenDRT 1.1.0 from the Trichromate test collection.'} Controls simulate editing on a rendered preview. Camera profiles are illustrative. Scene scopes approximate linear light from the preview.</p>`;
+ <p>${p.local?'Using a browser-decoded image.':'Reference preview rendered with OpenDRT 1.1.0 from the Trichromate test collection.'} Controls simulate editing on a rendered preview. Scene scopes approximate linear light from the preview.</p>`;
 }
 
 
@@ -1334,7 +1330,7 @@ function pasteEdits(){
  if(!clipboard)return;
  for(const i of multi){
   const g=gallery[i],before=JSON.stringify(g.settings);
-  const copy={...JSON.parse(clipboard),profile:g.settings.profile};
+  const copy=JSON.parse(clipboard);
   if(before===JSON.stringify(copy))continue;
   g.past.push(before);if(g.past.length>60)g.past.shift();
   g.future=[];g.settings=copy;
@@ -1550,10 +1546,6 @@ function showExport(){
 // Each help entry uses the same key as its control. Ranges come from sliderSpecs.
 const settingHelp={
  autoCurve:{"title": "Auto curves", "text": "Choose one correction. Click it again to switch off. Both analyze the whole image in the selected display space before your manual Display curve.", "options": {"Per Channel Contrast": "Set the black and white points of each RGB channel independently, trimming 0.1% from each end. This can change the color balance.", "Find Dark/Light Colors": "Average the RGB values of the darkest and lightest 0.1% of pixels by display brightness. Use those two colors as black and white."}, "note": "The switch bypasses Auto Curves and remembers your mode. Manual curves remain independent. Enabling it recalculates the correction for the current image."},
- profile:{
-  text:'Choose the camera that captured the image. Its profile describes how the sensor responds to color under different lights.',
-  note:"This preview saves your selection in the recipe. It uses an already rendered photograph, so switching profiles leaves the pixels unchanged."
- },
  conversion:{"title":"Conversion Settings","text":"Scene light selects a profile transform. Choose white balance separately. Press W and click an evenly lit, unclipped gray patch to sample RGB gains.","select":"wbMode","options":{"As shot":"Keep the input’s recorded balance.","Sampled":"Use the last neutral you picked, even when changing Scene light.","Follow source":"Link white balance to the selected light."},"note":"The lock holds Scene light fixed. Post-conversion CAT keeps its own creative adjustments."},
  family:{
   text:'Choose the light falling on the subject. Click a swatch to select a source, then click the Kelvin readout to inspect its spectrum.',
@@ -1649,7 +1641,6 @@ function showSettingHelp(button){
  let content='<p>'+help.text+'</p>';
  if(help.detail)content+='<p>'+help.detail+'</p>';
  if(named[key])content+=settingRange(key);
- if(key==='profile')content+='<p><strong>Available cameras</strong><br>'+Array.from($('profile').options,o=>safe(o.text)).join(' · ')+'</p>';
  if(help.options){
   const current=help.select?$(help.select).selectedOptions[0].text:null;
   const lines=Object.entries(help.options).map(([name,desc])=>
@@ -1702,10 +1693,9 @@ function bindControls(){
  buttons('channel',v=>{channel=+v;curveIndex=null;updateButtons('channel',v);drawCurve()});
  $('family').innerHTML=families.map(f=>`<option>${f}</option>`).join('');
  $('family').onchange=e=>selectFamily(e.target.value);
- for(const id of ['profile','recovery','wbMode'])$(id).onchange=()=>{
+ for(const id of ['recovery','wbMode'])$(id).onchange=()=>{
   const v=$(id).value;
   setPicker(false);change(()=>s[id]=v);
-  if(id==='profile')toast(v+' · profile choice saved to recipe');
  };
  $('target').onchange=()=>{
   target=+$('target').value;loadPhoto(index,true);
