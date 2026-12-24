@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Canon EOS R5 Mark I
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.17.1) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.17.2) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Origin skips subfolders and loads matching edit sidecars. One progress dialog covers the batch. The first readable photo opens in the viewer. Origin loads the other previews in parallel and preserves file order. Embedded JPEG and RGB previews, including Leica M9 thumbnails, appear while Origin develops the visible edits. Processing and export always use the original RAW.
 
@@ -18,7 +18,7 @@ If some RAWs are unsupported or unreadable, hover over the **Skipped** count in 
 
 The image toolbar shows the camera model, shutter speed, aperture and ISO when recorded. At narrow widths they move under the filename within the same bar. The scope panel uses 85% of the sidebar width as its height. Histogram and waveform keep their full width.
 
-The active thumbnail follows the edited whole image even while zoomed or holding Compare. After a paste, each selected photo is developed from its own source. Visible photos update first. Large selections can take a little time to finish in the background.
+The active thumbnail follows the edited whole image even while zoomed or holding Compare. Up to four background workers refresh the filmstrip. After a paste, each selected photo is developed from its own source. Visible photos get priority as you scroll, and the rest of the selection finishes in the background. Hiding the filmstrip pauses new work until you show it again.
 
 | Shortcut | Action |
 |---|---|

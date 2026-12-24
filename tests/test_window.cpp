@@ -743,6 +743,59 @@ private slots:
         w.reset();
     }
 
+    void pasteAcrossFilmstrip() {
+        QTemporaryDir dir;
+        constexpr int count=16;
+        auto source=[&](int n){return dir.filePath(QString("%1.dng").arg(n,2,10,QChar('0')));};
+        for(int i=0;i<count;++i)QVERIFY(makeDng(source(i),6500,true));
+        w=std::make_unique<Window>();w->resize(1000,710);w->show();
+        w->openFolder(dir.path());QTRY_VERIFY(w->ready());
+        auto center=[&](int n){
+            auto image=btn("thumb"+QString::number(n))->grab().toImage();
+            return image.pixel(image.width()/2,image.height()/2);
+        };
+        const auto original=center(0);
+        QTRY_COMPARE(center(2),original);
+        QVERIFY(center(count-1)!=original); // still the offscreen embedded RGB preview
+
+        // Coalesce two pastes while hidden, then exhaust several batches,
+        // with one failed source in the middle and a changed output space.
+        btn("film")->click();
+        QTest::keyClick(w.get(),Qt::Key_A,Qt::ControlModifier);
+        auto paste=[&](double ev){
+            num("ev")->setValue(ev);
+            QTest::keyClick(w.get(),Qt::Key_C,Qt::ControlModifier);
+            QTest::keyClick(w.get(),Qt::Key_V,Qt::ControlModifier);
+        };
+        paste(1.5);paste(-1.);
+        auto *output=item<QComboBox>("output");
+        const int previous=output->currentIndex();
+        output->setCurrentIndex(1-previous);
+        QTRY_VERIFY(w->ready());
+        const auto latest=center(0);
+        QVERIFY(latest!=original);
+        QCOMPARE(center(2),original);
+        QTRY_VERIFY(QFileInfo::exists(source(7)+".origin.json"));
+        QVERIFY(QFile::rename(source(7),source(7)+".moved"));
+        btn("film")->click();
+        for(int i=1;i<count;++i) {
+            if(i==7)QTRY_VERIFY(btn("thumb7")->toolTip().contains("Could not refresh"));
+            else QTRY_COMPARE(center(i),latest);
+        }
+        QVERIFY(QFile::rename(source(7)+".moved",source(7)));
+        output->setCurrentIndex(previous);
+        QTRY_VERIFY(w->ready());
+        btn("thumb15")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(num("ev")->value(),-1.);
+        btn("undo")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(num("ev")->value(),1.5);
+        QVERIFY(center(15)!=latest);
+        btn("undo")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(num("ev")->value(),0.);
+        QCOMPARE(center(15),original);
+        w.reset();
+    }
+
     void pasteThenDragAndNavigate() {
         QTemporaryDir dir;
         for(int i=0;i<3;++i)QVERIFY(makeDng(dir.filePath(QString::number(i)+".dng")));
@@ -1455,8 +1508,17 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QVERIFY(brightness(0)>baseline+10);
         QTRY_VERIFY_WITH_TIMEOUT(aligned(),15000);
-        // Supersede the next grade while a destination may still be rendering.
-        paste(.6);QTest::qWait(150);paste(-1.8);
+        // Supersede a live batch, with both destinations in flight on multicore hosts.
+        auto running=[&]{
+            int count=0;
+            for(auto *job:w->findChildren<QFutureWatcherBase *>(Qt::FindDirectChildrenOnly))
+                count+=job->isRunning();
+            return count;
+        };
+        const int expected=QThread::idealThreadCount()>2?2:1;
+        paste(.6);
+        QVERIFY(QTest::qWaitFor([&]{return running()>=expected;},5000));
+        paste(-1.8);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QVERIFY(brightness(0)<baseline-10);
         QTRY_VERIFY_WITH_TIMEOUT(aligned(),15000);
@@ -1466,6 +1528,18 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(num("ev")->value(),-1.8);
         QTRY_VERIFY_WITH_TIMEOUT(aligned(),15000);
+
+        // Replace the folder while the same row numbers are rendering.
+        QTemporaryDir other;
+        for(int i=0;i<3;++i)QVERIFY(makeDng(other.filePath(QString::number(i)+".dng")));
+        QTest::keyClick(w.get(),Qt::Key_A,Qt::ControlModifier);
+        paste(2.);
+        QVERIFY(QTest::qWaitFor([&]{return running()>=expected;},5000));
+        w->openFolder(other.path());
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QTRY_VERIFY_WITH_TIMEOUT(w->findChildren<QFutureWatcherBase *>(Qt::FindDirectChildrenOnly).isEmpty(),15000);
+        QVERIFY(aligned());
+        QCOMPARE(num("ev")->value(),0.);
         w.reset();
     }
 

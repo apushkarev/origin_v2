@@ -425,6 +425,11 @@ int main(int argc,char **argv) {
             require(r->calibrated && r->clipped==0 && r->underBlack>0 &&
                 r->size()==QSize(6000,4000) && e.lamp=="Sun-50","DSC_9435 calibration failed");
             printf("%s %s  M13 %.10f, below black %d, clipped %d\n",qPrintable(r->format),qPrintable(r->decoder),r->scale,r->underBlack,r->clipped);
+            // A background render must still identify the chart by its bytes
+            // and verify the sensor samples before using the measured scale.
+            const auto strip=RawPhoto::filmstripPreview(r->path,Framing::Camera,e,e,data,0);
+            require(!strip.isNull() && strip==r->render(e,data,0,false,RenderMode::Preview).screen,
+                    "Calibrated filmstrip preview differs from development");
             if(r->format=="DNG") {
                 auto clean=r->render(e,data,0,false);
                 e.recovery="Guided";

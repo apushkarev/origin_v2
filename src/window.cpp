@@ -269,10 +269,14 @@ Window::Window(bool gallery) {
     });
     connect(inspector,&Inspector::beginEdit,this,[this]{++dragSerial;grouping=true;grouped=false;});
     connect(inspector,&Inspector::endEdit,this,[this]{grouping=grouped=false;});
+    // Each job owns an unpacked RAW. Leave capacity for the active preview
+    // and limit the number of large sensor buffers held at once.
+    const int cores=QThread::idealThreadCount();
+    thumbPool.setMaxThreadCount(cores<=2?1:std::clamp(cores/3,2,4));
+    thumbPool.setThreadPriority(QThread::LowPriority);
     thumbTimer.setSingleShot(true);
     thumbTimer.setInterval(65);
-    connect(&thumbTimer,&QTimer::timeout,this,&Window::refreshThumbnail);
-    connect(&thumbWatcher,&QFutureWatcher<QImage>::finished,this,&Window::finishThumbnail);
+    connect(&thumbTimer,&QTimer::timeout,this,&Window::refreshThumbnails);
     connect(strip->horizontalScrollBar(),&QScrollBar::valueChanged,this,&Window::scheduleThumbnails);
     connect(strip->horizontalScrollBar(),&QScrollBar::rangeChanged,this,&Window::scheduleThumbnails);
     connect(&watcher,&QFutureWatcher<RenderResult>::finished,this,[this]{
@@ -571,61 +575,63 @@ void Window::queueThumbnail(int n,bool edited) {
 }
 
 void Window::scheduleThumbnails() {
-    if(thumbIndex<0 && !thumbTimer.isActive())thumbTimer.start();
+    if(runningThumbs.size()<thumbPool.maxThreadCount() && !thumbTimer.isActive())thumbTimer.start();
 }
 
-void Window::refreshThumbnail() {
-    if(thumbIndex>=0 || index<0 || !film->isVisible() || rendering)return;
-    // Give visible pastes first priority. Work through the rest of the
-    // paste even outside the viewport. Other placeholders can wait for scroll.
+void Window::refreshThumbnails() {
+    if(index<0 || !film->isVisible() || rendering)return;
+    // Leave pending requests on the photos. Recheck visibility and use the
+    // latest edit when a worker frees up, even during a long multi-photo paste.
     const QRect visible=strip->viewport()->rect().translated(-strip->widget()->pos());
-    int priority=0;
-    for(int n=0;n<photos.size();++n) {
-        const auto &p=photos.at(n);
-        if(n==index || !p.thumbRequest)continue;
-        const int score=(visible.intersects(p.thumb->geometry())?2:0)+int(p.refreshOffscreen);
-        if(score>priority) {priority=score;thumbIndex=n;}
-        if(score==3)break;
+    while(runningThumbs.size()<thumbPool.maxThreadCount()) {
+        int best=-1,priority=0;
+        for(int n=0;n<photos.size();++n) {
+            const auto &p=photos.at(n);
+            if(n==index || !p.thumbRequest || runningThumbs.contains(n))continue;
+            const int score=(visible.intersects(p.thumb->geometry())?2:0)+int(p.refreshOffscreen);
+            if(score>priority) {priority=score;best=n;}
+            if(score==3)break;
+        }
+        if(best<0)return;
+        if(importing || QApplication::activeModalWidget()) {scheduleThumbnails();return;}
+        startThumbnail(best);
     }
-    if(thumbIndex<0)return;
-    if(importing || QApplication::activeModalWidget()) {
-        thumbIndex=-1;
-        scheduleThumbnails();
-        return;
-    }
-    const auto &p=photos.at(thumbIndex);
-    thumbTicket=p.thumbRequest;
-    // Process one independent source at a time. Never take the active RAW's
-    // caches or use the copied photo's pixels, WB or Auto Curves endpoints.
-    thumbWatcher.setFuture(QtConcurrent::run([path=p.paths[p.sample()?target:0],example=p.sample(),
+}
+
+void Window::startThumbnail(int n) {
+    const auto &p=photos.at(n);
+    runningThumbs.insert(n);
+    auto *job=new QFutureWatcher<QImage>(this);
+    connect(job,&QFutureWatcher<QImage>::finished,this,[this,n,job,ticket=p.thumbRequest]{
+        runningThumbs.remove(n);
+        job->deleteLater();
+        // A replacement folder can reuse the same index. Edits, undo and
+        // output-space changes also replace the ticket. The viewer owns its row.
+        if(n<photos.size() && n!=index && photos.at(n).thumbRequest==ticket) {
+            auto &photo=photos[n];
+            const auto image=job->result();
+            if(!image.isNull()) {
+                photo.thumb->setPreview(image);
+                photo.thumb->setToolTip(photo.title+"\n"+photo.name);
+            } else photo.thumb->setToolTip(photo.name+"\nCould not refresh preview. Reopen the source.");
+            photo.thumbRequest=0;
+            photo.refreshOffscreen=false;
+        }
+        refreshThumbnails();
+    });
+    // Workers only see snapshots. In particular, WB and Auto Curves are
+    // resolved independently from each destination's own sensor samples.
+    job->setFuture(QtConcurrent::run(&thumbPool,[path=p.paths[p.sample()?target:0],example=p.sample(),
             crop=p.framing,grade=p.edit,base=p.base,catalog=allLights,space=target]() -> QImage {
         try {
             if(example)
                 return Thumbnail::prepare(origin::render(loadExample(path,space),catalog,grade,space).screen);
-            auto raw=RawPhoto::open(path,dataRoot(),crop);
-            if(raw->defaults(catalog)!=base)fail("Camera or profile changed.");
-            return Thumbnail::prepare(raw->render(grade,catalog,space,false,RenderMode::Preview).screen);
+            return Thumbnail::prepare(RawPhoto::filmstripPreview(path,crop,base,grade,catalog,space));
         } catch(const std::exception &e) {
             qWarning()<<"Filmstrip preview failed for"<<path<<e.what();
             return {};
         }
     }));
-}
-
-void Window::finishThumbnail() {
-    const int n=std::exchange(thumbIndex,-1);
-    // Tickets are unique across folder changes as well as edits and regrades.
-    if(n>=0 && n<photos.size() && n!=index && photos[n].thumbRequest==thumbTicket) {
-        auto &p=photos[n];
-        const auto image=thumbWatcher.result();
-        if(!image.isNull()) {
-            p.thumb->setPreview(image);
-            p.thumb->setToolTip(p.title+"\n"+p.name);
-        }
-        else p.thumb->setToolTip(p.name+"\nCould not refresh preview. Reopen the source.");
-        p.thumbRequest=0;p.refreshOffscreen=false;
-    }
-    scheduleThumbnails();
 }
 
 void Window::addPhoto(Photo photo,const QImage &image,bool placeholder) {

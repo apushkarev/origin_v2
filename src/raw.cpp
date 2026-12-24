@@ -320,17 +320,18 @@ QImage RawPhoto::thumbnail(const QString &path,Edit &base,QStringList &lights,QS
     return thumb.transformed(QTransform().rotate(flip==6?90:flip==5?-90:flip==3?180:0));
 }
 
-std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root,Framing framing) {
-    if(!accepts(file))fail("Open a CR3, ORF, NEF or DNG file.");
+namespace {
+enum class DecodeFor { Photo, Filmstrip };
+
+std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Framing framing,DecodeFor purpose) {
+    if(!RawPhoto::accepts(file))fail("Open a CR3, ORF, NEF or DNG file.");
     auto result=std::make_shared<RawPhoto>();
     auto &r=*result;
     QFile src(file);
     if(!src.open(QIODevice::ReadOnly) || src.size()<=0 || src.size()>512ll*1024*1024)
         fail("Cannot read RAW input or it exceeds 512 MB.");
     r.path=QFileInfo(file).absoluteFilePath();
-    // Decode the exact bytes that identify the calibration, independent of filename.
     auto bytes=src.readAll();
-    r.digest=sha256(bytes);
     // LibRaw's large embedded tables exceed the default macOS Qt worker stack.
     auto decoderOwner=std::make_unique<LibRaw>();
     auto &decoder=*decoderOwner;
@@ -347,6 +348,10 @@ std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root
     const bool stylus=key=="olympus-stylus-1";
     r.linear=linearDng(id);
     checkHeader(d,key);
+    // Disposable strip renders never export metadata. The D3500 calibration
+    // still needs the exact input hash, and a matched capture needs both hashes.
+    const bool referenceCamera=key=="nikon-d3500";
+    if(purpose==DecodeFor::Photo || referenceCamera)r.digest=sha256(bytes);
     r.format=r.linear?"Linear DNG":id.dng_version?"DNG":brand=="CANON"?"CR3":olympus(id)?"ORF":"NEF";
     check(decoder.unpack()); // Unpack and linearize. Never run LibRaw's integer WB or RGB processing.
     const auto &color=d.color;
@@ -444,7 +449,10 @@ std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root
             }
         }
     }
-    r.sensorDigest=sha256(QByteArray::fromRawData(reinterpret_cast<const char *>(r.pixels.data()),r.pixels.size()*2));
+    auto sensorHash=[&]{
+        return sha256(QByteArray::fromRawData(reinterpret_cast<const char *>(r.pixels.data()),r.pixels.size()*2));
+    };
+    if(purpose==DecodeFor::Photo)r.sensorDigest=sensorHash();
     r.matrixCamera=matrixName(id);
     r.profile=library(root,d);
     if(!r.profile) {
@@ -465,12 +473,13 @@ std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root
         return result;
     }
     r.scale=2;
-    if(key!="nikon-d3500" || !r.profile->anchors.contains("Honeycomb-4690"))return result;
+    if(!referenceCamera || !r.profile->anchors.contains("Honeycomb-4690"))return result;
     QFile calibration(root+"/d3500-reference.json");
     if(!calibration.open(QIODevice::ReadOnly))fail("Missing D3500 calibration.");
     auto ref=QJsonDocument::fromJson(calibration.readAll()).object();
     auto entry=ref["captures"].toObject()[r.digest].toObject();
     if(!entry.isEmpty()) {
+        if(purpose==DecodeFor::Filmstrip)r.sensorDigest=sensorHash();
         if(entry["sensor_sha256"]!=r.sensorDigest || entry["black"].toArray()!=four(r.black)
            || entry["white"].toInt()!=r.white || entry["clipped"].toInt()!=r.clipped)
             fail("Decoder output differs from the calibrated reference. Check LibRaw and the input scale.");
@@ -486,6 +495,19 @@ std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root
     }
     if (!std::isfinite(r.scale) || r.scale<=0 || r.scale>32)fail("Invalid M13 calibration.");
     return result;
+}
+
+} // namespace
+
+std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root,Framing framing) {
+    return decodeRaw(file,root,framing,DecodeFor::Photo);
+}
+
+QImage RawPhoto::filmstripPreview(const QString &path,Framing framing,const Edit &base,
+                                  const Edit &grade,const Catalog &catalog,int target) {
+    auto raw=decodeRaw(path,dataRoot(),framing,DecodeFor::Filmstrip);
+    if(raw->defaults(catalog)!=base)fail("Camera or profile changed.");
+    return raw->render(grade,catalog,target,false,RenderMode::Preview).screen;
 }
 
 QSize RawPhoto::size() const {return orientation>=5?crop.size().transposed():crop.size();}

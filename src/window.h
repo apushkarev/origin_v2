@@ -2,6 +2,7 @@
 
 #include "inspector.h"
 #include "raw.h"
+#include <QThreadPool>
 #include <optional>
 
 namespace origin {
@@ -94,13 +95,13 @@ private:
     QWidget *viewer();
     QWidget *filmstrip();
     QTimer thumbTimer;
-    QFutureWatcher<QImage> thumbWatcher;
-    int thumbIndex=-1;
-    quint64 thumbSerial=0,thumbTicket=0;
+    QThreadPool thumbPool;
+    QSet<int> runningThumbs;
+    quint64 thumbSerial=0;
     void queueThumbnail(int n,bool edited);
     void scheduleThumbnails();
-    void refreshThumbnail();
-    void finishThumbnail();
+    void refreshThumbnails();
+    void startThumbnail(int n);
     void addPhoto(Photo photo,const QImage &img,bool placeholder);
     void importPhotos(const QStringList &paths,bool replace,bool silent=false);
     void loadDirectory(const QString &path,bool silent);

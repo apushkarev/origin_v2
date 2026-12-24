@@ -16,6 +16,8 @@ struct RawPhoto {
     static bool accepts(const QString &path);
     static QString fileFilter();
     static QImage thumbnail(const QString &path,Edit &base,QStringList &lights,QString &matrixCamera);
+    static QImage filmstripPreview(const QString &path,Framing framing,const Edit &base,
+                                   const Edit &grade,const Catalog &catalog,int target);
     bool matrixOnly() const {return profile->anchors.isEmpty();}
     // Exact name written by the matrix fallback, for reading its earlier edits.
     QString matrixCamera;
