@@ -15,6 +15,12 @@
 
 namespace origin {
 namespace {
+// Each independent photo needs a decoded sensor buffer and render scratch.
+int photoWorkers() {
+    const int cores=QThread::idealThreadCount();
+    return cores<=2?1:std::clamp(cores/3,2,4);
+}
+
 // The modal operation owns its captures until the worker is finished. Widget
 // state changes only on the GUI thread, including error and cancellation paths.
 QString fileJob(QWidget *parent,const QString &label,std::function<void()> task,
@@ -25,13 +31,14 @@ QString fileJob(QWidget *parent,const QString &label,std::function<void()> task,
     progress.setMinimumDuration(300);
     if(completed && total>1)progress.setRange(0,total);
     progress.setAutoClose(false);
+    progress.setAutoReset(false);
     progress.setValue(0);
     QTimer poll;
     if(completed && total>1) {
         auto update=[&progress,completed,total,label]{
             const int done=completed->load();
-            progress.setLabelText(label+QString("   %1 of %2").arg(std::min(done+1,total)).arg(total));
-            progress.setValue(std::min(done,total-1));
+            progress.setLabelText(label+QString("   %1 of %2").arg(done).arg(total));
+            progress.setValue(done);
         };
         update();
         QObject::connect(&poll,&QTimer::timeout,&progress,update);
@@ -271,8 +278,7 @@ Window::Window(bool gallery) {
     connect(inspector,&Inspector::endEdit,this,[this]{grouping=grouped=false;});
     // Each job owns an unpacked RAW. Leave capacity for the active preview
     // and limit the number of large sensor buffers held at once.
-    const int cores=QThread::idealThreadCount();
-    thumbPool.setMaxThreadCount(cores<=2?1:std::clamp(cores/3,2,4));
+    thumbPool.setMaxThreadCount(photoWorkers());
     thumbPool.setThreadPriority(QThread::LowPriority);
     thumbTimer.setSingleShot(true);
     thumbTimer.setInterval(65);
@@ -1364,34 +1370,56 @@ QString Window::exportFiles(const QList<int> &order,const QString &dest,const Ex
         Framing framing;
         bool example;
         std::shared_ptr<RawPhoto> loaded;
+        QString file,error;
     };
-    QList<Item> jobs;
+    std::vector<Item> jobs;
+    jobs.reserve(order.size());
     for(int n:order) {
         const auto &p=photos[n];
-        jobs.append(Item{p.name,p.paths[p.sample()?space:0],p.edit,p.base,p.framing,p.sample(),p.raw});
+        jobs.push_back({p.name,p.paths[p.sample()?space:0],p.edit,p.base,p.framing,p.sample(),p.raw});
     }
     std::atomic_int done=0;
-    // Snapshot edits before starting. Only the current RAW is held by the
-    // window. Release every other full-resolution image before opening the next.
-    return fileJob(parent,"Exporting",[jobs,options,batch,dest,space,catalog=allLights,&done]{
-        QStringList failures;
-        for(const auto &job:jobs) {
-            try {
-                const auto file=batch?nextExportPath(dest,job.name,options):dest;
-                if(job.example)saveExample(job.path,job.name,job.edit,catalog,space,file,options);
-                else {
-                    const auto raw=job.loaded?job.loaded:RawPhoto::open(job.path,dataRoot(),job.framing);
-                    if(raw->framing!=job.framing || raw->defaults(catalog)!=job.base)
-                        fail("Source or camera profile changed. Reopen the folder.");
-                    raw->exportImage(file,job.edit,catalog,space,options);
-                }
-            } catch(const std::exception &ex) {
-                failures<<job.name+" — "+QString::fromUtf8(ex.what());
-            }
-            ++done;
+    return fileJob(parent,"Exporting",[&jobs,options,batch,dest,space,catalog=allLights,&done]{
+        // Assign suffixes in filmstrip order, even if the second photo with
+        // the same basename finishes first. No worker mutates this name set.
+        QSet<QString> reserved;
+        for(auto &job:jobs) {
+            try {job.file=batch?nextExportPath(dest,job.name,options,&reserved):dest;}
+            catch(const std::exception &ex) {job.error=QString::fromUtf8(ex.what());}
         }
+        auto saveOne=[&](Item &job) {
+            try {
+                if(job.error.isEmpty()) {
+                    if(batch && !exportPathAvailable(job.file,options))
+                        fail("The destination is now in use.");
+                    if(job.example)saveExample(job.path,job.name,job.edit,catalog,space,job.file,options);
+                    else {
+                        const auto raw=job.loaded?job.loaded:RawPhoto::open(job.path,dataRoot(),job.framing);
+                        if(raw->framing!=job.framing || raw->defaults(catalog)!=job.base)
+                            fail("Source or camera profile changed. Reopen the folder.");
+                        raw->exportImage(job.file,job.edit,catalog,space,options);
+                    }
+                }
+            } catch(const std::exception &ex) {job.error=QString::fromUtf8(ex.what());}
+            ++done;
+        };
+        if(!batch)saveOne(jobs.front());
+        else {
+            // CPU development and JPEG XL already parallelize within each photo.
+            int limit=std::min(2,photoWorkers());
+#ifdef Q_OS_MACOS
+            if(options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU") && options.format!=FileFormat::Jxl)
+                limit=photoWorkers();
+#endif
+            QThreadPool pool;
+            pool.setMaxThreadCount(limit);
+            QtConcurrent::blockingMap(&pool,jobs.begin(),jobs.end(),saveOne);
+        }
+        QStringList failures;
+        for(const auto &job:jobs)
+            if(!job.error.isEmpty())failures<<job.name+" — "+job.error;
         if(!failures.isEmpty()) {
-            auto count=QString("%1 of %2 exported.\n\n").arg(jobs.size()-failures.size()).arg(jobs.size());
+            auto count=QString("%1 of %2 exported.\n\n").arg(qsizetype(jobs.size())-failures.size()).arg(jobs.size());
             fail((batch?count:QString())+failures.mid(0,8).join("\n"));
         }
     },&done,jobs.size());

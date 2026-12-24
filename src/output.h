@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QJsonObject>
 #include <QSize>
+#include <QSet>
 #include <span>
 
 namespace origin {
@@ -28,7 +29,9 @@ struct ExportOptions {
     void validate() const;
 };
 
-QString nextExportPath(const QString &folder,const QString &source,const ExportOptions &options);
+bool exportPathAvailable(const QString &path,const ExportOptions &options);
+QString nextExportPath(const QString &folder,const QString &source,const ExportOptions &options,
+                       QSet<QString> *reserved=nullptr);
 void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int target,
                const QByteArray &pixels,QJsonObject &record);
 void encodeDng(const QString &file,QSize size,std::span<const ScenePixel> xyz,QJsonObject &record);

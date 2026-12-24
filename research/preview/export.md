@@ -2,7 +2,9 @@
 
 ## What goes into each file
 
-[Export](../../README.md#export) snapshots each selected file's edit and framing. The dimensions come from the upright crop in source pixels. The fit scale, pan rectangle and preview resolution have no bearing on output. For a DNG, choose **Full DNG** to retain the whole available raster. Batch export works in filmstrip order and checks for existing images and source sidecars. RGB exports also check the destination of their edit record.
+[Export](../../README.md#export) snapshots each selected file's edit and framing. The dimensions come from the upright crop in source pixels. The fit scale, pan rectangle and preview resolution have no bearing on output. For a DNG, choose **Full DNG** to retain the whole available raster. [Batch export](../../src/window.cpp) assigns names in filmstrip order before starting parallel work. It checks for existing images and source sidecars. RGB exports also check the destination of their edit record. A case-folded, normalized set reserves names across the selection, including files that have yet to be written.
+
+Each worker opens its own RAW or reuses the active photo, processes full-width strips, encodes the file and writes any associated record. The pool limits concurrency to four jobs on Metal and two for JPEG XL or explicit CPU rendering, with lower limits on smaller processors. Completed jobs increment a shared counter. Errors stay with their source and appear together in filmstrip order.
 
 The [renderer](../../src/develop.cpp) requests full-width strips of at least 512 rows, except at the end of a frame. Each strip reads extra rows for the two guided passes and the equalizer. The pyramid starts on a common grid so the join has the same filter support as the interior. Metal runs reconstruction, camera conversion and the applicable grade. The [output kernel](../../src/preview_kernel.h) quantizes directly from floating point before monitor color management. If Metal fails, Origin retries the image on CPU. The RGB export record and command-line report identify the renderer that finished the job.
 

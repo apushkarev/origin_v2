@@ -61,14 +61,25 @@ void ExportOptions::validate() const {
     }
 }
 
-QString nextExportPath(const QString &folder,const QString &source,const ExportOptions &options) {
+bool exportPathAvailable(const QString &path,const ExportOptions &options) {
+    auto taken=[](const QString &name){QFileInfo f(name);return f.exists() || f.isSymLink();};
+    return !taken(path) && !taken(path+".origin.json") &&
+           (options.format==FileFormat::Dng || !taken(path+".edits.json"));
+}
+
+QString nextExportPath(const QString &folder,const QString &source,const ExportOptions &options,
+                       QSet<QString> *reserved) {
     const QString base=QDir(folder).filePath(QFileInfo(source).completeBaseName()+"-origin");
     const auto suffix=options.suffix();
-    auto taken=[](const QString &name){QFileInfo f(name);return f.exists() || f.isSymLink();};
     for(int i=1;i<1000000;++i) {
         QString path=base+(i==1?QString():QString("-%1").arg(i))+suffix;
-        if(taken(path) || taken(path+".origin.json"))continue;
-        if(options.format==FileFormat::Dng || !taken(path+".edits.json"))return path;
+        // Batch destinations can alias on a case-insensitive or normalizing volume
+        // before any worker has created a file.
+        const auto key=path.normalized(QString::NormalizationForm_C).toCaseFolded();
+        if(reserved && reserved->contains(key))continue;
+        if(!exportPathAvailable(path,options))continue;
+        if(reserved)reserved->insert(key);
+        return path;
     }
     fail("Choose a different destination folder.");
 }

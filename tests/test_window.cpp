@@ -1073,6 +1073,67 @@ private slots:
         QCOMPARE(decoded->size(),QSize(160,100));
     }
 
+    void batchExportFailuresAndNames() {
+        QTemporaryDir src,out;
+        QStringList paths;
+        // Equal basenames, distinct pixels and two sources lost after import.
+        for(int i=0;i<8;++i) {
+            auto folder=src.filePath(QString::number(i));
+            QVERIFY(QDir().mkdir(folder));
+            const auto name=i==1?"lost-b.dng":i==5?"lost-a.dng":"take.dng";
+            paths<<QDir(folder).filePath(name);
+            QVERIFY(makeDng(paths.back(),6000+1000*i,true));
+        }
+        Window editor;
+        editor.show();
+        editor.openFiles(paths);
+        QTRY_VERIFY(editor.ready());
+        editor.findChild<QPushButton *>("film")->click();
+        QTest::keyClick(&editor,Qt::Key_A,Qt::ControlModifier);
+        for(int i:{1,5})QVERIFY(QFile::rename(paths[i],paths[i]+".moved"));
+
+        const QStringList protectedFiles={"take-origin.jpg.origin.json","take-origin-2.jpg.edits.json"};
+        for(const auto &name:protectedFiles) {
+            QFile file(out.filePath(name));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write("keep"),4);
+        }
+        ExportOptions options;
+        options.format=FileFormat::Jpeg;
+        const auto error=editor.exportSelection(out.path(),options,0);
+        QVERIFY2(error.startsWith("6 of 8 exported."),qPrintable(error));
+        QVERIFY(error.contains("lost-b.dng") && error.indexOf("lost-b.dng")<error.indexOf("lost-a.dng"));
+        auto read=[](const QString &path) {
+            QFile f(path);
+            return f.open(QIODevice::ReadOnly)?f.readAll():QByteArray{};
+        };
+        for(const auto &name:protectedFiles)QCOMPARE(read(out.filePath(name)),QByteArray("keep"));
+        QCOMPARE(QDir(out.path()).entryList(QDir::Files).size(),14);
+        int number=3;
+        for(int i:{0,2,3,4,6,7}) {
+            const auto name=QString("take-origin-%1.jpg").arg(number++);
+            const auto photo=out.filePath(name);
+            QCOMPARE(QImage(photo).size(),QSize(160,100));
+            auto record=QJsonDocument::fromJson(read(photo+".edits.json")).object();
+            QCOMPARE(record["exportedImage"].toString(),name);
+            QCOMPARE(record["sourceSha256"].toString(),sha256(read(paths[i])));
+        }
+
+        // Reservations include case and Unicode aliases, even on a case-sensitive volume.
+        QSet<QString> reserved;
+        QCOMPARE(nextExportPath(out.path(),"Café.dng",options,&reserved),out.filePath("Café-origin.jpg"));
+        QCOMPARE(nextExportPath(out.path(),"CAFE\u0301.dng",options,&reserved),out.filePath("CAFE\u0301-origin-2.jpg"));
+
+        // A second batch can use the same folder and a different renderer.
+        for(int i:{1,5})QVERIFY(QFile::rename(paths[i]+".moved",paths[i]));
+        options.gpu=false;
+        QCOMPARE(editor.exportSelection(out.path(),options,0),QString());
+        QCOMPARE(QDir(out.path()).entryList(QDir::Files).size(),30);
+        const auto last=QJsonDocument::fromJson(read(out.filePath("take-origin-14.jpg.edits.json"))).object();
+        QCOMPARE(last["sourceSha256"].toString(),sha256(read(paths.last())));
+        QCOMPARE(last["renderer"].toString(),"CPU");
+    }
+
     void invalidSidecar_data() {
         QTest::addColumn<bool>("malformed");
         QTest::newRow("malformed JSON")<<true;

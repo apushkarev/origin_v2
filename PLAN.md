@@ -195,6 +195,8 @@ Keep this in camera space using original evidence, upstream of the nonlinear pro
 
 **Output in 0.9.1.** The toolbar and export dialog share a persistent RGB target. Tag the macOS window as Display P3 and convert only the presentation copy to this surface. Keep scope, clipping and export values in the selected space. Store the successful export folder, format, renderer and each format's compression settings. Leave Export available during preview work and snapshot the latest settings when the user saves.
 
+**Batch export in 0.17.3.** Reserve output names in filmstrip order and snapshot each selected photo’s settings and crop. Run independent full-resolution jobs in a bounded pool with up to four Metal jobs or two JPEG XL or CPU jobs at a time. Track completed jobs in one progress dialog. Report errors in source order after all jobs finish.
+
 **Metal export in 0.9.0.** Use the same reconstruction and floating-point profile as the viewer. Keep export strips independent from the preview and preserve full filter support. Use the [native output branch](research/preview/export.md) for quantization and encoding. Retain CPU reference export and fallback.
 
 **Preview in 0.5.0.** Keep the whole-photo Fit buffer for fallback and scopes, then develop the visible region on the selected zoom raster. Pan by copying the intersection and rendering exposed strips with a border for each local filter. Align the equalizer to global image coordinates. Keep CPU development as the reference. The [M3 Max study](research/preview/README.md) favors Guarded Guided as the first production Metal local-tone pass.
