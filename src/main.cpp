@@ -1,5 +1,6 @@
 #include "window.h"
 #include "raw.h"
+#include "hdr_kernel.h"
 #include <cstdio>
 
 namespace {
@@ -17,12 +18,18 @@ int develop(const QCommandLineParser &parser) {
             const auto ext=QFileInfo(out).suffix().toLower();
             if(ext=="jpg" || ext=="jpeg")o.format=F::Jpeg;
             else if(ext=="jxl")o.format=F::Jxl;
+            else if(ext=="avif")o.format=F::Avif;
             else if(ext=="dng")o.format=F::Dng;
             else if(ext=="png")o.format=F::Png;
             else if(ext!="tif" && ext!="tiff")origin::fail("Unknown output extension.");
         }
         o.gpu=!parser.isSet("cpu-export");
         o.tiffBits=parser.value("bits").toInt();
+        const bool pq=parser.isSet("hdr");
+        if(pq && (parser.isSet("p3") || (o.format!=F::Avif && o.format!=F::Jxl)))
+            origin::fail("Use --hdr with JPEG XL or AVIF and without --p3.");
+        const int target=pq?origin::hdr::Target:int(parser.isSet("p3"));
+        o.jxlBits=parser.isSet("bits")?o.tiffBits:pq?12:16;
         o.tiffAces=parser.isSet("acescct");
         if(o.tiffAces && (o.format!=F::Tiff || o.tiffBits!=16 || parser.isSet("p3")))
             origin::fail("Use --acescct with 16-bit TIFF and without --p3.");
@@ -34,7 +41,15 @@ int develop(const QCommandLineParser &parser) {
         o.effort=parser.value("effort").toInt();
         o.lossless=!parser.isSet("distance");
         if(!o.lossless)o.distance=parser.value("distance").toDouble();
-        o.validate();
+        if(o.format==F::Avif) {
+            if(parser.isSet("bits") && o.tiffBits!=10)origin::fail("AVIF uses 10 bits.");
+            if(parser.isSet("quality"))o.avifQuality=o.quality;
+            o.avifSampling=QStringList{"444","420"}.indexOf(parser.value("subsampling"));
+            bool ok=false;
+            o.avifSpeed=parser.value("speed").toInt(&ok);
+            if(!ok)origin::fail("AVIF speed must be between 0 and 10.");
+        }
+        o.validate(target);
         const QStringList crops={"camera","full","3:2","4:3"};
         int crop=crops.indexOf(parser.value("crop"));
         if(crop<0)origin::fail("Invalid crop.");
@@ -57,7 +72,7 @@ int develop(const QCommandLineParser &parser) {
             if(!ok || !std::isfinite(value) || value<s.low || value>s.high)origin::fail("Invalid exposure setting.");
             e.values[key]=value;
         }
-        auto report=raw->exportImage(out,e,catalog,parser.isSet("p3"),o);
+        auto report=raw->exportImage(out,e,catalog,target,o);
         puts(QJsonDocument(report).toJson().constData());return 0;
     } catch(const std::exception &ex) {
         fprintf(stderr,"%s\n",ex.what());return 1;
@@ -77,13 +92,13 @@ int main(int argc,char **argv) {
     parser.addOption({"crop","Linear DNG framing for export (camera, full, 3:2, 4:3).","mode","camera"});
     parser.addOption({"recovery","Off, Conservative (default) or Guided for export.","mode"});
     parser.addOption({"tiff","Develop one RAW to TIFF and print JSON diagnostics.","file"});
-    parser.addOption({"export","Export one RAW as TIFF, JPEG, JXL, PNG or conversion-only DNG.","file"});
+    parser.addOption({"export","Export one RAW as TIFF, JPEG, JXL, AVIF, PNG or conversion-only DNG.","file"});
     parser.addOption({"cpu-export","Force CPU export."});
-    parser.addOption({"bits","TIFF depth, 8 or 16.","depth","16"});
+    parser.addOption({"bits","Depth for TIFF (8 or 16), JPEG XL (10, 12 or 16), AVIF (10).","depth","16"});
     parser.addOption({"zip","Use TIFF ZIP compression (default)."});
     parser.addOption({"no-zip","Use uncompressed TIFF."});
-    parser.addOption({"quality","JPEG quality, 1 to 100.","quality","95"});
-    parser.addOption({"subsampling","JPEG subsampling, 444, 422 or 420.","sampling","444"});
+    parser.addOption({"quality","JPEG or AVIF quality, 1 to 100.","quality","95"});
+    parser.addOption({"subsampling","JPEG sampling 444, 422, 420 or AVIF sampling 444, 420.","sampling","444"});
     parser.addOption({"progressive","Use progressive JPEG."});
     parser.addOption({"effort","JPEG XL effort, 1 to 9.","effort","7"});
     parser.addOption({"distance","Enable lossy JPEG XL, distance 0.1 to 10.","distance"});
@@ -91,6 +106,8 @@ int main(int argc,char **argv) {
     parser.addOption({"lamp","Use a discrete SSF Works illuminant for export.","id"});
     parser.addOption({"profile-ev","Pre-profile exposure for export.","stops","0"});
     parser.addOption({"exposure","Scene exposure for export.","stops","0"});
+    parser.addOption({"hdr","Rec.2100 PQ, 1000 nits, P3-D65 limited. JPEG XL defaults to 12-bit."});
+    parser.addOption({"speed","AVIF speed, 0 to 10.","speed","7"});
     parser.addOption({"p3","Use Display P3 for export."});
     parser.addOption({"acescct","Export a 16-bit AP1 / ACEScct TIFF before the display transform."});
     parser.addOption({"cpu-preview","Use CPU processing for the RAW preview, including zoomed regions."});

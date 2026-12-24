@@ -1,7 +1,7 @@
 // OpenDRT v1.1.0 Standard, by Jed Smith. GNU GPL v3.
 // Derived from the Trichromate NumPy port of OpenDRT.dctl.
 // https://github.com/jedypod/open-display-transform/tree/v1.1.0
-// See licenses/OpenDRT-GPLv3.txt. Only the 100 nit SDR presets are implemented.
+// See licenses/OpenDRT-GPLv3.txt. SDR and 1,000-nit Rec.2100 PQ.
 #include "drt_kernel.h"
 
 namespace origin {

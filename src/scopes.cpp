@@ -12,7 +12,12 @@ namespace {
 std::vector<WaveRGB> scopeGrid(const Frame &frame,const WaveSpec &spec) {
     const auto src=frame.scopeValues();
     std::vector<WaveRGB> temp(src.size());
-    for(int i=0;i<int(src.size());++i)temp[i]=vertical(src.data(),spec,i);
+    if(spec.pq) {
+        std::vector<WaveRGB> decoded(src.size());
+        for(int i=0;i<int(src.size());++i)decoded[i]=waveNits(src.data(),spec,i);
+        if(!spec.lowPass)return decoded;
+        for(int i=0;i<int(src.size());++i)temp[i]=filterWave(decoded.data(),spec,i,false);
+    } else for(int i=0;i<int(src.size());++i)temp[i]=vertical(src.data(),spec,i);
     if(!spec.lowPass)return temp;
     std::vector<WaveRGB> filtered(src.size());
     for(int i=0;i<int(src.size());++i)filtered[i]=horizontal(temp.data(),spec,i);
@@ -25,7 +30,8 @@ QImage waveImage(const Frame &frame,QSize size,bool scene,int mode,bool lowPass,
     if(!n || frame.sampleColumns<=0 || n%frame.sampleColumns || size.isEmpty())return {};
     int w=size.width(),h=size.height();
     float density=float(n)/(w*h)*(mode==2?3:1);
-    WaveSpec s{frame.sampleColumns,n/frame.sampleColumns,w,h,scene,mode,lowPass,.46f/(1+4.5f*density)};
+    const bool pq=!scene && !frame.edr.isNull();
+    WaveSpec s{frame.sampleColumns,n/frame.sampleColumns,w,h,scene,mode,lowPass,(pq?.58f:.46f)/(1+4.5f*density),pq};
     QImage result(size,QImage::Format_RGB32);
     if(result.isNull())return {};
 #ifdef Q_OS_MACOS
@@ -70,7 +76,7 @@ QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool lowPass,
     if(!count) {cloud.fill(Qt::transparent);return cloud;}
     const bool grid=frame.sampleColumns>0 && count%frame.sampleColumns==0;
     const int cols=grid?frame.sampleColumns:count;
-    const WaveSpec spec{cols,count/cols,side,side,scene,0,lowPass && grid,1.f};
+    const WaveSpec spec{cols,count/cols,side,side,scene,0,lowPass && grid,1.f,0};
 #ifdef Q_OS_MACOS
     if(frame.scope && !qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU") && runVectorMetal(frame,spec,gain,cloud,isolate)) {
         if(accelerated)*accelerated=true;
@@ -139,7 +145,9 @@ void label(QPainter &p,QPointF center,const QString &text,QColor ink=QColor("#a8
 }
 void waveform(QPainter &p,QSize size,const Frame &frame,bool scene,int mode,bool lowPass) {
     const bool large=size.width()>550;
-    const QRect area(large?46:27,12,size.width()-(large?54:32),size.height()-24);
+    const bool pq=!scene && !frame.edr.isNull();
+    const int margin=large?46:pq?34:27;
+    const QRect area(margin,12,size.width()-margin-(large?8:5),size.height()-24);
     if(area.isEmpty())return;
     p.fillRect(QRect(QPoint(),size),Qt::black);
     QSize res=area.size()*p.device()->devicePixelRatioF();
@@ -148,7 +156,22 @@ void waveform(QPainter &p,QSize size,const Frame &frame,bool scene,int mode,bool
     p.drawImage(area,img);
     auto f=p.font();f.setPixelSize(large?13:10);p.setFont(f);
     const int divisions=scene?6:10;
-    for(int i=0;i<=divisions*5;++i) {
+    if(pq) {
+        auto line=[&](int level,bool guide=false) {
+            const auto y=area.top()+(area.height()-1)*(1.-hdr::height(level));
+            p.setPen(QPen(guide?QColor(255,208,115,160):QColor(228,181,58,84),0,guide?Qt::DashLine:Qt::SolidLine));
+            p.drawLine(QPointF(area.left(),y),QPointF(area.right(),y));
+            label(p,{margin*.5,y},QString::number(level),guide?QColor("#ffd073"):QColor("#cba74c"));
+        };
+        for(int level:{0,1,10,100,1000})line(level);
+        line(int(hdr::white()),true);
+        if(large)for(int decade:{1,10,100})for(int j=2;j<10;++j) {
+            const auto y=area.top()+(area.height()-1)*(1.-hdr::height(decade*j));
+            p.setPen(QPen(QColor(228,181,58,130),0));
+            p.drawLine(QPointF(margin,y),QPointF(margin+8,y));
+        }
+        label(p,{double(area.right()-18),area.top()+10.},"nits",QColor("#cba74c"));
+    } else for(int i=0;i<=divisions*5;++i) {
         double y=area.top()+area.height()*i/(5.*divisions);
         bool main=i%5==0;
         if(!main && !large)continue;

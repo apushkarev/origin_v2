@@ -68,6 +68,7 @@ struct PreviewPass {
     Frame *overview;
     SkinView monitor=SkinView::Off;
     QImage *skin=nullptr;
+    QImage *edr=nullptr;
 };
 
 // Quantize straight from floating point into packed RGB at the requested depth.

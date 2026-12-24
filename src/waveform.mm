@@ -7,7 +7,8 @@
 namespace origin {
 namespace {
 struct ScopeProgram {
-    id<MTLLibrary> lib=metal::shaders({":/src/wave_kernel.h",":/src/skin_kernel.h",":/src/scope_kernel.h"});
+    id<MTLLibrary> lib=metal::shaders({":/src/hdr_kernel.h",":/src/wave_kernel.h",":/src/skin_kernel.h",":/src/scope_kernel.h"});
+    metal::Pipeline decode=metal::kernel(lib,@"waveDecode"),pqVertical=metal::kernel(lib,@"waveVertical");
     metal::Pipeline vertical=metal::kernel(lib,@"verticalPass"),horizontal=metal::kernel(lib,@"horizontalPass");
     metal::Pipeline trace=metal::kernel(lib,@"tracePass"),resolve=metal::kernel(lib,@"resolvePass");
     metal::Pipeline count=metal::kernel(lib,@"distribution"),sum=metal::kernel(lib,@"mergeDistribution");
@@ -23,7 +24,12 @@ metal::Buffer scopeGrid(metal::Batch &batch,const Frame &frame,const WaveSpec &s
     const auto &gpu=scopeProgram();
     const size_t n=size_t(spec.cols)*spec.rows;
     auto temp=metal::allocate(n*sizeof(WaveRGB));
-    batch.pass(gpu.vertical,spec,n,{samples(frame),temp});
+    if(spec.pq) {
+        auto decoded=metal::allocate(n*sizeof(WaveRGB));
+        batch.pass(gpu.decode,spec,n,{samples(frame),decoded});
+        if(!spec.lowPass)return decoded;
+        batch.pass(gpu.pqVertical,spec,n,{decoded,temp});
+    } else batch.pass(gpu.vertical,spec,n,{samples(frame),temp});
     if(!spec.lowPass)return temp;
     auto filtered=metal::allocate(n*sizeof(WaveRGB));
     batch.pass(gpu.horizontal,spec,n,{temp,filtered});

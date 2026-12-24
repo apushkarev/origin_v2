@@ -100,6 +100,7 @@ struct Viewport {
 enum class SkinView { Off, Display, Scene };
 struct Rendered {
     bool metal=false,metalCamera=false,metalSpatial=false,metalSensor=false,metalFilm=false;
+    QImage edr; // HDR only. Linear P3 half floats, 1.0 = 203 nits. The raster copy is an SDR proof.
     QImage skin; // optional inspection overlay, separate from output and thumbnails
     QImage pixels,screen,sensorMask; // output codes, color-managed window pixels, clipping
 };

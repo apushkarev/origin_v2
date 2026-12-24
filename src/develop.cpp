@@ -5,6 +5,7 @@
 #include "film.h"
 #include "edits.h"
 #include "display.h"
+#include "hdr_kernel.h"
 #include <QColorSpace>
 #include <QJsonDocument>
 #include <limits>
@@ -186,8 +187,9 @@ struct Output : SceneGrade {
         return out;
     }
     Vec display(Vec ap1) const {
-        const Vec rgb=beforeAuto(ap1);
-        return edit.autoCurve==AutoCurve::Off?rgb:levels.map(rgb);
+        Vec rgb=beforeAuto(ap1);
+        if(edit.autoCurve!=AutoCurve::Off)rgb=levels.map(rgb);
+        return target==hdr::Target?hdr::limit(rgb):rgb;
     }
 };
 struct InputKey {
@@ -473,7 +475,7 @@ bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
     if(spatial() && !gpuGains)gains=detail(scene);
     metalSpatial=scene.metalSpatial || bool(gpuGains);
     const PreviewPass pass{scene.clean,gains,gpuGains,scene.width,area,edit,tone,postCat,levels,
-                           target,sx,sy,overview,monitor,&image.skin};
+                           target,sx,sy,overview,monitor,&image.skin,&image.edr};
     return renderMetal(scene.metal,pass,image.pixels,dest);
 #else
     return false;
@@ -622,6 +624,28 @@ Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool f
     return renderFit(edit,catalog,target,full?native:QSize((native.width()+3)/4,(native.height()+3)/4),mode);
 }
 
+namespace {
+void allocateEDR(Rendered &image,int target) {
+    if(target!=hdr::Target)return;
+    image.edr=QImage(image.pixels.size(),QImage::Format_RGBA16FPx4);
+    if(image.edr.isNull())fail("Could not allocate the HDR preview.");
+}
+
+// The float image feeds Metal presentation. Qt uses the SDR proof for
+// thumbnails, overlays and systems without an extended-range surface.
+Vec writeEDR(qfloat16 *dst,Vec code,float *luma=nullptr) {
+    const auto linear=hdr::linear2020(code);
+    if(luma)*luma=hdr::signal(hdr::y2020(linear));
+    Vec relative=hdr::p3(linear);
+    for(int c=0;c<3;c++) {
+        relative[c]=std::clamp(relative[c],0.,double(hdr::peak()))/hdr::white();
+        dst[c]=qfloat16(float(relative[c]));
+    }
+    dst[3]=qfloat16(1.f);
+    return hdr::proof(relative);
+}
+}
+
 Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,QSize raster,RenderMode mode,SkinView monitor) const {
     const auto edit=catalog.effective(stored);
     Output output(edit,catalog,target);
@@ -638,6 +662,7 @@ Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,Q
     }
     frame.pixels=QImage(w,h,QImage::Format_ARGB32);
     if(frame.pixels.isNull())fail("Could not allocate RAW preview.");
+    allocateEDR(frame,target);
     frame.pixels.setColorSpace(targetSpace(target));
     const int sx=std::max(1,(w+1799)/1800),sy=std::max(1,(h+749)/750);
     const int cols=(w+sx-1)/sx;
@@ -654,19 +679,22 @@ Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,Q
     if(!frame.metal)frame.samples.resize(cols*((h+sy-1)/sy));
     auto *trace=frame.samples.data();
     auto *overlay=reinterpret_cast<QRgb *>(frame.skin.bits());
+    auto *edr=reinterpret_cast<qfloat16 *>(frame.edr.bits());
     auto *start=frame.pixels.bits();const auto pitch=frame.pixels.bytesPerLine();
     if(!frame.metal)rows(h,[&](int y){
         auto *line=reinterpret_cast<QRgb *>(start+y*pitch);
         for(int x=0;x<w;++x) {
             const auto ap1=output.scene(clean->clean[y*w+x],gains.empty()?1:gains[y*w+x]);
             const auto rgb=output.display(ap1);
-            line[x]=qRgb(qRound(255*rgb.x),qRound(255*rgb.y),qRound(255*rgb.z));
+            float luminance=0;
+            const auto proof=edr?writeEDR(edr+4*(y*w+x),rgb,&luminance):rgb;
+            line[x]=qRgb(qRound(255*proof.x),qRound(255*proof.y),qRound(255*proof.z));
             if(overlay)overlay[y*w+x]=monitorPixel(monitor,ap1,rgb);
             if(y%sy==0 && x%sx==0) {
                 const auto luma=target?Vec{.22897,.69174,.07929}:Vec{.2126,.7152,.0722};
                 trace[(y/sy)*cols+x/sx]={(x+.5f)/w,
                     {stops(ap1.x),stops(ap1.y),stops(ap1.z),stops(ap1xyz.b.dot(ap1))},
-                    {float(rgb.x),float(rgb.y),float(rgb.z),float(luma.dot(rgb))}};
+                    {float(rgb.x),float(rgb.y),float(rgb.z),edr?luminance:float(luma.dot(rgb))}};
             }
         }
     });
@@ -699,6 +727,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
     }
     tile.sensorMask=QImage(view.area.size(),QImage::Format_Grayscale8);
     if(tile.pixels.isNull() || tile.sensorMask.isNull())fail("Could not allocate zoom tile.");
+    allocateEDR(tile,target);
     tile.pixels.setColorSpace(targetSpace(target));
     tile.metal=frame.metal;
     tile.metalCamera=frame.metalCamera;
@@ -711,6 +740,12 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
         const auto overlap=view.area.intersected(old.area);
         const auto offset=old.area.topLeft()-view.area.topLeft();
         QPainter(&tile.pixels).drawImage(offset,frame.detail.pixels);
+        if(!tile.edr.isNull()) {
+            const auto dest=overlap.topLeft()-view.area.topLeft(),src=overlap.topLeft()-old.area.topLeft();
+            for(int y=0;y<overlap.height();y++)
+                std::memcpy(tile.edr.scanLine(y+dest.y())+8*dest.x(),
+                            frame.detail.edr.constScanLine(y+src.y())+8*src.x(),8*overlap.width());
+        }
         QPainter(&tile.sensorMask).drawImage(offset,frame.detail.sensorMask);
         if(!tile.skin.isNull())QPainter(&tile.skin).drawImage(offset,frame.detail.skin);
         missing-=overlap;
@@ -721,6 +756,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
         tile.metalSpatial=tile.metalSpatial && frame.detail.metalSpatial;
     }
     auto *overlay=reinterpret_cast<QRgb *>(tile.skin.bits());
+    auto *edr=reinterpret_cast<qfloat16 *>(tile.edr.bits());
     auto *dst=tile.pixels.bits(),*mask=tile.sensorMask.bits();
     const auto pitch=tile.pixels.bytesPerLine(),maskPitch=tile.sensorMask.bytesPerLine();
     for(const QRect &part:missing) {
@@ -757,7 +793,8 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
                 const int i=(y-halo.y())*clean->width+x-halo.x(),j=x-view.area.x();
                 auto ap1=output.scene(clean->clean[i],gains.empty()?1:gains[i]);
                 auto rgb=output.display(ap1);
-                line[j]=qRgb(qRound(rgb.x*255),qRound(rgb.y*255),qRound(rgb.z*255));
+                const auto proof=edr?writeEDR(edr+4*(row*view.area.width()+j),rgb):rgb;
+                line[j]=qRgb(qRound(proof.x*255),qRound(proof.y*255),qRound(proof.z*255));
                 if(overlay)overlay[row*view.area.width()+j]=monitorPixel(frame.monitor,ap1,rgb);
                 bits[j]=sourceMask[x-halo.x()];
             }
@@ -772,7 +809,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
 // border support and EQ phase as a 100% view, independent of its position.
 QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const Catalog &catalog,
                                   int target,const ExportOptions &options) const {
-    options.validate();
+    options.validate(target);
     const auto edit=catalog.effective(stored);
     if(QFileInfo(dest)==QFileInfo(path) || QFileInfo(dest).isSymLink())
         fail("Choose a different path to protect the source.");
@@ -788,7 +825,15 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     report["width"]=w;report["height"]=h;
     report["source"]=QFileInfo(path).fileName();
     report["framing"]=int(framing);
-    report["target"]=xyz?"XYZ D50":aces?"ACES AP1 / ACEScct":target?"Display P3":"sRGB";
+    const bool pq=target==hdr::Target && !xyz && !aces;
+    report["target"]=xyz?"XYZ D50":aces?"ACES AP1 / ACEScct":pq?"Rec.2100 PQ":target?"Display P3":"sRGB";
+    if(pq) {
+        report["primaries"]="BT.2020";
+        report["gamut"]="P3-D65";
+        report["transfer"]="ST 2084";
+        report["peakNits"]=hdr::peak();
+        report["referenceWhiteNits"]=hdr::white();
+    }
     const CameraTransform convert(*this,edit,catalog,xyz);
     Output output(edit,catalog,target);
     bool gpu=options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU");
@@ -803,7 +848,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     if(recipe) {
         QJsonObject settings{{"format","origin-raw-1"},{"source",report["source"]},{"target",report["target"]},
           {"raw",metadata(edit)},{"illuminant",edit.lamp},{"profileEvMode","visible-pre-profile"},
-          {"settings",stored.json()},{"display","OpenDRT-1.1.0-Standard-100"},{"framing",int(framing)}};
+          {"settings",stored.json()},{"display",pq?"OpenDRT-1.1.0-Standard-1000-PQ":"OpenDRT-1.1.0-Standard-100"},{"framing",int(framing)}};
         if(edit.autoCurve!=AutoCurve::Off)settings["autoLevels"]=output.levels.json();
         const auto bytes=QJsonDocument(settings).toJson();
         QSaveFile out(dest);
@@ -811,7 +856,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
         return settings;
     }
     std::vector<ScenePixel> linear(xyz?n:0);
-    QByteArray pixels(xyz?0:n*3*(bits/8),Qt::Uninitialized);
+    QByteArray pixels(xyz?0:n*3*options.channelBytes(),Qt::Uninitialized);
     const int length=std::max(w,h);
     std::optional<FilmPass> film;
     if(!xyz && edit.film.enabled)film.emplace(FilmKey(edit));
@@ -848,7 +893,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
             if(film)printed.emplace(camera,grade,*film,metal);
             const auto &strip=printed?*printed:camera;
             if(metal && film && (!strip.metalFilm || (spatial && !strip.metalSpatial)))return false;
-            auto *dst=reinterpret_cast<uchar *>(pixels.data())+qsizetype(top)*w*3*(bits/8);
+            auto *dst=reinterpret_cast<uchar *>(pixels.data())+qsizetype(top)*w*3*options.channelBytes();
 #ifdef Q_OS_MACOS
             if(metal) {
                 auto gains=output.spatialGains(strip);
@@ -872,8 +917,8 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
                     } else rgb=output.display(rgb);
                     for(int c=0;c<3;++c) {
                         const qsizetype k=3*(qsizetype(y)*w+x)+c;
-                        const double value=std::clamp(rgb[c],0.,1.);
-                        if(bits==16)qToLittleEndian<quint16>(qRound(value*65535),dst+2*k);
+                        const double value=std::clamp(rgb[c],0.,1.)*(pq?hdr::peakCode():1.f);
+                        if(bits>8)qToLittleEndian<quint16>(qRound(value*((1<<bits)-1)),dst+2*k);
                         else dst[k]=uchar(qRound(value*255));
                     }
                 }

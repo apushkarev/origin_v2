@@ -1,4 +1,5 @@
 #include "window.h"
+#include "hdr_kernel.h"
 #include "exportdialog.h"
 #include "edits.h"
 #include "scene.h"
@@ -324,6 +325,11 @@ Window::Window(bool gallery) {
     autosave.setInterval(350);
     connect(&autosave,&QTimer::timeout,this,&Window::flushEdits);
     if(!gallery)return;
+    // The built-in gallery consists of paired 8-bit sRGB and Display P3 files.
+    if(target==hdr::Target) {
+        QSignalBlocker block(output);
+        target=1;output->setCurrentIndex(target);
+    }
     for (const auto &value:jsonResource("photos.json").array()) {
         const auto p=value.toObject();
         Photo photo;
@@ -432,13 +438,17 @@ QWidget *Window::header() {
     caption->setObjectName("displayPath");
     caption->setToolTip("Shared by the preview and rendered RGB exports");
     h->addWidget(monitor);h->addWidget(caption);
-    output=combo("output",{"sRGB","Display P3"},true);
+    output=combo("output",{"sRGB","Display P3","HDR PQ · 1000 nits"},true);
+    output->setItemData(hdr::Target,"Rec.2100 PQ · BT.2020 with P3-D65 gamut · reference white 203 nits",Qt::ToolTipRole);
     caption->setBuddy(output);
     output->setAccessibleName(caption->text());
-    target=QSettings().value("outputSpace").toString()=="Display P3"?1:0;
+    target=std::max(0,output->findText(QSettings().value("outputSpace").toString()));
     output->setCurrentIndex(target);
     connect(output,&QComboBox::currentIndexChanged,this,[this](int id){
-        if(id==target)return;
+        if(id<0 || id==target)return;
+        if(id==hdr::Target && index>=0 && photos[index].sample()) {
+            QSignalBlocker block(output);output->setCurrentIndex(target);return;
+        }
         target=id;
         renderDrag=0; // Never show an intermediate frame in the old output space.
         for(int n=0;n<photos.size();++n)queueThumbnail(n,false);
@@ -544,7 +554,14 @@ QWidget *Window::viewer() {
         if(preview.pixels.size()!=view->fitPixels() || preview.viewport!=view->visiblePixels())requestRender();
     });
     line->addWidget(minus);line->addWidget(fit);line->addWidget(actual);line->addWidget(plus);
-    line->addStretch();line->addSpacing(74);
+    line->addStretch();
+    auto *edrLabel=new QLabel;
+    edrLabel->setObjectName("edrStatus");
+    edrLabel->setFixedWidth(86);
+    edrLabel->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    edrLabel->setToolTip("Available screen headroom relative to white. The waveform and export always use the full HDR master.");
+    connect(view,&ImageView::monitorChanged,edrLabel,&QLabel::setText,Qt::QueuedConnection);
+    line->addWidget(edrLabel);
     v->addWidget(tools);
     film=filmstrip();
     v->addWidget(film);
@@ -627,8 +644,8 @@ void Window::startThumbnail(int n) {
     });
     // Workers only see snapshots. In particular, WB and Auto Curves are
     // resolved independently from each destination's own sensor samples.
-    job->setFuture(QtConcurrent::run(&thumbPool,[path=p.paths[p.sample()?target:0],example=p.sample(),
-            crop=p.framing,grade=p.edit,base=p.base,catalog=allLights,space=target]() -> QImage {
+    job->setFuture(QtConcurrent::run(&thumbPool,[path=p.paths[p.sample()?std::min(target,1):0],example=p.sample(),
+            crop=p.framing,grade=p.edit,base=p.base,catalog=allLights,space=p.sample()?std::min(target,1):target]() -> QImage {
         try {
             if(example)
                 return Thumbnail::prepare(origin::render(loadExample(path,space),catalog,grade,space).screen);
@@ -744,12 +761,16 @@ void Window::select(int n,bool preserve) {
         });
         if(!error.isEmpty()) {
             QSignalBlocker block(output);
-            target=input.colorSpace()==targetSpace(1);output->setCurrentIndex(target);
+            output->setCurrentIndex(target);
             selected={index};updateSelection();
             QMessageBox::warning(this,"RAW preview",error);return;
         }
         p.size=raw->size();p.raw=std::move(raw);p.initial=std::move(fresh);p.initialTarget=target;
     }
+    if(p.sample() && target==hdr::Target) {
+        QSignalBlocker block(output);target=1;output->setCurrentIndex(target);
+    }
+    static_cast<QStandardItemModel *>(output->model())->item(hdr::Target)->setEnabled(!p.sample());
     QImage source=p.raw?p.initial.pixels:loadExample(p.paths[target],target);
     if(source.isNull()) {
         p.thumb->setChecked(n==index);
@@ -870,7 +891,7 @@ void Window::describeRaw() {
         "<p><b>%29</b><br>Revision %14<br>%15 &nbsp; · &nbsp; %16"
         "<br>Gains %17 &nbsp; 1 &nbsp; %18<br>Input scale %19<br>%20</p>"
         "<p>Profile EV &nbsp;%21<br>Scene Exposure &nbsp;%22 EV<br>Profile range extension &nbsp;%23%</p>"
-        "<p><b>OpenDRT 1.1.0</b><br>Standard &nbsp; · &nbsp; 100 nits &nbsp; · &nbsp; %26</p>"
+        "<p><b>OpenDRT 1.1.0</b><br>Standard &nbsp; · &nbsp; %26</p>"
         "<p style='color:#bfc1c8'>%30 Shift+J shows display clipping.</p>")
         .arg(r.format,p.name.toHtmlEscaped())
         .arg(r.iso>0?QString("ISO %1").arg(r.iso):QString("ISO —"),
@@ -881,7 +902,8 @@ void Window::describeRaw() {
         .arg(r.profile->revision,p.edit.lamp,p.edit.wb).arg(gains.x,0,'f',4).arg(gains.z,0,'f',4)
         .arg(r.scale,0,'f',6).arg(r.calibrated?"M13 measured · DSC_9435":"Provisional scale · no chart measurement")
         .arg(edit.values["place"],0,'f',2).arg(edit.values["ev"],0,'f',2)
-        .arg(f.extensionFraction*100,0,'f',2).arg(f.pixels.width()).arg(f.pixels.height()).arg(output->currentText())
+        .arg(f.extensionFraction*100,0,'f',2).arg(f.pixels.width()).arg(f.pixels.height())
+        .arg(target==hdr::Target?"Rec.2100 PQ · 1,000 nits · P3-D65 limited · white 203 nits":"100 nits · "+output->currentText())
         .arg(p.edit.camera.toHtmlEscaped(),r.linear?"RGB · "+r.cropSource:r.cfa(),r.matrixOnly()?r.profile->id:"SSF Works · NN-B + JzAzBz",
              r.linear?"J shows clipping in the exported RGB data. The original sensor mask is unavailable.":
                       r.warpPending?"J shows sensor clipping. Sensor geometry retained. DNG lens warp unapplied.":
@@ -987,7 +1009,9 @@ void Window::present(const Frame &edited) {
         }
         return shown;
     };
-    view->showFrame(overlay(frame),overlay(frame.detail),frame.viewport);
+    const bool inspect=skinView!=SkinView::Off || clip->isChecked();
+    view->showFrame(overlay(frame),overlay(frame.detail),frame.viewport,
+                    inspect?QImage():frame.edr,inspect?QImage():frame.detail.edr);
     inspector->display(frame,target);
 }
 
@@ -1356,7 +1380,8 @@ QString Window::exportFiles(const QList<int> &order,const QString &dest,const Ex
     // A full-resolution job snapshots the edits directly, even when the
     // preview worker is still showing the previous drag position.
     if(order.isEmpty() || index<0)return "Select a photo to export.";
-    if(space!=0 && space!=1)return "Unknown color space.";
+    if(space<0 || space>hdr::Target)return "Unknown color space.";
+    if(space==hdr::Target)for(int n:order)if(photos[n].sample())return "HDR needs a RAW source.";
     const bool batch=order.size()>1;
     if(batch && !QFileInfo(dest).isDir())return "Choose a destination folder.";
     if(!batch) {
@@ -1408,7 +1433,7 @@ QString Window::exportFiles(const QList<int> &order,const QString &dest,const Ex
             // CPU development and JPEG XL already parallelize within each photo.
             int limit=std::min(2,photoWorkers());
 #ifdef Q_OS_MACOS
-            if(options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU") && options.format!=FileFormat::Jxl)
+            if(options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU") && options.format!=FileFormat::Jxl && options.format!=FileFormat::Avif)
                 limit=photoWorkers();
 #endif
             QThreadPool pool;
@@ -1429,7 +1454,8 @@ void Window::exportDialog() {
     if(index<0 || selected.isEmpty())return;
     const bool batch=selected.size()>1;
     const bool raw=std::all_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].rawFile;});
-    auto *dialog=new ExportDialog(this,selected.size(),raw,target,ExportDialog::lastUsed());
+    if(!raw && target==hdr::Target)output->setCurrentIndex(1);
+    auto *dialog=new ExportDialog(this,selected.size(),raw,target,ExportDialog::lastUsed(target));
     connect(dialog,&ExportDialog::spaceChanged,output,&QComboBox::setCurrentIndex);
     connect(dialog->save,&QPushButton::clicked,dialog,[this,dialog,batch]{
         const auto o=dialog->options();
@@ -1454,7 +1480,7 @@ void Window::exportDialog() {
         const auto error=exportSelection(dest,o,target,dialog);
         if(!error.isEmpty())QMessageBox::warning(dialog,"Export failed",error);
         else {
-            ExportDialog::remember(o,batch?dest:QFileInfo(dest).absolutePath());
+            ExportDialog::remember(o,batch?dest:QFileInfo(dest).absolutePath(),target);
             notifyUser(batch?QString("Exported %1 photos to %2").arg(selected.size()).arg(QDir(dest).dirName()):
                              "Exported "+QFileInfo(dest).fileName());
             dialog->accept();

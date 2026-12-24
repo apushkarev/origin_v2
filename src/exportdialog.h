@@ -8,9 +8,9 @@ class ExportDialog : public QDialog {
 public:
     ExportDialog(QWidget *parent, int count, bool raw, int space,
                  const ExportOptions &defaults);
-    static ExportOptions lastUsed();
+    static ExportOptions lastUsed(int target=0);
     static QString lastFolder(const QString &fallback);
-    static void remember(const ExportOptions &options,const QString &folder);
+    static void remember(const ExportOptions &options,const QString &folder,int target=0);
     ExportOptions options() const;
     int target() const {return color->index();}
     QPushButton *save;
@@ -18,10 +18,11 @@ signals:
     void spaceChanged(int target);
 private:
     int displaySpace;
+    int pendingDepth[2]; // SDR and PQ segment indices during this dialog
     bool tiffAces;
     QComboBox *format;
-    Segments *color,*depth,*compression,*sampling,*mode,*processor;
-    QSlider *quality,*effort,*distance;
+    Segments *color,*depth,*compression,*sampling,*mode,*processor,*jxlDepth,*avifSampling;
+    QSlider *quality,*effort,*distance,*avifQuality,*avifSpeed;
     QCheckBox *progressive;
     QWidget *line(QString title,QWidget *field);
     QSlider *slider(QString name,int low,int high,int value,int scale=1);

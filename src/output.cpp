@@ -1,4 +1,8 @@
 #include "output.h"
+#include "hdr_kernel.h"
+#ifdef ORIGIN_HAS_AVIF
+#include <avif/avif.h>
+#endif
 #include "preview.h"
 #include "profile.h"
 #include <QColorSpace>
@@ -25,7 +29,16 @@ bool ExportOptions::hasJxl() {
     return false;
 #endif
 }
+bool ExportOptions::hasAvif() {
+#ifdef ORIGIN_HAS_AVIF
+    return avifCodecName(AVIF_CODEC_CHOICE_AUTO,AVIF_CODEC_FLAG_CAN_ENCODE)!=nullptr;
+#else
+    return false;
+#endif
+}
 int ExportOptions::bits() const {
+    if(format==FileFormat::Avif)return 10;
+    if(format==FileFormat::Jxl)return jxlBits;
     if(format==FileFormat::Tiff)return acesCct()?16:tiffBits;
     return format==FileFormat::Jpeg || format==FileFormat::Png?8:16;
 }
@@ -34,6 +47,7 @@ QString ExportOptions::suffix() const {
     case FileFormat::Tiff:return ".tif";
     case FileFormat::Jpeg:return ".jpg";
     case FileFormat::Jxl:return ".jxl";
+    case FileFormat::Avif:return ".avif";
     case FileFormat::Dng:return ".dng";
     case FileFormat::Png:return ".png";
     case FileFormat::Recipe:return ".json";
@@ -45,17 +59,28 @@ QString ExportOptions::filter() const {
     case FileFormat::Tiff:return "TIFF (*.tif *.tiff)";
     case FileFormat::Jpeg:return "JPEG (*.jpg *.jpeg)";
     case FileFormat::Jxl:return "JPEG XL (*.jxl)";
+    case FileFormat::Avif:return "AVIF (*.avif)";
     case FileFormat::Dng:return "Linear DNG (*.dng)";
     case FileFormat::Png:return "PNG (*.png)";
     case FileFormat::Recipe:return "Edit recipe (*.json)";
     }
     fail("Unknown export format.");
 }
-void ExportOptions::validate() const {
+void ExportOptions::validate(int target) const {
+    if(target<0 || target>hdr::Target)fail("Unknown output color space.");
+    if(target==hdr::Target && format!=FileFormat::Jxl && format!=FileFormat::Avif &&
+       format!=FileFormat::Dng && format!=FileFormat::Recipe && !acesCct())
+        fail("Use JPEG XL or AVIF for HDR PQ output.");
+    if(format==FileFormat::Avif) {
+        if(!hasAvif())fail("AVIF encoder is unavailable.");
+        if(avifQuality<1 || avifQuality>100 || avifSpeed<0 || avifSpeed>10 || avifSampling<0 || avifSampling>1)
+            fail("Invalid AVIF settings.");
+    }
     if(format==FileFormat::Tiff && tiffBits!=8 && tiffBits!=16)fail("Invalid TIFF depth.");
     if(format==FileFormat::Jpeg && (quality<1 || quality>100 || subsampling<0 || subsampling>2))
         fail("Invalid JPEG settings.");
     if(format==FileFormat::Jxl) {
+        if(jxlBits!=10 && jxlBits!=12 && jxlBits!=16)fail("Invalid JPEG XL depth.");
         if(!hasJxl())fail("JPEG XL encoder is unavailable.");
         if(effort<1 || effort>9 || !(distance>=.1 && distance<=10))fail("Invalid JPEG XL settings.");
     }
@@ -110,8 +135,64 @@ void jpeg(QSaveFile &out,QSize size,const QByteArray &pixels,QByteArray icc,cons
     write(out,{reinterpret_cast<const char *>(bytes),qsizetype(length)});
 }
 
+#ifdef ORIGIN_HAS_AVIF
+void avif(QSaveFile &out,QSize size,const QByteArray &pixels,int target,const ExportOptions &o) {
+    using Image=std::unique_ptr<avifImage,decltype(&avifImageDestroy)>;
+    using Encoder=std::unique_ptr<avifEncoder,decltype(&avifEncoderDestroy)>;
+    auto check=[](avifResult status) {
+        if(status!=AVIF_RESULT_OK)fail("AVIF encoder — "+QString::fromUtf8(avifResultToString(status)));
+    };
+    const bool pq=target==hdr::Target;
+    const unsigned w=size.width(),h=size.height();
+    Image image(avifImageCreate(w,h,10,o.avifSampling?AVIF_PIXEL_FORMAT_YUV420:AVIF_PIXEL_FORMAT_YUV444),avifImageDestroy);
+    Encoder encoder(avifEncoderCreate(),avifEncoderDestroy);
+    if(!image || !encoder)fail("Could not allocate the AVIF encoder.");
+    image->colorPrimaries=pq?AVIF_COLOR_PRIMARIES_BT2020:target?AVIF_COLOR_PRIMARIES_SMPTE432:AVIF_COLOR_PRIMARIES_BT709;
+    image->transferCharacteristics=pq?AVIF_TRANSFER_CHARACTERISTICS_PQ:AVIF_TRANSFER_CHARACTERISTICS_SRGB;
+    image->matrixCoefficients=pq?AVIF_MATRIX_COEFFICIENTS_BT2020_NCL:AVIF_MATRIX_COEFFICIENTS_BT709;
+    image->yuvRange=AVIF_RANGE_FULL;
+    avifRGBImage rgb;
+    avifRGBImageSetDefaults(&rgb,image.get());
+    rgb.format=AVIF_RGB_FORMAT_RGB;
+    rgb.depth=10;
+    rgb.rowBytes=w*6;
+    // RGBToYUV accepts a const avifRGBImage. Its pixels member is mutable for decode.
+    rgb.pixels=reinterpret_cast<uint8_t *>(const_cast<char *>(pixels.constData()));
+#if Q_BYTE_ORDER == Q_BIG_ENDIAN
+    QByteArray native(pixels.size(),Qt::Uninitialized);
+    qFromLittleEndian<quint16>(pixels.constData(),pixels.size()/2,native.data());
+    rgb.pixels=reinterpret_cast<uint8_t *>(native.data());
+#endif
+    check(avifImageRGBToYUV(image.get(),&rgb));
+    encoder->maxThreads=std::clamp(std::thread::hardware_concurrency(),1u,6u);
+    encoder->speed=o.avifSpeed;
+    encoder->quality=o.avifQuality;
+    struct Bytes {
+        avifRWData data=AVIF_DATA_EMPTY;
+        ~Bytes(){avifRWDataFree(&data);}
+    } bytes;
+    // Fit larger photos in AVIF Advanced without resampling. Each grid cell
+    // is a view on the same YUV planes. Only the final row/column can be short.
+    if(quint64(w)*h>35651584 || w>16384 || h>8704) {
+        constexpr unsigned step=4096;
+        std::vector<Image> views;
+        std::vector<const avifImage *> cells;
+        for(unsigned y=0;y<h;y+=step)for(unsigned x=0;x<w;x+=step) {
+            auto &cell=views.emplace_back(avifImageCreateEmpty(),avifImageDestroy);
+            if(!cell)fail("Could not allocate an AVIF grid cell.");
+            avifCropRect rect{x,y,std::min(step,w-x),std::min(step,h-y)};
+            check(avifImageSetViewRect(cell.get(),image.get(),&rect));
+            cells.push_back(cell.get());
+        }
+        check(avifEncoderAddImageGrid(encoder.get(),(w+step-1)/step,(h+step-1)/step,cells.data(),AVIF_ADD_IMAGE_FLAG_SINGLE));
+        check(avifEncoderFinish(encoder.get(),&bytes.data));
+    } else check(avifEncoderWrite(encoder.get(),image.get(),&bytes.data));
+    write(out,{reinterpret_cast<const char *>(bytes.data.data),qsizetype(bytes.data.size)});
+}
+#endif
+
 #ifdef ORIGIN_HAS_JXL
-void jpegXL(QSaveFile &out,QSize size,const QByteArray &pixels,const QByteArray &icc,const ExportOptions &o) {
+void jpegXL(QSaveFile &out,QSize size,const QByteArray &pixels,const QByteArray &icc,const ExportOptions &o,bool pq) {
     auto encoder=JxlEncoderMake(nullptr);
     auto runner=JxlThreadParallelRunnerMake(nullptr,std::clamp(std::thread::hardware_concurrency(),1u,8u));
     if(!encoder || !runner)fail("Could not allocate the JPEG XL encoder.");
@@ -121,17 +202,27 @@ void jpegXL(QSaveFile &out,QSize size,const QByteArray &pixels,const QByteArray 
     check(JxlEncoderSetParallelRunner(encoder.get(),JxlThreadParallelRunner,runner.get()));
     JxlBasicInfo info;
     JxlEncoderInitBasicInfo(&info);
-    info.xsize=size.width();info.ysize=size.height();info.bits_per_sample=16;
+    info.xsize=size.width();info.ysize=size.height();info.bits_per_sample=o.jxlBits;
     info.num_color_channels=3;
     info.uses_original_profile=o.lossless?JXL_TRUE:JXL_FALSE;
     check(JxlEncoderSetBasicInfo(encoder.get(),&info));
-    check(JxlEncoderSetICCProfile(encoder.get(),reinterpret_cast<const uint8_t *>(icc.constData()),icc.size()));
+    if(pq) {
+        JxlColorEncoding color;
+        JxlColorEncodingSetToSRGB(&color,JXL_FALSE);
+        color.white_point=JXL_WHITE_POINT_D65;
+        color.primaries=JXL_PRIMARIES_2100;
+        color.transfer_function=JXL_TRANSFER_FUNCTION_PQ;
+        check(JxlEncoderSetColorEncoding(encoder.get(),&color));
+    } else check(JxlEncoderSetICCProfile(encoder.get(),reinterpret_cast<const uint8_t *>(icc.constData()),icc.size()));
     auto *frame=JxlEncoderFrameSettingsCreate(encoder.get(),nullptr);
     if(!frame)fail("Could not create a JPEG XL frame.");
     check(JxlEncoderFrameSettingsSetOption(frame,JXL_ENC_FRAME_SETTING_EFFORT,o.effort));
     if(o.lossless)check(JxlEncoderSetFrameLossless(frame,JXL_TRUE));
     else check(JxlEncoderSetFrameDistance(frame,float(o.distance)));
     const JxlPixelFormat fmt{3,JXL_TYPE_UINT16,JXL_LITTLE_ENDIAN,0};
+    // The renderers quantize once into the low bits of each 16-bit word.
+    const JxlBitDepth depth{JXL_BIT_DEPTH_FROM_CODESTREAM,0,0};
+    check(JxlEncoderSetFrameBitDepth(frame,&depth));
     check(JxlEncoderAddImageFrame(frame,&fmt,pixels.constData(),pixels.size()));
     JxlEncoderCloseInput(encoder.get());
     QByteArray buffer(256*1024,Qt::Uninitialized);
@@ -217,10 +308,12 @@ void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int t
                const QByteArray &pixels,QJsonObject &record) {
     QSaveFile out(file);
     if(!out.open(QIODevice::WriteOnly))fail(out.errorString());
-    const auto space=options.acesCct()?QColorSpace():targetSpace(target);
+    options.validate(target);
+    const bool pq=target==hdr::Target;
+    const auto space=options.acesCct() || pq?QColorSpace():targetSpace(target);
     const auto icc=space.iccProfile();
-    if(!options.acesCct() && icc.isEmpty())fail("Missing RGB profile.");
-    if(pixels.size()!=qsizetype(size.width())*size.height()*3*options.bits()/8)fail("Incomplete RGB image.");
+    if(!options.acesCct() && !pq && icc.isEmpty())fail("Missing RGB profile.");
+    if(pixels.size()!=qsizetype(size.width())*size.height()*3*options.channelBytes())fail("Incomplete RGB image.");
     switch(options.format) {
     case FileFormat::Tiff:
         record["compression"]=options.zip?"ZIP":"None";
@@ -234,7 +327,13 @@ void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int t
     case FileFormat::Jxl:
         record["lossless"]=options.lossless;record["effort"]=options.effort;
         if(!options.lossless)record["distance"]=options.distance;
-        jpegXL(out,size,pixels,icc,options);break;
+        jpegXL(out,size,pixels,icc,options,pq);break;
+#endif
+#ifdef ORIGIN_HAS_AVIF
+    case FileFormat::Avif:
+        record["quality"]=options.avifQuality;record["speed"]=options.avifSpeed;
+        record["subsampling"]=options.avifSampling?"4:2:0":"4:4:4";
+        avif(out,size,pixels,target,options);break;
 #endif
     case FileFormat::Png: {
         QImage rgb(reinterpret_cast<const uchar *>(pixels.constData()),size.width(),size.height(),

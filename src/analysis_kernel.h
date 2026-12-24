@@ -16,7 +16,7 @@ kernel void rankCodes(constant AnalysisParams &a [[buffer(0)]],
     }
     code=displayCurves(code,p,segments);
     if(a.channels==1) {
-        float3 weights=p.target?float3(.22897f,.69174f,.07929f):float3(.2126f,.7152f,.0722f);
+        float3 weights=p.target==hdr::Target?float3(.2627f,.678f,.0593f):p.target?float3(.22897f,.69174f,.07929f):float3(.2126f,.7152f,.0722f);
         code.x=dot(code,weights);
     }
     ushort3 q=ushort3(floor(saturate(code)*4095.f+.5f));

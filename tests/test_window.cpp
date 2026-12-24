@@ -846,6 +846,126 @@ private slots:
         w.reset();
     }
 
+    void hdrOutput() {
+        if(!ExportOptions::hasJxl())QSKIP("JPEG XL unavailable");
+        QSettings prefs;
+        prefs.remove("export");prefs.remove("outputSpace");
+        QTemporaryDir dir;
+        const auto source=dir.filePath("hdr.dng");
+        QVERIFY(makeDng(source));
+        w=std::make_unique<Window>();w->resize(1440,950);w->show();w->openFiles({source});
+        QTRY_VERIFY(w->ready());
+        auto *output=item<QComboBox>("output");
+        output->setCurrentIndex(2);
+        QTRY_VERIFY(w->ready());
+        auto current=[&]() -> const Frame & {return w->findChild<Inspector *>()->displayedFrame();};
+        QVERIFY(!current().edr.isNull());
+        QCOMPARE(current().edr.format(),QImage::Format_RGBA16FPx4);
+        QTRY_VERIFY(!item<QLabel>("edrStatus")->text().isEmpty());
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EDR"))
+            QTRY_VERIFY(item<QLabel>("edrStatus")->text().startsWith("EDR"));
+        snapshot("hdr");
+        btn("grid")->click();
+        QTest::mousePress(btn("compare"),Qt::LeftButton);
+        QTest::qWait(50);
+        QTest::mouseRelease(btn("compare"),Qt::LeftButton);
+        btn("grid")->click();
+        btn("clip")->click();
+        QTRY_VERIFY(item<QLabel>("edrStatus")->text().isEmpty());
+        btn("clip")->click();
+        QTRY_VERIFY(!item<QLabel>("edrStatus")->text().isEmpty());
+        btn("export")->click();
+        auto *dialog=item<ExportDialog>("exportDialog");
+        auto *type=item<QComboBox>("exportType");
+        QCOMPARE(type->currentText(),"JPEG XL");
+        QCOMPARE(dialog->options().bits(),12);
+        QVERIFY(btn("exportColor3")->isChecked());
+        QCOMPARE(dialog->target(),3);
+        btn("jxlDepth0")->click();
+        btn("exportColor0")->click();
+        QCOMPARE(dialog->options().bits(),16);
+        btn("exportColor3")->click();
+        QCOMPARE(dialog->options().bits(),10);
+        QVERIFY(!btn("exportColor2")->isVisible());
+        for(int i=0;i<3;i++) {
+            btn("jxlDepth"+QString::number(i))->click();
+            QCOMPARE(dialog->options().bits(),QList<int>({10,12,16})[i]);
+        }
+        if(ExportOptions::hasAvif()) {
+            type->setCurrentText("AVIF");
+            QCOMPARE(dialog->options().bits(),10);
+            btn("avifSampling1")->click();
+            QCOMPARE(dialog->options().avifSampling,1);
+            type->setCurrentText("JPEG XL");
+        }
+        btn("jxlDepth0")->click();
+        ExportDialog::remember(dialog->options(),dir.path(),2);
+        QCOMPARE(ExportDialog::lastUsed(2).jxlBits,10);
+        QCOMPARE(ExportDialog::lastUsed(0).jxlBits,16);
+        const auto shots=qEnvironmentVariable("ORIGIN_TEST_SHOTS");
+        if(!shots.isEmpty())QVERIFY(dialog->grab().save(shots+"/hdr-jxl.png"));
+        type->setCurrentText("JPEG");
+        QCOMPARE(output->currentIndex(),0);
+        QVERIFY(!btn("exportColor3")->isVisible());
+        type->setCurrentText("JPEG XL");
+        btn("exportColor3")->click();
+        QCOMPARE(output->currentIndex(),2);
+        QCOMPARE(dialog->options().bits(),10);
+        btn("cancel")->click();
+        QTRY_VERIFY(w->ready());
+        w.reset();
+        w=std::make_unique<Window>();w->show();w->openFiles({source});
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(item<QComboBox>("output")->currentIndex(),2);
+        QVERIFY(!current().edr.isNull());
+        item<QComboBox>("output")->setCurrentIndex(1);
+        QTRY_VERIFY(w->ready());
+        QVERIFY(current().edr.isNull());
+        w.reset();
+        prefs.remove("export");prefs.remove("outputSpace");
+    }
+
+    void hdrPhotograph() {
+        const auto path=qEnvironmentVariable("ORIGIN_D3500_TEST");
+        if(path.isEmpty())QSKIP("Set ORIGIN_D3500_DIR to exercise HDR zoom");
+        QTemporaryDir dir;
+        const auto file=dir.filePath(QFileInfo(path).fileName());
+        QVERIFY(QFile::copy(path,file));
+        QSettings prefs;
+        prefs.setValue("outputSpace","HDR PQ · 1000 nits");
+        w=std::make_unique<Window>();w->resize(1440,950);w->show();w->openFiles({file});
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        auto current=[&]() -> const Frame & {return w->findChild<Inspector *>()->displayedFrame();};
+        QVERIFY(!current().edr.isNull());
+        btn("scope1")->click();btn("scopeDomain1")->click();btn("expandWaveform")->click();
+        auto *large=item<QLabel>("waveformWindow");
+        QTRY_VERIFY(large->isVisible() && !large->pixmap().isNull());
+        auto *mode=item<QComboBox>("waveformMode");
+        for(int i:{1,2,0}) {
+            mode->setCurrentIndex(i);mode->activated(i);QTest::qWait(80);
+            QVERIFY(!large->pixmap().isNull());
+        }
+        auto shots=qEnvironmentVariable("ORIGIN_TEST_SHOTS");
+        if(!shots.isEmpty())QVERIFY(large->grab().save(shots+"/hdr-wave.png"));
+        large->close();
+        snapshot("hdr-photo");
+        btn("actual")->click();
+        auto *view=item<ImageView>("viewer");
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready() && !view->hdrTile().area.isEmpty(),15000);
+        auto previous=view->hdrTile().area;
+        auto center=view->rect().center();
+        QTest::mousePress(view,Qt::LeftButton,{},center);
+        QTest::mouseMove(view,center+QPoint(201,135));
+        QTest::mouseRelease(view,Qt::LeftButton,{},center+QPoint(201,135));
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready() && view->hdrTile().area!=previous,15000);
+        QCOMPARE(view->hdrTile().area,view->visiblePixels().area);
+        QTest::qWait(100);
+        btn("fit")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready() && view->hdrTile().area.isEmpty(),15000);
+        w.reset();
+        prefs.remove("outputSpace");
+    }
+
     void exportPreferencesAndLiveChanges() {
         QSettings s;
         s.remove("export");s.remove("exportFolder");s.remove("outputSpace");

@@ -1,4 +1,5 @@
 #include "film.h"
+#include "display.h"
 #include "raw.h"
 #include "scopes.h"
 #include "wave_kernel.h"
@@ -302,6 +303,14 @@ void verify(const RawPhoto &raw,Edit e,const Catalog &catalog,QSize raster,int t
         check(view.pixels.cacheKey()==whole && view.levels.json()==proof.levels.json(),"Pan changed Fit preview");
         check(difference(view.detail.pixels,proof.pixels.copy(part))<=1,"Tile edge mismatch");
         check(view.detail.sensorMask==proof.sensorMask.copy(part),"Wrong crop for sensor overlay");
+        if(target==hdr::Target) {
+            check(view.detail.edr.size()==part.size(),"Missing HDR zoom tile");
+            for(int y=0;y<part.height();y+=7) {
+                auto a=reinterpret_cast<const qfloat16 *>(view.detail.edr.constScanLine(y));
+                auto b=reinterpret_cast<const qfloat16 *>(gpu.edr.constScanLine(y+part.top()))+4*part.left();
+                for(int x=0;x<part.width()*4;x++)check(std::abs(float(a[x])-float(b[x]))<.01,"HDR pan overlap");
+            }
+        }
     };
     move({53,27,251,143});
     move({101,79,251,143});
@@ -521,7 +530,36 @@ void manualFirst(const RawPhoto &raw,const Catalog &c,const Edit &edit,const Fra
     }
 }
 
+void hdrReferences() {
+    for(auto [light,code]:{std::pair{0.f,0.f},{100.f,.50807842f},{203.f,.58068888f},{1000.f,.75182710f}}) {
+        check(std::abs(hdr::pq(light)-code)<.00001,"ST 2084 encoding");
+        check(std::abs(hdr::nits(code)-light)<.05,"ST 2084 EOTF");
+    }
+    for(auto [val,nits]:{std::pair{.18,14.31851},{1.,147.73858},{4.,488.19561}}) {
+        const auto rgb=hdr::linear2020(openDrt({val,val,val},hdr::Target));
+        for(int c=0;c<3;c++)check(std::abs(rgb[c]-nits)<.05,"HDR OpenDRT neutral");
+    }
+    for(float room:{1.f,1.25f,2.66f,5.f}) {
+        double prior=0;
+        for(int i=0;i<=1000;i++) {
+            const auto p=hdr::monitor(Vec{1,.25,.5}*(i/hdr::white()),room);
+            check(p.x>=prior && p.x<=room+.0001 && p.y==p.x*.25,"EDR rolloff");
+            prior=p.x;
+        }
+    }
+    check(hdr::height(0)==0 && hdr::height(1000)==1,"HDR waveform endpoints");
+    check(std::abs(hdr::height(100)-hdr::height(10)*2+hdr::height(1))<.00001,"HDR log ticks");
+    // A fully red 100-nit BT.2020 component contributes 26.27 nits Y.
+    const float red=hdr::signal(100),y=hdr::signal(26.27f);
+    const Sample sample{.5f,{},{red,0,0,y}};
+    WaveSpec spec{1,1,1,1,0,0,0,1,1};
+    check(std::abs(waveNits(&sample,spec,0).v[0]-100)<.03,"RGB nit scale");
+    spec.mode=1;
+    check(std::abs(waveNits(&sample,spec,0).v[2]-26.27)<.01,"Y nit scale");
+}
+
 void integration(const Catalog &c) {
+    hdrReferences();
     QTemporaryDir temp;
     RawPhoto raw;
     raw.profile=std::make_shared<Profile>(Profile::installed(dataRoot()));
@@ -564,6 +602,31 @@ void integration(const Catalog &c) {
     check(difference(printed.pixels.copy(31,27,303,200),printed.detail.pixels)<=1,"Film tile mismatch");
     check(printed.detail.metalFilm==printed.metalFilm,"Film zoom renderer");
     filmOrder(raw,c,film);
+    auto hdrFilm=film;
+    hdrFilm.values["ev"]=2;
+    auto hdrFrame=raw.renderFit(hdrFilm,c,hdr::Target,native,RenderMode::Preview);
+    check(hdrFrame.edr.size()==native,"Missing half-float fit buffer");
+    check(hdrFrame.metal || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"HDR preview fallback");
+    const auto samples=hdrFrame.scopeValues();
+    check(samples.size()==size_t(native.width()*native.height()),"Wrong HDR grid");
+    for(size_t i=0;i<samples.size();i+=71) {
+        const auto &s=samples[i].display;
+        const auto linear=hdr::linear2020({s[0],s[1],s[2]});
+        check(std::abs(hdr::y2020(linear)-hdr::nits(s[3]*hdr::peakCode()))<.15,"HDR Y is not linear");
+        const auto p3=hdr::p3(linear);
+        const auto *px=reinterpret_cast<const qfloat16 *>(hdrFrame.edr.constBits())+4*i;
+        for(int k=0;k<3;k++)check(std::abs(px[k]*hdr::white()-p3[k])<.65,"EDR preview differs from scope");
+    }
+    for(int mode:{0,1,2})for(bool filtered:{false,true}) {
+        bool gpu=false;
+        const auto metal=waveImage(hdrFrame,{257,165},false,mode,filtered,&gpu);
+        if(gpu) {
+            qputenv("ORIGIN_WAVEFORM_CPU","1");
+            auto cpu=waveImage(hdrFrame,{257,165},false,mode,filtered);
+            qunsetenv("ORIGIN_WAVEFORM_CPU");
+            check(difference(metal,cpu)<=2,"HDR waveform CPU and Metal differ");
+        } else check(!qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SCOPES_METAL"),"HDR waveform fallback");
+    }
     film.film.enabled=false;
     check(raw.renderFit(film,c,0,native,RenderMode::Preview).pixels==before.pixels,"Film bypass");
     bypass(raw,c,e);
@@ -604,6 +667,7 @@ void integration(const Catalog &c) {
         check(result.pixels!=automatic.pixels,"Lost manual Display curve");
         verify(raw,e,c,native,0);
         verify(raw,e,c,{389,247},1);
+        verify(raw,e,c,{389,247},hdr::Target);
         auto path=temp.filePath(mode==AutoCurve::PerChannel?"A.tif":"B.tif");
         ExportOptions options;
         options.gpu=false;options.zip=false;

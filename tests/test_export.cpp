@@ -1,5 +1,6 @@
 #include "raw.h"
 #include "preview_kernel.h"
+#include "hdr_kernel.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QTemporaryDir>
@@ -7,6 +8,12 @@
 #include <QtEndian>
 #include <cmath>
 #include <cstdio>
+#ifdef ORIGIN_HAS_JXL
+#include <jxl/decode_cxx.h>
+#endif
+#ifdef ORIGIN_HAS_AVIF
+#include <avif/avif.h>
+#endif
 
 using namespace origin;
 namespace {
@@ -16,6 +23,45 @@ QByteArray read(const QString &path) {
     check(file.open(QIODevice::ReadOnly),"Missing export");
     return file.readAll();
 }
+#ifdef ORIGIN_HAS_JXL
+std::vector<uint16_t> decodePQ(const QByteArray &data,QSize size,int bits) {
+    auto decoder=JxlDecoderMake(nullptr);
+    auto *d=decoder.get();
+    check(d && JxlDecoderSubscribeEvents(d,JXL_DEC_BASIC_INFO|JXL_DEC_COLOR_ENCODING|JXL_DEC_FULL_IMAGE)==JXL_DEC_SUCCESS,
+          "JPEG XL decoder");
+    check(JxlDecoderSetInput(d,reinterpret_cast<const uint8_t *>(data.constData()),data.size())==JXL_DEC_SUCCESS,"JXL input");
+    JxlDecoderCloseInput(d);
+    JxlBasicInfo info{};
+    JxlColorEncoding color{};
+    check(JxlDecoderProcessInput(d)==JXL_DEC_BASIC_INFO && JxlDecoderGetBasicInfo(d,&info)==JXL_DEC_SUCCESS &&
+          info.bits_per_sample==bits && info.exponent_bits_per_sample==0 && QSize(info.xsize,info.ysize)==size,
+          "JPEG XL dimensions or encoded precision");
+    check(JxlDecoderProcessInput(d)==JXL_DEC_COLOR_ENCODING &&
+          JxlDecoderGetColorAsEncodedProfile(d,JXL_COLOR_PROFILE_TARGET_ORIGINAL,&color)==JXL_DEC_SUCCESS &&
+          color.primaries==JXL_PRIMARIES_2100 && color.white_point==JXL_WHITE_POINT_D65 &&
+          color.transfer_function==JXL_TRANSFER_FUNCTION_PQ,"JPEG XL PQ color tags");
+    const JxlPixelFormat fmt{3,JXL_TYPE_UINT16,JXL_NATIVE_ENDIAN,0};
+    const JxlBitDepth depth{JXL_BIT_DEPTH_FROM_CODESTREAM,0,0};
+    std::vector<uint16_t> out(size_t(size.width())*size.height()*3);
+    check(JxlDecoderProcessInput(d)==JXL_DEC_NEED_IMAGE_OUT_BUFFER &&
+          JxlDecoderSetImageOutBuffer(d,&fmt,out.data(),out.size()*sizeof(uint16_t))==JXL_DEC_SUCCESS &&
+          JxlDecoderSetImageOutBitDepth(d,&depth)==JXL_DEC_SUCCESS &&
+          JxlDecoderProcessInput(d)==JXL_DEC_FULL_IMAGE,"JPEG XL lossless decode");
+    return out;
+}
+#endif
+#ifdef ORIGIN_HAS_AVIF
+void verifyAvif(const QByteArray &data,QSize size,int sampling) {
+    std::unique_ptr<avifDecoder,decltype(&avifDecoderDestroy)> decoder(avifDecoderCreate(),avifDecoderDestroy);
+    check(decoder && avifDecoderSetIOMemory(decoder.get(),reinterpret_cast<const uint8_t *>(data.constData()),data.size())==AVIF_RESULT_OK &&
+          avifDecoderParse(decoder.get())==AVIF_RESULT_OK,"AVIF header");
+    const auto *image=decoder->image;
+    check(image && QSize(image->width,image->height)==size && image->depth==10 && image->yuvRange==AVIF_RANGE_FULL &&
+          image->yuvFormat==(sampling?AVIF_PIXEL_FORMAT_YUV420:AVIF_PIXEL_FORMAT_YUV444) &&
+          image->colorPrimaries==AVIF_COLOR_PRIMARIES_BT2020 && image->transferCharacteristics==AVIF_TRANSFER_CHARACTERISTICS_PQ &&
+          image->matrixCoefficients==AVIF_MATRIX_COEFFICIENTS_BT2020_NCL,"AVIF PQ signal");
+}
+#endif
 void verify() {
     check(std::abs(acesCctEncode(-.001)-.062365296454181)<1.e-12 &&
           std::abs(acesCctEncode(0)-.0729055341958355)<1.e-12 &&
@@ -65,6 +111,46 @@ void verify() {
         check(report["width"]==size.width() && report["height"]==size.height(),"Wrong export extent");
         return report;
     };
+    bool rejected=false;
+    try {run("bad.tif",hdr::Target);}catch(const std::exception &){rejected=true;}
+    check(rejected && !QFile::exists(temp.filePath("bad.tif")),"HDR written as SDR TIFF");
+    if(ExportOptions::hasJxl()) {
+        ExportOptions scratch=o;
+        o.format=FileFormat::Jxl;o.effort=2;
+        std::vector<uint16_t> reference;
+        for(int b:{16,12,10}) {
+            o.jxlBits=b;
+            auto report=run(QString("hdr-%1.jxl").arg(b),hdr::Target);
+            check(report["target"]=="Rec.2100 PQ" && report["bits"]==b && report["peakNits"]==1000 &&
+                  report["referenceWhiteNits"]==203 && report["transfer"]=="ST 2084","HDR JXL metadata");
+#ifdef ORIGIN_HAS_JXL
+            auto codes=decodePQ(read(temp.filePath(QString("hdr-%1.jxl").arg(b))),size,b);
+            const int maxCode=(1<<b)-1;
+            auto peak=*std::max_element(codes.begin(),codes.end());
+            check(peak>.5*maxCode && peak<=std::round(hdr::peakCode()*maxCode),"Absolute PQ code range");
+            if(b==16)reference=std::move(codes);
+            else for(size_t i=0;i<codes.size();i++) {
+                // Allow half a code for each independent rounding from float.
+                const double scale=maxCode/65535.;
+                check(std::abs(codes[i]-reference[i]*scale)<=.5*(1.+scale)+.0001,"JPEG XL depth rescale");
+            }
+#endif
+        }
+        o=scratch;
+    }
+    if(ExportOptions::hasAvif()) {
+        ExportOptions scratch=o;
+        o.format=FileFormat::Avif;o.avifSpeed=10;
+        for(int sampling:{0,1}) {
+            o.avifSampling=sampling;
+            auto report=run(QString("hdr-%1.avif").arg(sampling),hdr::Target);
+            check(report["bits"]==10 && report["subsampling"]==(sampling?"4:2:0":"4:4:4"),"HDR AVIF settings");
+#ifdef ORIGIN_HAS_AVIF
+            verifyAvif(read(temp.filePath(QString("hdr-%1.avif").arg(sampling))),size,sampling);
+#endif
+        }
+        o=scratch;
+    }
     // Compare the full 16-bit strips, including Metal when available.
     const auto saved=e;
     e.values["subSat"]=42;

@@ -1,19 +1,27 @@
 #include "exportdialog.h"
+#include "hdr_kernel.h"
 
 namespace origin {
 // Use stable suffixes and sampling names. The menu can change when a
 // codec is unavailable or when a selection contains example photos.
 namespace {
+const QList<int> depths{10,12,16};
+QString depthKey(int target) {return target==hdr::Target?"jxl/pqBits":"jxl/bits";}
+int savedDepth(int target) {
+    const int n=QSettings().value("export/"+depthKey(target)).toInt();
+    return depths.contains(n)?n:target==hdr::Target?12:16;
+}
 const QStringList samplingNames={"444","422","420"};
 }
 
-ExportOptions ExportDialog::lastUsed() {
+ExportOptions ExportDialog::lastUsed(int target) {
     ExportOptions o;
     QSettings s;
     s.beginGroup("export");
     const auto suffix=s.value("format").toString();
-    for(auto f:{FileFormat::Tiff,FileFormat::Jpeg,FileFormat::Jxl,FileFormat::Dng,FileFormat::Png,FileFormat::Recipe}) {
-        if(ExportOptions{.format=f}.suffix()==suffix && (f!=FileFormat::Jxl || ExportOptions::hasJxl()))
+    for(auto f:{FileFormat::Tiff,FileFormat::Jpeg,FileFormat::Jxl,FileFormat::Avif,FileFormat::Dng,FileFormat::Png,FileFormat::Recipe}) {
+        if(ExportOptions{.format=f}.suffix()==suffix && (f!=FileFormat::Jxl || ExportOptions::hasJxl()) &&
+           (f!=FileFormat::Avif || ExportOptions::hasAvif()))
             o.format=f;
     }
     auto number=[&](QString key,int fallback,int min,int max) {
@@ -29,6 +37,10 @@ ExportOptions ExportDialog::lastUsed() {
     const auto index=samplingNames.indexOf(s.value("jpeg/sampling").toString());
     if(index>=0)o.subsampling=int(index);
     o.progressive=s.value("jpeg/progressive",o.progressive).toBool();
+    o.avifQuality=number("avif/quality",o.avifQuality,1,100);
+    o.avifSpeed=number("avif/speed",o.avifSpeed,0,10);
+    o.avifSampling=number("avif/sampling",0,0,1);
+    o.jxlBits=savedDepth(target);
     o.lossless=s.value("jxl/lossless",o.lossless).toBool();
     o.effort=number("jxl/effort",o.effort,1,9);
     o.distance=number("jxl/distanceTenths",qRound(o.distance*10),1,100)/10.;
@@ -40,7 +52,7 @@ QString ExportDialog::lastFolder(const QString &fallback) {
     return dir.isAbsolute() && dir.isDir() && dir.isWritable()?dir.absoluteFilePath():fallback;
 }
 
-void ExportDialog::remember(const ExportOptions &o,const QString &folder) {
+void ExportDialog::remember(const ExportOptions &o,const QString &folder,int target) {
     QSettings s;
     s.setValue("exportFolder",QDir(folder).absolutePath());
     s.beginGroup("export");
@@ -52,6 +64,10 @@ void ExportDialog::remember(const ExportOptions &o,const QString &folder) {
     s.setValue("jpeg/quality",o.quality);
     s.setValue("jpeg/sampling",samplingNames.at(o.subsampling));
     s.setValue("jpeg/progressive",o.progressive);
+    s.setValue("avif/quality",o.avifQuality);
+    s.setValue("avif/speed",o.avifSpeed);
+    s.setValue("avif/sampling",o.avifSampling);
+    s.setValue(depthKey(target),o.jxlBits);
     s.setValue("jxl/lossless",o.lossless);
     s.setValue("jxl/effort",o.effort);
     s.setValue("jxl/distanceTenths",qRound(o.distance*10));
@@ -121,12 +137,17 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     if(raw) {
         add("TIFF",FileFormat::Tiff);add("JPEG",FileFormat::Jpeg);
         if(ExportOptions::hasJxl())add("JPEG XL",FileFormat::Jxl);
+        if(ExportOptions::hasAvif())add("AVIF",FileFormat::Avif);
         add("Linear DNG",FileFormat::Dng);
     }
     add("PNG",FileFormat::Png);add("Recipe JSON",FileFormat::Recipe);
-    format->setCurrentIndex(std::max(0,format->findData(int(o.format))));
+    auto initial=o.format;
+    if(raw && space==hdr::Target && initial!=FileFormat::Jxl && initial!=FileFormat::Avif)
+        initial=ExportOptions::hasJxl()?FileFormat::Jxl:FileFormat::Avif;
+    format->setCurrentIndex(std::max(0,format->findData(int(initial))));
     line("Format",format);
-    color=new Segments("exportColor",{"sRGB","Display P3","AP1 / ACEScct"},space);
+    color=new Segments("exportColor",{"sRGB","Display P3","AP1 / ACEScct","HDR PQ"},space==hdr::Target?3:space);
+    color->option(3)->setToolTip("Rec.2100 PQ · P3-D65 limited · 1,000 nits · 203-nit white guide");
     color->option(2)->setToolTip("16-bit scene TIFF including film and scene edits, before OpenDRT and display curves.");
     auto *colorLine=line("Color space",color);
     auto *xyzLine=line("Color space",new QLabel("XYZ D50  ·  16-bit linear"));
@@ -144,6 +165,22 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     progressive->setObjectName("exportProgressive");
     progressive->setChecked(o.progressive);
     auto *progressiveLine=line("Encoding",progressive);
+    jxlDepth=new Segments("jxlDepth",{"10-bit","12-bit","16-bit"},depths.indexOf(o.jxlBits));
+    pendingDepth[0]=depths.indexOf(savedDepth(0));
+    pendingDepth[1]=depths.indexOf(savedDepth(hdr::Target));
+    auto selectSpace=[this](int next) {
+        pendingDepth[displaySpace==hdr::Target]=jxlDepth->index();
+        displaySpace=next;
+        jxlDepth->select(pendingDepth[next==hdr::Target]);
+        emit spaceChanged(displaySpace);
+    };
+    auto *jxlDepthLine=line("Bit depth",jxlDepth);
+    auto *avifDepth=line("Bit depth",new QLabel("10-bit"));
+    avifQuality=slider("Quality",1,100,o.avifQuality);
+    avifQuality->setObjectName("avifQuality");
+    avifSampling=new Segments("avifSampling",{"4:4:4","4:2:0"},o.avifSampling);
+    auto *avifSampleLine=line("Subsampling",avifSampling);
+    avifSpeed=slider("Speed",0,10,o.avifSpeed);
     mode=new Segments("jxlMode",{"Lossless","Lossy"},!o.lossless);
     auto *modeLine=line("Compression",mode);
     distance=slider("Distance",1,100,qRound(o.distance*10),10);
@@ -162,9 +199,18 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     auto updateForm=[=,this] {
         const auto f=FileFormat(format->currentData().toInt());
         const bool jpeg=f==FileFormat::Jpeg,jxl=f==FileFormat::Jxl;
-        const bool tiff=f==FileFormat::Tiff;
+        const bool tiff=f==FileFormat::Tiff,avif=f==FileFormat::Avif;
+        if(displaySpace==hdr::Target && (jpeg || f==FileFormat::Png || (tiff && !tiffAces))) {
+            selectSpace(0);
+        }
+        color->option(3)->setVisible(jxl || avif);
+        jxlDepthLine->setVisible(jxl);
+        avifDepth->setVisible(avif);
+        avifQuality->parentWidget()->parentWidget()->setVisible(avif);
+        avifSpeed->parentWidget()->parentWidget()->setVisible(avif);
+        avifSampleLine->setVisible(avif);
         color->option(2)->setVisible(tiff);
-        color->select(tiff && tiffAces?2:displaySpace);
+        color->select(tiff && tiffAces?2:displaySpace==hdr::Target?3:displaySpace);
         colorLine->setVisible(f!=FileFormat::Dng && f!=FileFormat::Recipe);
         xyzLine->setVisible(f==FileFormat::Dng);
         depthLine->setVisible(tiff && !tiffAces);
@@ -183,12 +229,9 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         layout()->activate();
         setFixedHeight(layout()->sizeHint().height());
     };
-    connect(color,&Segments::selected,this,[this,updateForm](int index){
+    connect(color,&Segments::selected,this,[this,updateForm,selectSpace](int index){
         if(FileFormat(format->currentData().toInt())==FileFormat::Tiff)tiffAces=index==2;
-        if(index!=2) {
-            displaySpace=index;
-            emit spaceChanged(index);
-        }
+        if(index!=2)selectSpace(index==3?hdr::Target:index);
         updateForm();
     });
     connect(format,&QComboBox::currentIndexChanged,this,updateForm);
@@ -203,6 +246,8 @@ ExportOptions ExportDialog::options() const {
     o.gpu=processor->index()==0;
     o.tiffBits=depth->index()==1?16:8;o.zip=compression->index()==1;
     o.quality=quality->value();o.subsampling=sampling->index();o.progressive=progressive->isChecked();
+    o.jxlBits=depths.at(jxlDepth->index());
+    o.avifQuality=avifQuality->value();o.avifSampling=avifSampling->index();o.avifSpeed=avifSpeed->value();
     o.lossless=mode->index()==0;o.effort=effort->value();o.distance=distance->value()/10.;
     return o;
 }

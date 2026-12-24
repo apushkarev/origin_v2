@@ -316,10 +316,26 @@ ImageView::ImageView() {
     setMouseTracking(true);
     setObjectName("viewer");
     setMinimumSize(180,140);
+    connect(&monitorTimer,&QTimer::timeout,this,[this]{
+        if(isVisible() && surface && std::abs(surface->headroom()-headroom)>.005f)update();
+    });
     setCursor(Qt::OpenHandCursor);
 }
-void ImageView::showFrame(const QImage &image,const QImage &tile,Viewport location) {
+void ImageView::showFrame(const QImage &image,const QImage &tile,Viewport location,
+                          const QImage &hdrImage,const QImage &hdrDetail) {
     frame=image;detail=tile;where=location;
+    extended=hdrImage;extendedDetail=hdrDetail;
+    if(extended.isNull()) {
+        monitorTimer.stop();
+        surface.reset();
+        if(!monitorLabel.isEmpty()) {monitorLabel.clear();emit monitorChanged({});}
+    }
+#ifdef Q_OS_MACOS
+    else if(!surface) {
+        surface=EdrSurface::create(this);
+        if(surface)monitorTimer.start(500);
+    }
+#endif
     restrictPan();update();
 }
 QSize ImageView::fitPixels() const {
@@ -393,12 +409,22 @@ void ImageView::paintEvent(QPaintEvent *) {
     if (frame.isNull()) return;
     p.setRenderHint(QPainter::SmoothPixmapTransform,ratio()<2);
     auto r=bounds();
-    p.drawImage(r,frame);
+    QRectF tile;
     if(!detail.isNull() && !where.area.isEmpty()) {
         const double dx=r.width()/where.raster.width(),dy=r.height()/where.raster.height();
         const auto &a=where.area;
-        p.drawImage(QRectF(r.x()+a.x()*dx,r.y()+a.y()*dy,a.width()*dx,a.height()*dy),detail);
+        tile=QRectF(r.x()+a.x()*dx,r.y()+a.y()*dy,a.width()*dx,a.height()*dy);
     }
+    if(!extended.isNull()) {
+        const bool live=surface && surface->draw(extended,extendedDetail,r,tile,grid);
+        if(!live) {surface.reset();monitorTimer.stop();}
+        headroom=live?surface->headroom():0;
+        const QString label=live && headroom>1.001f?QString("EDR · %1×").arg(headroom,0,'f',2):"SDR proof";
+        if(monitorLabel!=label) {monitorLabel=label;emit monitorChanged(label);}
+        if(live)return;
+    }
+    p.drawImage(r,frame);
+    if(!tile.isEmpty())p.drawImage(tile,detail);
     if (grid) {
         p.setPen(QColor(255,255,255,130));
         for (int i=1;i<=2;++i) {
@@ -440,7 +466,7 @@ LightGrid::LightGrid(const Catalog &c):catalog(c) {
     setCursor(Qt::PointingHandCursor);
 }
 void LightGrid::refresh(QString f,QString id,int t,bool locked) {
-    family=f;active=id;target=t;
+    family=f;active=id;target=std::min(1,t);
     ids=f=="Planckian"?QStringList{}:catalog.groups.value(f);
     if(ids.size()==1)ids.clear();
     setVisible(!ids.empty());setEnabled(!locked);

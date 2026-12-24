@@ -8,7 +8,7 @@
 
 namespace origin {
 struct ScenePixel;
-enum class FileFormat { Tiff, Jpeg, Jxl, Dng, Png, Recipe };
+enum class FileFormat { Tiff, Jpeg, Jxl, Dng, Png, Recipe, Avif };
 
 struct ExportOptions {
     FileFormat format=FileFormat::Tiff;
@@ -20,13 +20,17 @@ struct ExportOptions {
     bool progressive=false;
     bool lossless=true;
     int effort=7;
+    int jxlBits=16;
+    int avifQuality=92,avifSpeed=7,avifSampling=0;
     double distance=1.;
     static bool hasJxl();
+    static bool hasAvif();
     bool acesCct() const {return format==FileFormat::Tiff && tiffAces;}
     int bits() const;
+    int channelBytes() const {return bits()>8?2:1;}
     QString suffix() const;
     QString filter() const;
-    void validate() const;
+    void validate(int target=0) const;
 };
 
 bool exportPathAvailable(const QString &path,const ExportOptions &options);

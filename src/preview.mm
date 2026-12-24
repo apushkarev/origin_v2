@@ -4,6 +4,7 @@
 #include "preview_kernel.h"
 #include "camera_kernel.h"
 #include "display.h"
+#include "hdr_kernel.h"
 #include <QDebug>
 #include <QFile>
 #include <algorithm>
@@ -19,7 +20,7 @@ static_assert(sizeof(int)==4 && sizeof(float)==4 && sizeof(QRgb)==4);
 
 namespace {
 id<MTLLibrary> previewLibrary() {
-    static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h"});
+    static auto lib=metal::shaders({":/src/hdr_kernel.h",":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h"});
     return lib;
 }
 
@@ -70,7 +71,7 @@ struct Device {
     } tables[2];
     int nextTable=0;
     id<MTLBuffer> transfer=nil;
-    id<MTLBuffer> gains=nil,curves=nil,pixels=nil,skin=nil,unused=nil,invalid=nil;
+    id<MTLBuffer> gains=nil,curves=nil,pixels=nil,edr=nil,skin=nil,unused=nil,invalid=nil;
 
     Device() {
         if(!queue)return;
@@ -210,6 +211,7 @@ struct Device {
         }
         if(!reserve(gains,job.gains.size_bytes()) || !reserve(curves,curveBytes) ||
            !reserve(pixels,bytes) || !reserve(unused,0) ||
+           (p.target==hdr::Target && (!job.edr || job.edr->isNull() || !reserve(edr,bytes*2))) ||
            (p.monitor && !reserve(skin,bytes)) ||
            !reserve(invalid,sizeof(unsigned)))return false;
         if(!job.gains.empty())std::memcpy(gains.contents,job.gains.data(),job.gains.size_bytes());
@@ -228,6 +230,7 @@ struct Device {
         [encoder setBuffer:scope?scope->buffer->rgb:unused offset:0 atIndex:5];
         [encoder setBuffer:invalid offset:0 atIndex:6];
         [encoder setBuffer:p.monitor?skin:unused offset:0 atIndex:7];
+        [encoder setBuffer:p.target==hdr::Target?edr:unused offset:0 atIndex:8];
         const auto threads=std::min(pipeline.threadExecutionWidth*8,pipeline.maxTotalThreadsPerThreadgroup);
         const auto groups=(size_t(p.width)*p.height+threads-1)/threads;
         [encoder dispatchThreadgroups:MTLSizeMake(groups,1,1) threadsPerThreadgroup:MTLSizeMake(threads,1,1)];
@@ -241,6 +244,11 @@ struct Device {
         }
         if(*static_cast<const unsigned *>(invalid.contents))return false;
         // Publish all destinations only after the complete dispatch succeeded.
+        if(p.target==hdr::Target) {
+            const auto *half=static_cast<const uchar *>(edr.contents);
+            for(int y=0;y<p.height;y++)
+                std::memcpy(job.edr->scanLine(dest.y()+y)+8*dest.x(),half+y*p.width*8,8*p.width);
+        }
         if(p.monitor) {
             const auto *overlay=static_cast<const QRgb *>(skin.contents);
             for(int y=0;y<p.height;y++)
@@ -304,7 +312,7 @@ bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pas
         configure(pass,p,segments);
         p.bits=options.bits();
         p.acesCct=options.acesCct();
-        size_t count=size_t(p.width)*p.height,bytes=count*3*(p.bits/8);
+        size_t count=size_t(p.width)*p.height,bytes=count*3*options.channelBytes();
         auto blank=metal::allocate(64);
         auto curves=segments.empty()?blank:metal::copy(segments.data(),segments.size()*sizeof(PreviewSegment));
         auto output=metal::allocate(bytes,true),stats=metal::allocate(2*sizeof(unsigned),true);
@@ -321,7 +329,7 @@ bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pas
 bool autoCandidates(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,
                     std::vector<unsigned> &indices) {
     @autoreleasepool {
-        static auto lib=metal::shaders({":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h",":/src/analysis_kernel.h"});
+        static auto lib=metal::shaders({":/src/hdr_kernel.h",":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h",":/src/analysis_kernel.h"});
         static auto rank=metal::kernel(lib,@"rankCodes"),sum=metal::kernel(lib,@"sumCodes"),
                     cut=metal::kernel(lib,@"cutoffs"),select=metal::kernel(lib,@"candidates");
         if(!rank || !sum || !cut || !select)return false;

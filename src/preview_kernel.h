@@ -100,7 +100,7 @@ inline float3 finishDisplay(float3 rgb,constant const PreviewUniforms &p,
                             device const PreviewSegment *segments) {
     rgb=displayCurves(rgb,p,segments);
     for(int c=0;c<3;++c)rgb[c]=saturate((rgb[c]-p.black[c])*p.inverseRange[c]);
-    return rgb;
+    return p.target==hdr::Target?hdr::limit(rgb):rgb;
 }
 
 kernel void exportRGB(constant const PreviewUniforms &p [[buffer(0)]],
@@ -121,9 +121,12 @@ kernel void exportRGB(constant const PreviewUniforms &p [[buffer(0)]],
     if(p.acesCct) {
         if(any(rgb<0.f) || any(rgb>1.f))atomic_fetch_add_explicit(stats+1,1u,memory_order_relaxed);
         rgb=saturate(rgb);
-    } else rgb=finishDisplay(rgb,p,segments);
-    if(p.bits==16) {
-        ushort3 code=ushort3(rgb*65535.f+.5f);
+    } else {
+        rgb=finishDisplay(rgb,p,segments);
+        if(p.target==hdr::Target)rgb*=hdr::peakCode();
+    }
+    if(p.bits>8) {
+        ushort3 code=ushort3(rgb*float((1u<<p.bits)-1u)+.5f);
         for(uint c=0;c<3;c++) {
             output[6*tid+2*c]=uchar(code[c]&255);
             output[6*tid+2*c+1]=uchar(code[c]>>8);
@@ -141,6 +144,7 @@ kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
                         device PreviewSample *samples [[buffer(5)]],
                         device atomic_uint *invalid [[buffer(6)]],
                         device uint *skin [[buffer(7)]],
+                        device half4 *edr [[buffer(8)]],
                         uint tid [[thread_position_in_grid]]) {
     if(tid>=uint(p.width*p.height))return;
     int x=tid%p.width,y=tid/p.width;
@@ -152,7 +156,19 @@ kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
         return;
     }
     rgb=finishDisplay(rgb,p,segments);
-    uint3 q=uint3(rgb*255.f+.5f);
+    float3 proof=rgb;
+    float luminance;
+    if(p.target==hdr::Target) {
+        float3 linear=hdr::linear2020(rgb);
+        float3 relative=clamp(hdr::p3(linear),0.f,hdr::peak())/hdr::white();
+        edr[tid]=half4(half3(relative),1.h);
+        proof=hdr::proof(relative);
+        luminance=hdr::signal(hdr::y2020(linear));
+    } else {
+        float3 weights=p.target?float3(.22897f,.69174f,.07929f):float3(.2126f,.7152f,.0722f);
+        luminance=dot(weights,rgb);
+    }
+    uint3 q=uint3(proof*255.f+.5f);
     pixels[tid]=0xff000000u|(q.r<<16)|(q.g<<8)|q.b;
     if(p.monitor) {
         float3 sample=p.monitor==2?float3(stops(v.r),stops(v.g),stops(v.b)):rgb;
@@ -167,8 +183,7 @@ kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
             samples[j].display[c]=rgb[c];
         }
         samples[j].scene[3]=stops(dot(ap1Y,v));
-        float3 weights=p.target?float3(.22897f,.69174f,.07929f):float3(.2126f,.7152f,.0722f);
-        samples[j].display[3]=dot(weights,rgb);
+        samples[j].display[3]=luminance;
     }
 }
 #endif

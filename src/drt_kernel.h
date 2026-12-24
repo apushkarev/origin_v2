@@ -1,7 +1,7 @@
 // OpenDRT v1.1.0 Standard, by Jed Smith. GNU GPL v3.
 // Derived from the Trichromate NumPy port of OpenDRT.dctl.
 // https://github.com/jedypod/open-display-transform/tree/v1.1.0
-// See licenses/OpenDRT-GPLv3.txt. Only the 100 nit SDR presets are implemented.
+// See licenses/OpenDRT-GPLv3.txt. SDR and 1,000-nit Rec.2100 PQ.
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
@@ -13,6 +13,7 @@ inline float3 matrixRGB(constant const float *m,float3 v) {
 #else
 #pragma once
 #include "display.h"
+#include "hdr_kernel.h"
 #include <algorithm>
 #include <cmath>
 namespace origin::drt {
@@ -27,10 +28,11 @@ inline float hueWeight(float hue,float offset,float width) {
     float x=fmod(hue-offset+pi,2*pi)-pi;
     return exp(-x*x/width);
 }
-inline float drtCode(float x,float softness,float scale) {
+inline float drtCode(float x,float softness,float scale,bool linear=false) {
     if (x<=10*softness)x=softness*log(1+exp(x/softness));
+    if(linear)return x*scale;
     float u=clamp(x*scale,0.f,1.f);
-    // Request linear display light from the preset. Both tagged targets use sRGB transfer.
+    // Request linear display light from the preset. Both SDR targets use sRGB transfer.
     return u<=.0031308f?12.92f*u:1.055f*pow(u,1/2.4f)-.055f;
 }
 #ifdef __METAL_VERSION__
@@ -54,23 +56,26 @@ inline Vec standard(Vec p,int target,const Matrix &to709,const Matrix &fromP3) {
 
     const float brilliance=(-2.5f*red-1.5f*green-1.5f*blue)*pow(d,1/.35f);
     n*=exp2(brilliance*sqrt(n/(1+n)));
-    const float exponent=target?1.509090909090909f:1.580952380952381f;
+    const bool pqOutput=target==hdr::Target;
+    // OpenDRT 1.1.0 Standard. HDR grey boost .13, HDR purity .5, dark surround.
+    const float exponent=pqOutput?1.66f:target?1.509090909090909f:1.580952380952381f;
     const float t=pow(n/(n+.5555960083320487f),exponent),u=1-t;
-    n=pow(n/(n+.5472814274214447f),exponent);
+    const float pt=pqOutput?pow(n/(n+1.3688234126791856f),exponent):t,pu=1-pt;
+    n=pow(n/(n+(pqOutput?2.1820508170263224f:.5472814274214447f)),exponent);
 
     const float hc=(u*(1-d)+d*t)*d*red;
     const float factor=1+hc*(1-2*pow(u,1/.3f));
     g*=factor;b*=factor;
-    const float hx=wr*d*pow(t,1/.6f)*.6f,hy=green*d*t*(-.35f),hz=wb*d*t*(-.66f);
+    const float hx=wr*d*pow(pt,1/.6f)*.6f,hy=green*d*pt*(-.35f),hz=wb*d*pt*(-.66f);
     r+=hz-hy;g+=hx-hz;b+=hy-hx;
-    const float cyan=wc*d*u*(-.25f);
+    const float cyan=wc*d*pu*(-.25f);
     g+=cyan;b-=cyan;
 
-    const float low=1+4*u*(.25f+.5f*wr+.1f*wb);
+    const float low=1+4*pu*(.25f+.5f*wr+.1f*wb);
     const float high=(1-d*.5f*wr)*(1-.25f*d);
-    float purity=pow(1-pow(t,low),high);
+    float purity=pow(1-pow(pt,low),high);
     purity*=1+.4f*exp(-4*d*d)*u*u*u*u;
-    purity*=1-.8f*exp(-5*d*d)*pow(t,1/1.4f);
+    purity*=1-.8f*exp(-5*d*d)*pow(pt,1/1.4f);
     r=r*purity+(1-purity);g=g*purity+(1-purity);b=b*purity+(1-purity);
     const float sat=(r*.25f+g*.2f+b*.55f)*.35f;
     r=(r-sat)/.65f;g=(g-sat)/.65f;b=(b-sat)/.65f;
@@ -86,8 +91,9 @@ inline Vec standard(Vec p,int target,const Matrix &to709,const Matrix &fromP3) {
     distance=1.1f*distance*distance/(distance+.1f);
     const float post=exp2((-.5f+(-1.25f*red-1.25f*green-.25f*blue)*d)*distance*n);
     r*=post;g*=post;b*=post;
-    n*=1.0100415324384389f;
+    n*=pqOutput?10.05548882767193f:1.0100415324384389f;
     n=n*n/(n+.003f);
+    if(pqOutput)return hdr::fromP3({drtCode(r,.06f,n*100,true),drtCode(g,.08f,n*100,true),drtCode(b,.06f,n*100,true)});
     return {drtCode(r,.06f,n),drtCode(g,.08f,n),drtCode(b,.06f,n)};
 }
 

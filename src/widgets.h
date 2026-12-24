@@ -1,5 +1,6 @@
 #pragma once
 #include "processing.h"
+#include "edr.h"
 #include <QtWidgets>
 
 namespace origin {
@@ -52,9 +53,11 @@ class ImageView : public QWidget {
     Q_OBJECT
 public:
     ImageView();
-    void showFrame(const QImage &image,const QImage &detail={},Viewport where={});
+    void showFrame(const QImage &image,const QImage &detail={},Viewport where={},
+                   const QImage &hdrImage={},const QImage &hdrDetail={});
     QSize fitPixels() const;
     Viewport visiblePixels() const;
+    Viewport hdrTile() const {return extendedDetail.isNull()?Viewport{}:where;}
     double pixelScale() const {return ratio()*devicePixelRatioF();}
     void setNativeSize(QSize size) {nativeSize=size;}
     void setPicking(bool value);
@@ -68,6 +71,7 @@ signals:
     void hovered(QPoint pos);
     void zoomChanged();
     void viewportChanged();
+    void monitorChanged(QString text);
 protected:
     void paintEvent(QPaintEvent *) override;
     void wheelEvent(QWheelEvent *) override;
@@ -77,7 +81,11 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *) override;
     void resizeEvent(QResizeEvent *) override;
 private:
-    QImage frame,detail;
+    QImage frame,detail,extended,extendedDetail;
+    std::unique_ptr<EdrSurface> surface;
+    QTimer monitorTimer;
+    float headroom=0;
+    QString monitorLabel;
     Viewport where;
     bool event(QEvent *event) override;
     QSize nativeSize;

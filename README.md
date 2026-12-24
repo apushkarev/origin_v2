@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Canon EOS R5 Mark I
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.17.3) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.18.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Origin skips subfolders and loads matching edit sidecars. One progress dialog covers the batch. The first readable photo opens in the viewer. Origin loads the other previews in parallel and preserves file order. Embedded JPEG and RGB previews, including Leica M9 thumbnails, appear while Origin develops the visible edits. Processing and export always use the original RAW.
 
@@ -72,7 +72,7 @@ A rendered RGB export also writes a record such as `DSC_5630-origin.tif.edits.js
 
 Click **Export** for one photo. The button stays available during slider changes. Each export captures the current edit values even if a preview is still rendering. Command-click individual thumbnails or Shift-click a range to export a selection. Choose a folder for a batch. Origin captures each photo’s edits and crop and assigns filenames in filmstrip order. It adds `-origin` to each name and appends `-2`, `-3` and so on to avoid collisions.
 
-Origin exports up to four photos at a time on Metal. JPEG XL and CPU exports use up to two workers because they also process each image on multiple threads. Files can finish in any order. The progress dialog counts completed jobs. If a photo fails, the rest continue and Origin lists the failures together at the end.
+Origin exports up to four photos at a time on Metal. JPEG XL, AVIF and CPU exports use up to two workers because they also process each image on multiple threads. Files can finish in any order. The progress dialog counts completed jobs. If a photo fails, the rest continue and Origin lists the failures together at the end.
 
 After a successful save, the top bar shows **Exported** for about 3.6 seconds. The viewer stays in place. A zoomed view, clipping overlay, grid or held Compare button never changes the exported extent or settings.
 
@@ -80,26 +80,40 @@ After a successful save, the top bar shows **Exported** for about 3.6 seconds. T
 | --- | --- |
 | TIFF | sRGB and Display P3 support 8 or 16 bits. AP1 / ACEScct uses 16 bits. All three support ZIP or uncompressed output. Defaults to 16-bit with ZIP. |
 | JPEG | Quality 1–100, 4:4:4, 4:2:2 or 4:2:0 subsampling and a Progressive checkbox. Defaults to quality 95, 4:4:4 and baseline encoding. |
-| JPEG XL | 16-bit input. Lossless or lossy with distance 0.1–10 and effort 1–9. Smaller distances favor fidelity. Higher effort spends more time encoding. Defaults to lossless and effort 7. |
+| JPEG XL | 10, 12 or 16 bits. HDR defaults to 12 bits and SDR to 16 bits. Lossless by default at effort 7. Lossy distance ranges from 0.1 to 10. Smaller distances favor fidelity. Higher effort (1–9) spends more time encoding. |
+| AVIF | 10 bits. Quality 1–100, speed 0–10 and 4:4:4 or 4:2:0. Defaults to quality 92, speed 7 and 4:4:4. |
 | Linear DNG | 16-bit XYZ D50, upright with the selected crop, full-size LinearRaw subimage and separate thumbnail. |
 | PNG | 8 bits per channel at native size. |
 | Recipe JSON | Source identity, settings, framing and profile details. |
 
-Origin remembers the last successful export folder and format, renderer, TIFF scene export choice, display depth and compression, JPEG quality, subsampling and progressive flag, and JPEG XL mode, distance and effort across launches. If the folder is unavailable, the source folder is used. Canceling an export keeps the previous file settings.
+Origin remembers the last successful export folder and format, renderer, TIFF scene export choice, display depth and compression, JPEG quality, subsampling and progressive flag, JPEG XL mode, distance, effort and separate SDR and HDR bit depths, and AVIF quality, speed and sampling across launches. If the folder is unavailable, the source folder is used. Canceling an export keeps the previous file settings.
 
-**AP1 / ACEScct** is available under **Export → TIFF → Color space**. It saves the scene in a full-range 16-bit RGB TIFF for Trichromate or a grading application. Choose ACEScct as the input encoding in the receiving application. The toolbar and preview retain their sRGB or Display P3 setting.
+**AP1 / ACEScct** is available under **Export → TIFF → Color space**. It saves the scene in a full-range 16-bit RGB TIFF for Trichromate or a grading application. Choose ACEScct as the input encoding in the receiving application. The toolbar and preview retain their display setting.
 
 The exported scene includes camera white balance, recovery, Profile EV, the camera transform and all enabled scene edits, including post-conversion CAT, film and scene curves. It stops before OpenDRT, manual Display curves and Auto Curves. The [ACEScct transfer](https://docs.acescentral.com/encodings/acescct/) preserves small negative values and above-white highlights. Encoded values outside 0–1 are clipped when written. The accompanying JSON counts each affected pixel once in `outOfRangePixels`. TIFF tags describe the encoding, AP1 primaries and ACES white. This scene TIFF has no display ICC profile.
 
-For **sRGB** and **Display P3**, the toolbar and Export share one saved setting. Choosing **sRGB** or **Display P3** updates the preview immediately, even if you later close the dialog. Linear DNG always uses XYZ D50. On macOS, Origin converts the display copy to the window's tagged Display P3 space. The operating system handles the monitor profile. The file, scopes, Auto Curves and clipping thresholds all use the selected output space. Compare at 100% in a color-managed viewer for a check without Fit resampling.
+The toolbar and Export share one saved display setting. Choosing **sRGB**, **Display P3** or **HDR PQ** updates the preview immediately, even if you later close the dialog. Linear DNG always uses XYZ D50. On macOS, Origin converts the display copy to the window's tagged Display P3 space. The operating system handles the monitor profile. The file, scopes, Auto Curves and clipping thresholds all use the selected output space. Compare at 100% in a color-managed viewer for a check without Fit resampling.
 
-For display exports Origin applies the complete grade, OpenDRT, manual Display curves and Auto Curves, then embeds the selected profile. The examples in `--gallery` support PNG and JSON only.
+For display exports Origin applies the complete grade, OpenDRT, manual Display curves and Auto Curves, then tags the selected color space. The examples in `--gallery` support PNG and JSON only.
 
 **Linear DNG** writes a single XYZ D50 file after demosaicing, selected recovery, camera WB, Profile EV, conversion tint, NN-B and the JzAzBz LUT. For matrix-only files, the embedded conversion takes the place of the camera profile. Origin opens its exports via the XYZ matrix to avoid applying the SSF twice.
 
-**Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. It writes 8-bit or 16-bit RGB directly from the floating-point grade. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. LibRaw decoding, DNG range packing, file compression and disk writes stay on CPU. Check `renderer` in the RGB export record or command-line report.
+**Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. It rounds directly from the floating-point grade to the chosen RGB bit depth. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. LibRaw decoding, DNG range packing, file compression and disk writes stay on CPU. Check `renderer` in the RGB export record or command-line report.
 
 See [file layout, tests and codec setup](research/preview/export.md).
+
+## HDR photographs
+
+Open a RAW file and select **Out color space → HDR PQ · 1000 nits**. In **Export**, choose **JPEG XL** or **AVIF** and check that **HDR PQ** is selected. Choosing a display TIFF, JPEG or PNG switches the preview to sRGB if it was HDR. The scene TIFF and Linear DNG keep their own processing paths. The rendered example gallery only supports SDR.
+
+OpenDRT 1.1.0 Standard renders a 1,000-nit Rec.2100 PQ master with P3-D65 colors in BT.2020. The 203-nit guide marks reference white. OpenDRT determines the actual exposure mapping. An ungraded linear AP1 neutral at 0.18 lands near 14.3 nits and 1.0 near 147.7 nits. Manual Display curves and Auto Curves operate in that order across 0–1,000 nits of PQ. The exporter encodes absolute ST 2084, where 1,000 nits maps to about 0.7518.
+
+- **Viewer** — On a Mac, the value next to the zoom controls shows live EDR headroom. Reference white corresponds to 1× and the full peak needs 4.93×. Origin rolls off highlights if the screen has less room. **SDR proof** indicates a standard-range preview. Filmstrip thumbnails and inspection overlays also use a standard-range view. The waveform and export remain independent of display brightness.
+- **Waveform** — Switch to **Display** for nits. The main and expanded scopes show RGB, luminance or parade. The scale is linear from zero to 1 nit and logarithmic up to 1,000. The dashed line marks 203. Low pass filters linear levels before plotting. **Scene** stays in stops.
+- **JPEG XL** — Lossless encoding preserves the codes at the chosen depth. Reducing bit depth rounds finer steps away. On the 24 MP D3500 sample, 16, 12 and 10 bits took 79.3, 43.9 and 27.1 MiB at effort 7. For smaller copies, 12-bit lossy at distance 0.3 took 5.6 MiB on that photo. Check gradients and dark textures at 100% when choosing compression.
+- **AVIF** — The encoder uses full-range 10-bit data and writes BT.2020 primaries, PQ transfer and BT.2020 non-constant luminance for HDR. Very large photos can use an AVIF grid. Check the receiving viewer for grid and HDR support.
+
+See the [HDR study](research/hdr/README.md) for the neutral ramp, waveform scale and reference-white rationale. Display headroom is a ratio. Physical luminance requires checking the particular display and its reference settings.
 
 ## Grading switches
 
@@ -277,6 +291,8 @@ src="$HOME/Documents/_profile_works/2026.12.17 ND3500 REV 1/src"
 "$app" --export /tmp/chart-8.tif --bits 8 --zip "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart.jpg --quality 95 --subsampling 444 --progressive "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart.jxl --distance 1 --effort 7 "$src/dng/DSC_9435.dng"
+"$app" --hdr --bits 12 --export /tmp/chart-pq.jxl "$src/dng/DSC_9435.dng"
+"$app" --hdr --quality 92 --speed 7 --subsampling 444 --export /tmp/chart-pq.avif "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart-xyz.dng --profile-ev 0.25 "$src/dng/DSC_9435.dng"
 "$app" --snapshot /tmp/origin-window.png"
 ```
@@ -295,7 +311,7 @@ All three outputs matched the independent decoder, SSF Works and Trichromate ref
 
 CMake reads the adjacent Trichromate v2 checkout and its Python environment. Set `TRICHROMATE_ROOT` and `TRICHROMATE_PYTHON` to override those paths. The build packages the default Oklab looks as ordinary data files and compiles the OFX renderer into Origin. Use the [library updater](#updating-cameras-and-film-simulations) for subsequent look changes. The finished app needs neither Python nor an installed OFX plugin.
 
-For JPEG and ZIP use libjpeg-turbo with the TurboJPEG 3.1 ICC API and zlib. To enable JPEG XL on a fresh checkout, see [codec setup](research/preview/export.md#build). The installed app includes the encoders.
+For JPEG and ZIP use libjpeg-turbo with the TurboJPEG 3.1 ICC API and zlib. To enable JPEG XL on a fresh checkout, see [codec setup](research/preview/export.md#build). For AVIF, run `cmake/build-avif.sh` from a fresh checkout before configuring the app. It verifies and builds static libavif 1.4.0 and libaom 3.13.1 in `build/avif`. CMake also detects a system libavif via pkg-config. The standalone Mac build includes both encoders. Use `ORIGIN_EDR_OFF=1` to test the SDR proof on a Mac with EDR.
 
 For the optional Canon integration test, set `-DORIGIN_CANON_DIR="$HOME/Documents/_profile_works/_test_pics"`. Run `ctest -R canon_pairs` in the build directory. It opens CR3 files from `CR5II` and `CR6II` and expects same-stem Linear DNGs in each `_ldng` subfolder. The test reads the photographs without saving edits.
 

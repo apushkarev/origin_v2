@@ -1,4 +1,5 @@
 #include "processing.h"
+#include "hdr_kernel.h"
 #include "film.h"
 #include "display.h"
 #include "skin_kernel.h"
@@ -259,6 +260,7 @@ QImage forCanvas(QImage image) {
 }
 
 QColorSpace targetSpace(int target) {
+    // Raster and filmstrip copies of HDR are display-referred P3 proofs.
     return QColorSpace(target ? QColorSpace::DisplayP3 : QColorSpace::SRgb);
 }
 
@@ -308,6 +310,7 @@ static QVector<float> toneTable(const Edit &edit) {
 }
 
 Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, int target, bool original,SkinView monitor) {
+    if(target==hdr::Target)target=1; // Only two SDR sources exist for the example gallery.
     const auto edit=catalog.effective(stored);
     if (source.isNull()) return {};
     const auto input=source.convertToFormat(QImage::Format_ARGB32);
@@ -472,7 +475,12 @@ QImage clippingOverlay(const Rendered &frame) {
         const auto *src=reinterpret_cast<const QRgb *>(frame.pixels.constScanLine(y));
         for (int x=0;x<shown.width();++x) {
             const int v=std::max({qRed(src[x]),qGreen(src[x]),qBlue(src[x])});
-            if (v>=254) dst[x]=qRgb(255,51,69);
+            if(!frame.edr.isNull()) {
+                const auto *c=reinterpret_cast<const qfloat16 *>(frame.edr.constScanLine(y))+4*x;
+                const float peak=std::max({float(c[0]),float(c[1]),float(c[2])})*hdr::white();
+                if(peak>=hdr::peak()-.5f)dst[x]=qRgb(255,51,69);
+                else if(peak<.005f)dst[x]=qRgb(47,100,255);
+            } else if (v>=254) dst[x]=qRgb(255,51,69);
             else if (v<=3) dst[x]=qRgb(47,100,255);
         }
     }

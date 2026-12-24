@@ -1,4 +1,5 @@
 #include "autocurve.h"
+#include "hdr_kernel.h"
 #include <QJsonArray>
 #include <cmath>
 
@@ -8,7 +9,7 @@ QJsonObject AutoLevels::json() const {
 }
 
 AutoHistogram::AutoHistogram(AutoCurve m,int target)
-    :mode(m),luma(target?Vec{.22897,.69174,.07929}:Vec{.2126,.7152,.0722}) {
+    :mode(m),luma(target==hdr::Target?Vec{.2627,.678,.0593}:target?Vec{.22897,.69174,.07929}:Vec{.2126,.7152,.0722}) {
     if(m==AutoCurve::PerChannel)channels.resize(bins);
     if(m==AutoCurve::DarkLight)colors.resize(bins);
 }
