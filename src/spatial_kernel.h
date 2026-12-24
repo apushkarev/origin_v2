@@ -5,7 +5,7 @@ namespace origin {
 #endif
 struct GuideParams {
     int width,height,local,eq;
-    float correction[9],exposure,pivot,contrast,rgb;
+    float exposure,pivot,contrast,rgb;
 };
 struct BoxParams { int w,h,r,pass; };
 struct BandParams { int w,h,parent; float small,large; };
@@ -19,17 +19,12 @@ enum { kRows=32 };
 #else
 #include <metal_stdlib>
 using namespace metal;
-inline float transform(constant const float *m,float3 v) {
-    return m[0]*v.r+m[1]*v.g+m[2]*v.b;
-}
 kernel void guides(constant GuideParams &p [[buffer(0)]],
                    device const packed_float3 *rgb [[buffer(1)]],
                    device float *ev [[buffer(2)]],device float *logY [[buffer(3)]],
                    uint i [[thread_position_in_grid]]) {
     if(i>=uint(p.width*p.height))return;
-    float3 input=rgb[i];
-    float3 v=float3(transform(p.correction,input),transform(p.correction+3,input),
-                    transform(p.correction+6,input));
+    float3 v=rgb[i];
     const float3 y=float3(.2722287168f,.6740817658f,.0536895174f);
     if(p.eq)logY[i]=log2(max(dot(v,y),0x1p-16f));
     if(!p.local)return;

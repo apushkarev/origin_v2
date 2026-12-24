@@ -112,7 +112,8 @@ void verify() {
     e.film.enabled=true;
     e.film.before[0]={{0,0},{.4,.33},{1,1}};
     e.values["printGamma"]=.33;
-    e.values["presentationGray"]=.12;
+    e.values["preTemp"]=7300;e.values["preTint"]=-9;
+    e.values["shaperStrength"]=.73;
     e.values["trimBlack"]=-1;
     o.gpu=true;
     auto printed=run("film.tif");
@@ -143,6 +144,13 @@ void verify() {
     e.curves[1]=c.defaults.curves[1];
     run("no-display.tif",0);
     check(read(temp.filePath("no-display.tif"))==master,"Display edits changed ACEScct");
+    for(const QString id:{"preCat","cat"}) {
+        e.bypassed.insert(id);
+        const auto filename="no-"+id+".tif";
+        run(filename);
+        check(read(temp.filePath(filename)).right(bytes)!=master.right(bytes),"Missing CAT in ACEScct");
+        e.bypassed.remove(id);
+    }
     e.curves[0][0]={{0,0},{.4,.7},{1,1}};
     run("scene-curve.tif");
     check(read(temp.filePath("scene-curve.tif"))!=master,"Missing scene curve in ACEScct");

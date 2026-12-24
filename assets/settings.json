@@ -50,6 +50,26 @@
         "tint"
       ]
     ],
+    "preCat": [
+      [
+        "preTemp",
+        "CCT",
+        2500,
+        10000,
+        10,
+        6000,
+        "heat"
+      ],
+      [
+        "preTint",
+        "Tint",
+        -100,
+        100,
+        1,
+        0,
+        "tint"
+      ]
+    ],
     "tone": [
       [
         "ev",
@@ -258,15 +278,7 @@
         0
       ]
     ],
-    "presentation": [
-      [
-        "presentationGray",
-        "Grey anchor",
-        0.01,
-        1,
-        0.01,
-        0.18
-      ],
+    "lookPreset": [
       [
         "shaperStrength",
         "Shaper",
@@ -274,9 +286,7 @@
         1,
         0.01,
         0.50
-      ]
-    ],
-    "lookPreset": [
+      ],
       [
         "colorStrength",
         "Color",
@@ -393,10 +403,9 @@
     "conversion": {
       "title": "Conversion Settings",
       "text": "Scene light selects a profile transform. Choose white balance separately. Press W and click an evenly lit, unclipped gray patch to sample RGB gains.",
-      "select": "wbMode",
       "options": {
         "As shot": "Keep the input’s recorded balance.",
-        "Sampled": "Use the last neutral you picked, even when changing Scene light.",
+        "Pick": "After you sample a neutral, choose Sampled to recall it. Click Sampled again or press W to take a new sample.",
         "Follow source": "Link white balance to the selected light."
       },
       "note": "The lock holds Scene light fixed. Post-conversion CAT keeps its own creative adjustments."
@@ -440,7 +449,7 @@
     },
     "adaptation": {
       "title": "Post-conversion CAT",
-      "text": "Adjust the color of the converted image with a chromatic adaptation transform (CAT). This runs after RAW conversion, before Scene tone and film. Camera gains and Scene light stay unchanged.",
+      "text": "Adjust the final scene white point after film and the manual Scene curve, just before OpenDRT. This chromatic adaptation transform (CAT) works with Film on or off. Camera white balance and the film input stay unchanged.",
       "options": {
         "CCT": "Adjust warmth or coolness.",
         "Tint": "Correct a green or magenta cast."
@@ -449,7 +458,7 @@
     },
     "temp": {
       "title": "CCT · Post-conversion CAT",
-      "text": "Adjust the white point after conversion. Raise the correlated color temperature to warm the image, or lower it to cool the image.",
+      "text": "Adjust the white point immediately before OpenDRT. Raise the correlated color temperature to warm the image, or lower it to cool the image.",
       "note": "Use this for a final white balance adjustment with any scene light. The camera profile and light spectrum stay fixed."
     },
     "tint": {
@@ -463,7 +472,7 @@
       "note": "Hold Compare to check the original. Double-click a slider to restore its reset value."
     },
     "ev": {
-      "text": "Adjust brightness after camera conversion and post-conversion CAT. Each additional stop doubles the linear light level before the other tone controls.",
+      "text": "Adjust brightness after camera conversion, before film and both creative CAT stages. Each additional stop doubles the linear light level before the other tone controls.",
       "note": "This adds to Profile EV. To fine-tune brightness while keeping the camera profile input fixed, use this slider alone."
     },
     "contrast": {
@@ -589,7 +598,7 @@
     },
     "film": {
       "title": "Film simulation",
-      "text": "Select a film stock and print medium. Enable film switches the simulation, pre-simulation curve, print tuning, presentation, look preset and trims together. CAT, Auto Curves and Curves stay independent."
+      "text": "Select a film stock and print medium. Enable film switches the simulation, Pre-simulation CAT, pre-simulation curve, print tuning, look preset and trims together. Post-conversion CAT, Auto Curves and Curves stay independent."
     },
     "filmStock": {
       "title": "Film stock",
@@ -599,23 +608,26 @@
       "title": "Print medium",
       "text": "Choose the photographic paper or motion picture print stock for this film."
     },
+    "preCat": {
+      "title": "Pre-simulation CAT",
+      "text": "Change the light reaching the simulated film after scene grading and before the pre-simulation curve. The film and paper respond to the adapted colors.",
+      "note": "Reset restores 6000 K and zero tint. Turning off Film bypasses this adjustment. Post-conversion CAT remains independent."
+    },
+    "preTemp": {
+      "title": "CCT · Pre-simulation CAT",
+      "text": "Raise CCT to warm the film input or lower it to cool the input. The film response can change color and contrast. Camera white balance stays fixed."
+    },
+    "preTint": {
+      "title": "Tint · Pre-simulation CAT",
+      "text": "Move right toward magenta or left toward green before the film curve and color lookup. Zero adds no tint."
+    },
     "preCurve": {
       "title": "Pre-simulation curve",
-      "text": "Shape the graded scene in stops before the film and print response. The histogram includes CAT and scene adjustments. The RGB curve runs first, followed by each channel curve."
+      "text": "Shape the graded scene in stops before the film and print response. The histogram includes scene adjustments and Pre-simulation CAT. The RGB curve runs first, followed by each channel curve."
     },
     "printCurve": {
       "title": "Print curve tuning",
       "text": "Shift print brightness and tune the shadows and highlights. The color lookup stays at its calibrated exposure."
-    },
-    "presentation": {
-      "title": "Presentation",
-      "text": "Experiment with how the measured print curve sets brightness and contrast. The film LUT always receives the full calibrated response.",
-      "note": "Switch off to compare with the defaults of 0.18 grey and 0.50 Shaper. Switch back on to restore your settings."
-    },
-    "presentationGray": {
-      "title": "Grey anchor",
-      "text": "Set the linear scene luminance that the normalized print curve holds steady before the LUT’s brightness correction, Density and print tuning. The default of 0.18 represents 18% grey.",
-      "note": "Moving the anchor shifts the brightness of the whole print. The effect depends on the stock, paper and Shaper strength. At zero Shaper the anchor has no effect."
     },
     "lookPreset": {
       "title": "Look preset",
@@ -623,7 +635,7 @@
     },
     "filmMode": {
       "title": "Tone mode",
-      "text": "Stock default uses the saved recipe. Print absolute follows the measured print. Normalized enables Grey anchor, Tone scale and Density."
+      "text": "Stock default uses the saved recipe. Print absolute follows the measured print. Normalized enables Tone scale and Density."
     },
     "trims": {
       "title": "Trims",
@@ -643,7 +655,7 @@
     },
     "shaperStrength": {
       "title": "Shaper",
-      "text": "Shaper sets the exponent s in the presentation curve. In Normalized mode, 0 keeps scene luminance and 1 gives the full print response. The default of 0.50 blends them halfway in stops. Tone scale can reduce the blend."
+      "text": "Shaper controls how strongly the print changes luminance. In Normalized mode, 0 keeps scene luminance and 1 gives the full print response. The default of 0.50 blends them halfway in stops. Tone scale can reduce the blend."
     },
     "colorStrength": {
       "title": "Color",

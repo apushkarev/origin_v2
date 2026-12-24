@@ -70,6 +70,23 @@ private slots:
         QTRY_VERIFY(w->ready());
     }
 
+    void loadingContrast() {
+        QProgressDialog dialog("Loading photos",QString(),0,100,w.get());
+        auto *bar=dialog.findChild<QProgressBar *>();
+        QVERIFY(bar);
+        bar->ensurePolished();
+        const auto p=bar->palette();
+        QVERIFY(p.color(QPalette::Highlight).lightness()>p.color(QPalette::HighlightedText).lightness());
+        QVERIFY(p.color(QPalette::Base).lightness()<p.color(QPalette::Text).lightness());
+        if(auto dir=qEnvironmentVariable("ORIGIN_TEST_SHOTS");!dir.isEmpty()) {
+            bar->setFixedSize(280,24);
+            for(int value:{20,50,80}) {
+                bar->setValue(value);
+                QVERIFY(bar->grab().save(dir+QString("/loading%1.png").arg(value)));
+            }
+        }
+    }
+
     void stops() {
         Catalog data;
         auto e=data.defaults;
@@ -147,6 +164,12 @@ private slots:
     }
 
     void layoutAndHelp() {
+        // A focused run can follow a film test that closed its temporary photo.
+        if(!w) {
+            w=std::make_unique<Window>(true);
+            w->resize(1440,950);w->show();
+            QTRY_VERIFY(w->ready());
+        }
         btn("scope0")->click();
         auto *scope=item<Scopes>("scopes");
         QCOMPARE(scope->height(),qRound(.85*scope->width()));
@@ -156,6 +179,11 @@ private slots:
         QVERIFY(btn("saturation")->isChecked() && !btn("equalizer")->isChecked());
         QCOMPARE(btn("help-family")->text(),"Scene light");
         QVERIFY(!w->findChild<QWidget *>("freeze"));
+        auto *resetAll=btn("revert");
+        QCOMPARE(resetAll->text(),"Reset all adjustments");
+        QVERIFY(!resetAll->isCheckable() && !resetAll->icon().isNull());
+        QVERIFY(!item<QFrame>("tabs")->isAncestorOf(resetAll));
+        QVERIFY(item<QScrollArea>("controls")->isAncestorOf(resetAll));
         // Film setting labels follow the master bypass, just like their sliders.
         QVERIFY(!btn("help-densityOffset")->isEnabled());
         btn("filmTab")->click();btn("filmOn")->click();
@@ -175,12 +203,38 @@ private slots:
         QVERIFY(!btn("filmOn")->isChecked());
         btn("info")->click();
         QVERIFY(!btn("conversion")->isVisible());
+        QVERIFY(!resetAll->isVisible() && !btn("filmOn")->isVisible());
         btn("adjust")->click();
         w->resize(1000,700);
         QTest::qWait(40);
         QCOMPARE(scope->height(),qRound(.85*scope->width()));
         QVERIFY(btn("spectrum")->isVisible());
         snapshot("compact");
+        auto *wb=item<Segments>("wbMode");
+        QCOMPARE(wb->index(),0);
+        QCOMPARE(wb->option(0)->text(),"As shot");
+        QCOMPARE(wb->option(1)->text(),"Follow source");
+        QCOMPARE(wb->option(2),btn("sampler"));
+        QVERIFY(!btn("sampler")->icon().isNull());
+        for(int i=0;i<3;++i) {
+            auto *b=wb->option(i);
+            QVERIFY(b->isVisible() && b->isEnabled());
+            QVERIFY(b->width()>=b->fontMetrics().horizontalAdvance(b->text())+8);
+        }
+        item<QScrollArea>("controls")->ensureWidgetVisible(wb);
+        snapshot("wbCompact");
+        wb->option(1)->click();QCOMPARE(wb->index(),1);
+        wb->option(2)->click();QVERIFY(!btn("hand")->isChecked());
+        QCOMPARE(btn("sampler")->text(),"Picking…");
+        QTest::keyClick(w.get(),Qt::Key_Escape);
+        QCOMPARE(wb->index(),1);QVERIFY(btn("hand")->isChecked());
+        wb->option(2)->click();
+        wb->option(0)->click();QVERIFY(btn("hand")->isChecked());
+        QCOMPARE(wb->index(),0);
+        btn("undo")->click();QCOMPARE(wb->index(),1);
+        btn("undo")->click();QCOMPARE(wb->index(),0);
+        item<QScrollArea>("controls")->verticalScrollBar()->setValue(0);
+        QTRY_VERIFY(w->ready());
         auto *heading=btn("localTone");
         QVERIFY(!heading->icon().isNull());
         const auto sectionWidth=heading->sizeHint().width();
@@ -393,7 +447,7 @@ private slots:
         QVERIFY(still.save(jpg));
         for(const auto &suffix:{"jpg","JPEG","png","tif","TIFF","heic","webp","json"})
             QVERIFY(!RawPhoto::accepts("photo."+QString(suffix)));
-        for(const auto &suffix:{"ORF","orf","OrF","nef","NEF","dng","DNG"})
+        for(const auto &suffix:{"CR3","cr3","Cr3","ORF","orf","OrF","nef","NEF","dng","DNG"})
             QVERIFY(RawPhoto::accepts("photo."+QString(suffix)));
         w->openFiles({png,jpg});
         QVERIFY(w->empty());
@@ -405,10 +459,14 @@ private slots:
         QCOMPARE(item<QLabel>("count")->text(),"01 / 1");
         QCOMPARE(item<QComboBox>("family")->currentText(),"Embedded DNG");
         QVERIFY(!item<QComboBox>("family")->isEnabled());
+        auto *wb=item<Segments>("wbMode");
+        QCOMPARE(wb->index(),0);
+        QVERIFY(!wb->option(1)->isEnabled());
+        QVERIFY(wb->option(2)->isEnabled());
         num("temp")->setValue(4100);btn("catOn")->click();
         auto *view=item<ImageView>("viewer");btn("sampler")->click();
         QTest::mouseClick(view,Qt::LeftButton,{},view->rect().center());
-        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Sampled");
+        QCOMPARE(item<Segments>("wbMode")->index(),2);
         QVERIFY(!btn("catOn")->isChecked());QCOMPARE(num("temp")->value(),4100.);
         QCOMPARE(num("tint")->value(),0.);
         btn("revert")->click();btn("grid")->click();btn("clip")->click();
@@ -462,7 +520,7 @@ private slots:
         auto *v=item<ImageView>("viewer");
         QTest::mouseClick(v,Qt::LeftButton,{},v->rect().center());
         QCOMPARE(num("temp")->value(),6000.);
-        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Sampled");
+        QCOMPARE(item<Segments>("wbMode")->index(),2);
         num("ev")->setValue(1.25);
         btn("equalizer")->click();
         num("eq005")->setValue(17);
@@ -491,6 +549,9 @@ private slots:
         };
         auto *copy=menu(0);QVERIFY(copy);
         QVERIFY(!copy->actions().last()->isEnabled());
+        copy->setActiveAction(copy->actions().first());
+        if(auto dir=qEnvironmentVariable("ORIGIN_TEST_SHOTS");!dir.isEmpty())
+            QVERIFY(copy->grab().save(dir+"/editsMenu.png"));
         copy->actions().first()->trigger();copy->close();
         btn("thumb1")->click();
         QTest::mouseClick(btn("thumb3"),Qt::LeftButton,Qt::ControlModifier);
@@ -958,7 +1019,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         btn("filmTab")->click();
         if(!btn("filmOn")->isChecked())btn("filmOn")->click();
-        btn("lookPreset")->click();
+        QVERIFY(btn("lookPreset")->isChecked());
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         auto *slider=item<QSlider>("densityOffset");
         auto *value=num("densityOffset");
@@ -1005,7 +1066,6 @@ private slots:
             QCOMPARE(slider->isEnabled(),enabled);
             QCOMPARE(value->isEnabled(),enabled);
             QCOMPARE(num("toneOffset")->isEnabled(),enabled);
-            QCOMPARE(num("presentationGray")->isEnabled(),enabled);
             QVERIFY(num("shaperStrength")->isEnabled());
             QVERIFY(btn("help-densityOffset")->isEnabled());
             QVERIFY(num("colorStrength")->isEnabled());
@@ -1014,7 +1074,7 @@ private slots:
         choose(mode,1);
         verifyControls(false);
         btn("lookPresetOn")->click();
-        QVERIFY(num("presentationGray")->isEnabled()); // stock mode restored
+        QVERIFY(!num("shaperStrength")->isEnabled());
         btn("lookPresetOn")->click();
         verifyControls(false);
         btn("help-densityOffset")->click();
@@ -1050,12 +1110,28 @@ private slots:
         const QImage initial=frame.pixels;
         auto *temp=num("temp");
         auto *editor=item<CurveEditor>("curve");
+        auto *master=btn("filmOn");
+        auto *resetAll=btn("revert");
+        auto y=[&](QWidget *control){return control->mapTo(inspector,QPoint()).y();};
+        QVERIFY(resetAll->isVisible() && y(resetAll)<y(item<QComboBox>("profile")));
+        QVERIFY(master->isVisible() && y(item<QComboBox>("recovery"))<y(master));
+        QVERIFY(y(master)<y(btn("adaptation")));
+        snapshot("adjustFilmSwitch");
+        master->click();
         btn("filmTab")->click();QTest::qWait(100);
+        QVERIFY(resetAll->isVisible() && y(resetAll)<y(btn("adaptation")));
+        QVERIFY(master->isVisible() && master->isChecked());
+        btn("undo")->click();QTRY_VERIFY(w->ready());
         QVERIFY(!btn("filmOn")->isChecked() && btn("printCurve")->isChecked());
-        QVERIFY(btn("presentation")->isChecked());
-        QCOMPARE(num("presentationGray")->value(),.18);
+        QVERIFY(!w->findChild<QPushButton *>("presentation"));
+        QVERIFY(!w->findChild<QSlider *>("presentationGray"));
+        QVERIFY(btn("lookPreset")->isChecked() && btn("preCat")->isChecked());
+        QCOMPARE(num("preTemp")->value(),6000.);
+        QCOMPARE(num("preTint")->value(),0.);
+        QVERIFY(y(btn("preCat"))<y(btn("preCurve")));
+        QVERIFY(item<QWidget>("lookPresetBody")->isAncestorOf(num("shaperStrength")));
         QCOMPARE(num("shaperStrength")->value(),.50);
-        for(auto key:{"preCurve","lookPreset","trims"})QVERIFY(!btn(key)->isChecked());
+        for(auto key:{"preCurve","trims"})QVERIFY(!btn(key)->isChecked());
         QVERIFY(!btn("conversion")->isVisible() && !btn("tone")->isVisible());
         QVERIFY(btn("adaptation")->isVisible() && btn("autoCurve")->isVisible() && btn("curves")->isVisible());
         auto *stock=item<QComboBox>("filmStock"),*paper=item<QComboBox>("filmPaper");
@@ -1070,9 +1146,10 @@ private slots:
             QCOMPARE(stock->isEnabled(),on);QCOMPARE(paper->isEnabled(),on);
             QCOMPARE(num("printGamma")->isEnabled(),on);
             QCOMPARE(num("densityOffset")->isEnabled(),on);
-            QCOMPARE(num("presentationGray")->isEnabled(),on);
+            QCOMPARE(num("preTemp")->isEnabled(),on);
+            QCOMPARE(num("preTint")->isEnabled(),on);
             QCOMPARE(num("shaperStrength")->isEnabled(),on);
-            for(auto id:{"preCurveOn","printCurveOn","presentationOn","lookPresetOn","trimsOn"})
+            for(auto id:{"preCatOn","preCurveOn","printCurveOn","lookPresetOn","trimsOn"})
                 QCOMPARE(btn(id)->isEnabled(),on);
             QVERIFY(temp->isEnabled() && editor->isEnabled() && btn("autoPerChannel")->isEnabled());
         };
@@ -1086,17 +1163,29 @@ private slots:
         QVERIFY(frame.metalFilm || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"));
         snapshot("filmActive");
         const auto printed=frame.pixels;
-        btn("presentation")->click();btn("presentation")->click();
-        QTest::qWait(60);snapshot("filmPresentation");
-        num("presentationGray")->setValue(.07);QTRY_VERIFY(w->ready());
-        const auto anchored=frame.pixels;
-        QVERIFY(anchored!=printed);
-        btn("presentationOn")->click();QTRY_VERIFY(w->ready());
+        num("preTemp")->setValue(8350);num("preTint")->setValue(33);
+        QTRY_VERIFY(w->ready());
+        const auto adapted=frame.pixels;
+        QVERIFY(adapted!=printed);
+        QCOMPARE(temp->value(),6000.);
+        btn("preCatOn")->click();QTRY_VERIFY(w->ready());
         QCOMPARE(frame.pixels,printed);
-        QVERIFY(!num("presentationGray")->isEnabled() && !num("shaperStrength")->isEnabled());
-        btn("presentationOn")->click();QTRY_VERIFY(w->ready());
-        QCOMPARE(frame.pixels,anchored);
-        btn("reset-presentation")->click();QTRY_VERIFY(w->ready());
+        QVERIFY(!num("preTemp")->isEnabled() && temp->isEnabled());
+        temp->setValue(8350);num("tint")->setValue(33);QTRY_VERIFY(w->ready());
+        QVERIFY(frame.pixels!=adapted && frame.pixels!=printed);
+        btn("reset-adaptation")->click();btn("preCatOn")->click();
+        QTRY_VERIFY(w->ready());QCOMPARE(frame.pixels,adapted);
+        btn("reset-preCat")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(frame.pixels,printed);
+        num("shaperStrength")->setValue(.87);QTRY_VERIFY(w->ready());
+        const auto shaped=frame.pixels;
+        QVERIFY(shaped!=printed);
+        btn("lookPresetOn")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(frame.pixels,printed);
+        QVERIFY(!num("shaperStrength")->isEnabled() && num("preTemp")->isEnabled());
+        btn("lookPresetOn")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(frame.pixels,shaped);
+        btn("reset-lookPreset")->click();QTRY_VERIFY(w->ready());
         QCOMPARE(frame.pixels,printed);
         num("printGamma")->setValue(.25);QTRY_VERIFY(w->ready());
         QVERIFY(frame.pixels!=printed);
@@ -1108,11 +1197,12 @@ private slots:
         pre->edited({{0,0},{.55,.61},{1,1}});
         QTRY_VERIFY(w->ready());
         snapshot("filmBefore");
-        btn("preCurve")->click();btn("lookPreset")->click();
+        btn("preCurve")->click();
+        btn("lookPreset")->click();btn("lookPreset")->click();
         auto choose=[](QComboBox *box,int i){box->setCurrentIndex(i);box->activated(i);};
         choose(stock,11);choose(paper,1);choose(item<QComboBox>("filmMode"),2);
         num("densityOffset")->setValue(.16);
-        num("presentationGray")->setValue(.32);
+        num("preTemp")->setValue(4850);num("preTint")->setValue(-14);
         num("shaperStrength")->setValue(.62);
         QTRY_VERIFY(w->ready());QTest::qWait(60);
         snapshot("filmLook");
@@ -1120,7 +1210,11 @@ private slots:
         btn("trimsOn")->click();
         QTRY_VERIFY(w->ready());
         const auto tuned=frame.pixels;
-        btn("filmOn")->click();
+        btn("adjust")->click();
+        QTRY_VERIFY(y(master)<y(btn("adaptation")));
+        QVERIFY(master->isChecked());
+        btn("toggleFilm")->click();
+        btn("filmTab")->click();
         QTRY_VERIFY(w->ready());QCOMPARE(frame.pixels,initial);
         checkMaster(false);
         QVERIFY(!frame.metalFilm && !btn("trimsOn")->isChecked());
@@ -1145,17 +1239,32 @@ private slots:
         QCOMPARE(data["filmStock"].toString(),"fp400h");
         QCOMPARE(data["filmPrint"].toString(),"kodak_2383");
         QCOMPARE(data["filmMode"].toInt(),2);
-        QVERIFY(data["presentationOn"].toBool());
-        QCOMPARE(data["presentationGray"].toDouble(),.32);
+        QVERIFY(!data.contains("presentationOn") && !data.contains("presentationGray"));
+        QVERIFY(data["preCatOn"].toBool());
+        QCOMPARE(data["preTemp"].toDouble(),4850.);
+        QCOMPARE(data["preTint"].toDouble(),-14.);
+        QCOMPARE(data["temp"].toDouble(),6600.);
         QCOMPARE(data["shaperStrength"].toDouble(),.62);
         QCOMPARE(data["trimBlackR"].toDouble(),.123);
         QCOMPARE(data["preScene"].toArray()[0].toArray().size(),3);
         QCOMPARE(data["scene"].toArray()[0].toArray().size(),3);
         w=std::make_unique<Window>();w->resize(1440,950);w->show();w->openFiles({file});
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QVERIFY(btn("filmOn")->isVisible() && btn("filmOn")->isChecked());
         btn("filmTab")->click();QVERIFY(btn("filmOn")->isChecked());
-        QCOMPARE(w->findChild<Inspector *>()->displayedFrame().pixels,expected);
+        const auto &restored=w->findChild<Inspector *>()->displayedFrame();
+        QCOMPARE(restored.pixels,expected);
+        btn("revert")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(restored.pixels,initial);
+        QVERIFY(!btn("filmOn")->isChecked() && !btn("autoPerChannel")->isChecked());
+        btn("adjust")->click();
+        btn("undo")->click();QTRY_VERIFY(w->ready());
+        QVERIFY(btn("filmOn")->isChecked());
+        QCOMPARE(restored.pixels,expected);
+        btn("filmTab")->click();
         btn("reset-film")->click();QVERIFY(!btn("filmOn")->isChecked());
+        QCOMPARE(num("preTemp")->value(),6000.);
+        QCOMPARE(num("preTint")->value(),0.);
         QCOMPARE(num("temp")->value(),6600.);
         QVERIFY(btn("autoPerChannel")->isChecked());
         btn("undo")->click();QVERIFY(btn("filmOn")->isChecked());
@@ -1289,10 +1398,10 @@ private slots:
         auto source=folder;
         folder=scratch.filePath("batch");
         QVERIFY(QDir().mkpath(folder+"/_ldng"));
-        for(const auto &part:QStringList{"","/_ldng"}) {
-            const auto entries=QDir(source+part).entryList({"*.NEF","*.dng"},QDir::Files);
-            for(const auto &file:entries)QVERIFY(QFile::link(source+part+"/"+file,folder+part+"/"+file));
-        }
+        // The exposure, WB sample and navigation below refer to this specific pair.
+        // Keep the order stable as other shots are added to the source folder.
+        for(const auto &file:{"DSC_5630.NEF","DSC_5776.NEF","_ldng/DSC_5630.dng","_ldng/DSC_5776.dng"})
+            QVERIFY(QFile::link(source+"/"+file,folder+"/"+file));
         w=std::make_unique<Window>();w->resize(1440,950);w->show();
         BatchDialogs dialogs;
         qApp->installEventFilter(&dialogs);
@@ -1353,29 +1462,39 @@ private slots:
         large->close();
         btn("scope0")->click();
         auto *viewer=item<ImageView>("viewer");
-        auto *wb=item<QComboBox>("wbMode");
-        QCOMPARE(wb->currentText(),"As shot");
-        QCOMPARE(wb->findText("Sampled"),-1);
+        auto *wb=item<Segments>("wbMode");
+        QCOMPARE(wb->index(),0);
+        QCOMPARE(btn("sampler")->text(),"Pick");
         num("temp")->setValue(6300);num("tint")->setValue(-4);
         QTest::keyClick(w.get(),Qt::Key_W);
         QVERIFY(btn("sampler")->isChecked());
         QTest::mouseClick(viewer,Qt::LeftButton,{},viewer->rect().center());
-        QVERIFY(!btn("sampler")->isChecked());
+        QVERIFY(btn("hand")->isChecked());
+        QCOMPARE(btn("sampler")->text(),"Sampled");
         QCOMPARE(item<LightGrid>("swatches")->accessibleName(),"Light presets, Sun-50");
-        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Sampled");
+        QCOMPARE(item<Segments>("wbMode")->index(),2);
         QCOMPARE(num("temp")->value(),6300.);QCOMPARE(num("tint")->value(),-4.);
-        const auto gains=wb->toolTip();
+        const auto gains=btn("sampler")->toolTip();
         QVERIFY(gains.startsWith("Sampled RGB gains"));
         auto *grid=item<LightGrid>("swatches");
         QTest::mouseClick(grid,Qt::LeftButton,{},QPoint(grid->width()/2,15));
         QCOMPARE(grid->accessibleName(),"Light presets, Shade-clear-111");
-        QCOMPARE(wb->currentText(),"Sampled");QCOMPARE(wb->toolTip(),gains);
-        wb->textActivated("As shot");QCOMPARE(wb->currentText(),"As shot");
-        wb->textActivated("Sampled");QCOMPARE(wb->toolTip(),gains);
+        QCOMPARE(wb->index(),2);QCOMPARE(btn("sampler")->toolTip(),gains);
+        wb->option(0)->click();QCOMPARE(wb->index(),0);
+        QTest::keyClick(w.get(),Qt::Key_W);
+        QCOMPARE(btn("sampler")->text(),"Picking…");
+        QTest::keyClick(w.get(),Qt::Key_Escape);
+        QCOMPARE(wb->index(),0);
+        wb->option(2)->click();
+        QVERIFY(btn("hand")->isChecked());
+        QCOMPARE(wb->index(),2);QCOMPARE(btn("sampler")->toolTip(),gains);
+        wb->option(2)->click();QVERIFY(!btn("hand")->isChecked());
+        wb->option(2)->click();QVERIFY(btn("hand")->isChecked());
+        QCOMPARE(wb->index(),2);QCOMPARE(btn("sampler")->toolTip(),gains);
         btn("reset-conversion")->click();
-        QCOMPARE(wb->currentText(),"As shot");QCOMPARE(wb->findText("Sampled"),-1);
+        QCOMPARE(wb->index(),0);QCOMPARE(btn("sampler")->text(),"Pick");
         QCOMPARE(num("temp")->value(),6300.);
-        btn("undo")->click();QCOMPARE(wb->toolTip(),gains);
+        btn("undo")->click();QCOMPARE(btn("sampler")->toolTip(),gains);
         QTest::mouseClick(grid,Qt::LeftButton,{},QPoint(grid->width()*3/10,15));
         btn("reset-adaptation")->click();
         auto *recovery=item<QComboBox>("recovery");
@@ -1395,7 +1514,9 @@ private slots:
         auto *crop=item<QComboBox>("framing");
         crop->setCurrentIndex(1);crop->activated(1);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QVERIFY(std::abs(view->bounds().width()/view->bounds().height()-6143./4000)<.0001);
+        // Different DxO exports of this frame have either a cropped or an expanded canvas.
+        const auto full=RawPhoto::open(folder+"/_ldng/DSC_5630.dng")->sensorSize;
+        QVERIFY(std::abs(view->bounds().width()/view->bounds().height()-double(full.width())/full.height())<.0001);
         btn("next")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(item<QLabel>("filename")->text(),"DSC_5776.dng");
         btn("prev")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
@@ -1413,7 +1534,7 @@ private slots:
         QCOMPARE(num("eq1")->value(),15.);
         w->openFolder(folder);QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(item<QComboBox>("recovery")->currentText(),"Guided");
-        QCOMPARE(item<QComboBox>("wbMode")->toolTip(),gains);
+        QCOMPARE(btn("sampler")->toolTip(),gains);
     }
 
     void olympusFolders() {
@@ -1445,7 +1566,7 @@ private slots:
             QCOMPARE(light->currentText(),"Measured daylight");
             QVERIFY(light->isEnabled());
             QCOMPARE(light->count(),6);
-            QCOMPARE(item<QComboBox>("wbMode")->currentText(),"As shot");
+            QCOMPARE(item<Segments>("wbMode")->index(),0);
             snapshot(folder==dir.path()?"kldORF":"kldDng");
         }
         if(!example.isEmpty()) {
@@ -1462,7 +1583,7 @@ private slots:
             QCOMPARE(item<QLabel>("filename")->text(),QFileInfo(file).fileName());
             QCOMPARE(camera->currentText(),"Olympus Stylus 1");
             QVERIFY(light->isEnabled());
-            if(saved["wbMode"]=="sampled")QCOMPARE(item<QComboBox>("wbMode")->currentText(),"Sampled");
+            if(saved["wbMode"]=="sampled")QCOMPARE(item<Segments>("wbMode")->index(),2);
             QCOMPARE(num("temp")->value(),saved["temp"].toDouble());
             QCOMPARE(num("place")->value(),saved["place"].toDouble());
             QCOMPARE(item<QComboBox>("recovery")->currentText(),saved["recovery"].toString());
@@ -1484,7 +1605,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(item<QComboBox>("profile")->currentText(),"Olympus XZ-2");
         QCOMPARE(item<QComboBox>("family")->currentText(),"Measured daylight");
-        QCOMPARE(item<QComboBox>("wbMode")->currentText(),"As shot");
+        QCOMPARE(item<Segments>("wbMode")->index(),0);
         QVERIFY(item<QComboBox>("family")->isEnabled());
         if(QFileInfo(path).fileName()=="P8221257.ORF")
             QCOMPARE(item<QLabel>("capture")->text().simplified(),"Olympus XZ-2 · 1/800 s · f/2.8 · ISO 100");
@@ -1614,13 +1735,14 @@ private slots:
         w=std::make_unique<Window>();w->resize(1440,950);w->show();
         w->openFolder(dir.path());QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(item<QLabel>("count")->text(),"01 / 3");
-        auto *wb=item<QComboBox>("wbMode"),*family=item<QComboBox>("family");
+        auto *wb=item<Segments>("wbMode");
+        auto *family=item<QComboBox>("family");
         auto *viewer=item<ImageView>("viewer");
         auto pick=[&]{
             btn("sampler")->click();
             QTest::mouseClick(viewer,Qt::LeftButton,{},viewer->rect().center());
         };
-        pick();QCOMPARE(wb->currentText(),"Sampled");
+        pick();QCOMPARE(wb->index(),2);
         family->textActivated("Honeycomb 4690 K");
         num("ev")->setValue(.75);
         QTest::keyClick(w.get(),Qt::Key_C,Qt::ControlModifier);
@@ -1629,14 +1751,14 @@ private slots:
         QCOMPARE(family->findText("Honeycomb 4690 K"),-1);
         QTest::keyClick(w.get(),Qt::Key_V,Qt::ControlModifier);
         QCOMPARE(num("ev")->value(),.75);
-        QCOMPARE(wb->currentText(),"As shot");QCOMPARE(wb->findText("Sampled"),-1);
+        QCOMPARE(wb->index(),0);QCOMPARE(btn("sampler")->text(),"Pick");
         QCOMPARE(family->currentText(),"Measured daylight");
-        pick();QCOMPARE(wb->currentText(),"Sampled");
-        const auto sample=wb->toolTip();
+        pick();QCOMPARE(wb->index(),2);
+        const auto sample=btn("sampler")->toolTip();
         QTest::keyClick(w.get(),Qt::Key_C,Qt::ControlModifier);
         btn("next")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QTest::keyClick(w.get(),Qt::Key_V,Qt::ControlModifier);
-        QCOMPARE(wb->currentText(),"Sampled");QCOMPARE(wb->toolTip(),sample);
+        QCOMPARE(wb->index(),2);QCOMPARE(btn("sampler")->toolTip(),sample);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         snapshot("stylusSample");
         w.reset();

@@ -34,9 +34,13 @@ private:
     QWidget *filmControls;
     Segments *beforeChannel;
     CurveEditor *beforeCurve;
+    QWidget *filmMaster();
     void simulation();
     Scopes *scopes;
-    QComboBox *camera,*family,*mode,*recovery;
+    QComboBox *camera,*family,*recovery;
+    Segments *wbMode;
+    bool picking=false;
+    void refreshWhiteBalance();
     LightGrid *swatches;
     QPushButton *lock,*spectrum,*picker;
     QMap<QString,QPushButton *> switches;

@@ -8,7 +8,7 @@ namespace origin {
 enum class ToneFilter { Guarded, Legacy };
 
 // Bound to a single converted frame. Comparing the guide itself also catches
-// changes to post-conversion CAT, exposure, contrast and pivot.
+// changes to exposure, contrast and pivot. Both creative CATs run later.
 class ToneCache {
     friend struct LocalTone;
     struct Entry {

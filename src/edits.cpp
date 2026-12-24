@@ -96,11 +96,13 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
         check(on.isUndefined() || on.isBool());
         if(!on.toBool(true))next.bypassed.insert(id);
     }
-    // Older edits stored Shaper under Look preset. Mirror its saved bypass once.
-    if(!obj.contains("presentationOn") && next.bypassed.contains("lookPreset"))
-        next.bypassed.insert("presentation");
-    if(!obj.contains("presentationGray"))
-        next.values["presentationGray"]=catalog.defaults.values["presentationGray"];
+    // Earlier edits have only the shared CAT. Keep its values there and
+    // start the new film-only stage neutral, even when reusing an edit.
+    for(const auto &key:catalog.sections.value("preCat"))next.values[key]=catalog.defaults.values[key];
+    // 0.15–0.16 had a separate Presentation switch. A disabled section
+    // used the stock Shaper strength, independent of Look preset.
+    if(obj.value("presentationOn")==false)
+        obj["shaperStrength"]=catalog.defaults.values["shaperStrength"];
     // The six finer bands have a new definition. Don't reinterpret any
     // earlier coefficients, including keys shared across scale changes.
     const bool currentEq=obj["eqVersion"].toInt()==3;

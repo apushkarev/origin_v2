@@ -2,7 +2,6 @@
 #include "preview.h"
 #include "spatial_kernel.h"
 #include <cmath>
-#include <cstring>
 
 namespace origin {
 namespace {
@@ -28,7 +27,7 @@ struct SpatialCache {
 // One cache per immutable AP1 raster, including each independently padded
 // region. Amount and width edits only change mask application.
 std::shared_ptr<MetalInput> spatialMetal(const std::shared_ptr<MetalInput> &input,int w,int h,int length,
-                                         Matrix correction,const SceneTone &tone,const LocalTone &local,
+                                         const SceneTone &tone,const LocalTone &local,
                                          const Equalizer &eq) {
     @autoreleasepool {
         static const SpatialProgram program;
@@ -36,12 +35,9 @@ std::shared_ptr<MetalInput> spatialMetal(const std::shared_ptr<MetalInput> &inpu
         std::lock_guard guard(input->spatialLock);
         const int n=w*h;
         const auto bytes=size_t(n)*sizeof(float);
-        GuideParams key{w,h,0,0,{},float(tone.exposure),float(tone.pivot),float(tone.contrast),float(tone.rgbContrast)};
-        int j=0;
-        for(auto v:{correction.a,correction.b,correction.c})for(int c=0;c<3;c++)key.correction[j++]=v[c];
+        GuideParams key{w,h,0,0,float(tone.exposure),float(tone.pivot),float(tone.contrast),float(tone.rgbContrast)};
         auto cache=input->spatial;
-        if(!cache || cache->key.width!=w || cache->key.height!=h ||
-           std::memcmp(key.correction,cache->key.correction,sizeof(key.correction))) {
+        if(!cache || cache->key.width!=w || cache->key.height!=h) {
             cache=std::make_shared<SpatialCache>();
         }
         if(key.exposure!=cache->key.exposure || key.pivot!=cache->key.pivot ||

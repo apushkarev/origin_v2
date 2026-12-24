@@ -15,7 +15,7 @@
 
 namespace origin {
 namespace {
-const QStringList extensions={"orf","nef","dng"};
+const QStringList extensions={"orf","nef","cr3","dng"};
 bool olympus(const libraw_iparams_t &id) {
     const auto make=QString::fromLatin1(id.make).simplified().toUpper();
     return make.startsWith("OLYMPUS") || make.startsWith("OM DIGITAL SOLUTIONS") || make=="OM SYSTEM";
@@ -23,6 +23,13 @@ bool olympus(const libraw_iparams_t &id) {
 QString cameraKey(const libraw_iparams_t &id) {
     const auto brand=QString::fromLatin1(id.make).trimmed().toUpper();
     const auto model=QString::fromLatin1(id.model).simplified().toUpper();
+    if(brand=="CANON") {
+        // CR3 and converted DNGs can carry the EXIF or LibRaw spelling.
+        auto name=model;
+        if(name.startsWith("CANON "))name.remove(0,6);
+        if(name=="EOS R5M2" || name=="EOS R5 MARK II")return "canon-eos-r5-mark-ii";
+        if(name=="EOS R6M2" || name=="EOS R6 MARK II")return "canon-eos-r6-mark-ii";
+    }
     if(brand.startsWith("NIKON")) {
         if(model=="NIKON D3500" || model=="D3500")return "nikon-d3500";
         if(model=="NIKON Z F" || model=="Z F")return "nikon-z-f";
@@ -119,10 +126,13 @@ void frameLinear(RawPhoto &r,QSize original,const libraw_data_t &d,QString model
         // DxO writes zero original-size tags in these files. Use the camera
         // output dimensions verified against the corresponding camera RAWs.
         if(original.isEmpty()) {
+            const auto key=cameraKey(d.idata);
             if(model=="NIKON D3500" || model=="D3500")original={6000,4000};
             else if(model=="NIKON Z F" || model=="Z F")original={6048,4032};
             else if(model=="DYNAX 5D")original={3008,2000};
-            else if(cameraKey(d.idata)=="olympus-stylus-1" || cameraKey(d.idata)=="olympus-xz-2")original={3968,2976};
+            else if(key=="olympus-stylus-1" || key=="olympus-xz-2")original={3968,2976};
+            else if(key=="canon-eos-r5-mark-ii")original={8192,5464};
+            else if(key=="canon-eos-r6-mark-ii")original={6000,4000};
         }
         if(original.isEmpty())return;
         if((extent.width()<extent.height())!=(original.width()<original.height()))original.transpose();
@@ -258,7 +268,7 @@ QImage RawPhoto::thumbnail(const QString &path,Edit &base,QStringList &lights,QS
 }
 
 std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root,Framing framing) {
-    if(!accepts(file))fail("Open an ORF, NEF or DNG file.");
+    if(!accepts(file))fail("Open a CR3, ORF, NEF or DNG file.");
     auto result=std::make_shared<RawPhoto>();
     auto &r=*result;
     QFile src(file);
@@ -288,7 +298,7 @@ std::shared_ptr<RawPhoto> RawPhoto::open(const QString &file,const QString &root
     if(s.width<16 || s.height<16 || quint64(s.raw_width)*s.raw_height>80000000 ||
        s.width+s.left_margin>s.raw_width || s.height+s.top_margin>s.raw_height)
         fail("Invalid or oversized RAW image.");
-    r.format=r.linear?"Linear DNG":id.dng_version?"DNG":olympus(id)?"ORF":"NEF";
+    r.format=r.linear?"Linear DNG":id.dng_version?"DNG":brand=="CANON"?"CR3":olympus(id)?"ORF":"NEF";
     check(decoder.unpack()); // Unpack and linearize. Never run LibRaw's integer WB or RGB processing.
     const auto &color=d.color;
     if((!r.linear && !d.rawdata.raw_image) || s.raw_pitch<s.raw_width*2 || s.raw_pitch%2 || decoder.error_count())

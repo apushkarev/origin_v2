@@ -1,0 +1,86 @@
+# Origin v2 · Agent task log
+
+The newest work is at the end. The [user guide](README.md) covers operation and the [plan](PLAN.md) describes the pipeline. The entries through 0.16.0 summarize our earlier discussion, the [SSF Works log](../ssf_works_v2/agent_tasks.md) and Origin history. Dates group related requests by local workday.
+
+## Terminology and code
+
+| Term used in the app or discussion | Meaning in Origin | Implementation |
+|---|---|---|
+| SSF, development profile | Camera spectral sensitivities are inputs to SSF Works. Origin loads the resulting camera transforms for each illuminant. | [profile.cpp](src/profile.cpp) · `Profile`, `Anchor`, [camera library](config/data/cameras/) |
+| Scene light, illuminant | Selects the spectral transform. As shot, Follow source and Sampled control camera RGB gains. | [inspector.cpp](src/inspector.cpp) · `conversion`, [raw.cpp](src/raw.cpp) · `RawPhoto::gains`, `lamp`, `wbMode`, `sampledGains` |
+| Profile EV, placement | Visible gain on balanced camera RGB before the NN-B fit and 33³ JzAzBz LUT. Scene Exposure is a separate gain after conversion. | [develop.cpp](src/develop.cpp) · `CameraTransform`, [camera_kernel.h](src/camera_kernel.h), `place` and `ev` |
+| Scene tone, local tone, EQ | RGB and Y contrast share a pivot. Guarded Guided shapes shadows and highlights. The equalizer adjusts six bands of log luminance. | [scene.cpp](src/scene.cpp) · `SceneTone`, `Equalizer`, [localtone.cpp](src/localtone.cpp), [spatial_kernel.h](src/spatial_kernel.h) |
+| CAT, creative white balance | Bradford chromatic adaptation in linear AP1. Pre-simulation CAT affects the film input. Shared Post-conversion CAT affects the final scene before OpenDRT. | [develop.cpp](src/develop.cpp) · `creativeCat`, `SceneGrade`, `Output`. Film uses `preCatOn/preTemp/preTint`. Shared uses `catOn/temp/tint`. |
+| Photo curve before, pre-sim curve | The master and RGB channel curves ahead of the film response. Origin uses −8 to +4 EV about 18% grey. Trichromate's editor uses ACEScct. | [film.cpp](src/film.cpp) · `FilmPass::apply`, [film_kernel.h](src/film_kernel.h), `film.before`, `preScene`, `Frame::preFilm` |
+| Look preset, Shaper, Density | The calibrated print response feeds the Oklab LUT. Shaper sets the print luminance blend. Density changes normalized brightness in EV before trims. | [film.cpp](src/film.cpp) · `parameters`, `FilmKey`, [Trichromate renderer](../trichromate_dev_v2/native/ofx/look.cpp), `shaperStrength`, `densityOffset` |
+| Scene curve, DRT, Display curve, Auto Curves | Final manual scene adjustment, final CAT, OpenDRT, manual display adjustment, then automatic endpoints. | [preview_kernel.h](src/preview_kernel.h) · `sceneGrade`, `beforeDisplay`, `finishDisplay`, [autocurve.cpp](src/autocurve.cpp) |
+| Preview, scopes, filmstrip | Fit and zoom share camera data. The waveform, histogram and vectorscope read the frame. The skin monitor is a viewer overlay. | [window.cpp](src/window.cpp) · `Window`, [scopes.cpp](src/scopes.cpp), [preview.mm](src/preview.mm), [skin_kernel.h](src/skin_kernel.h) |
+| Bypass, reset, edit JSON | Bypass retains stored controls. Reset restores defaults. Source sidecars end in `.origin.json`. | [processing.cpp](src/processing.cpp) · `Catalog::effective`, `resetGrade`, [edits.cpp](src/edits.cpp) · `restoreSettings`, [controls and help](assets/settings.json) |
+| Linear DNG, scene TIFF, rendered export | DNG stops at XYZ D50 conversion. AP1/ACEScct TIFF includes the scene grade. Display files include OpenDRT and final curves. | [develop.cpp](src/develop.cpp) · `RawPhoto::exportImage`, [output.cpp](src/output.cpp), [exportdialog.cpp](src/exportdialog.cpp) |
+
+## 2026-12-19
+
+### From camera research to a RAW developer
+
+- Chose NN-B and JzAzBz HRBF corrections for camera profiles after comparing the CMP target, measured skin and other materials. Kept Profile EV visible to control the exposure seen by the nonlinear camera transform. The later Oklab choice applies to film simulations.
+- Designed the Qt workspace from the [mockup](mockup.html). Grouped illuminants into Planckian, fluorescent, blue-pump LED, special LED, D50 and measured daylight including blue sky. Moved scopes above the controls and curves into Adjust.
+
+## 2026-12-20
+
+### RAW conversion, white balance and grading
+
+- Built the native editor and tested the first SSF Works profile on Nikon D3500 DSC_9435. Added NEF, ORF, mosaic and integer Linear DNG, camera framing, folder import, edit sidecars, multi-photo paste and hold-to-compare.
+- Separated camera gains from Scene light. As shot is the default. Follow source links gains to the selected lamp. Sampling reads the original camera channels. Added Stylus 1 and XZ-2 profile support.
+- Split Y and RGB contrast, added both saturation controls, curve endpoint dragging, gentler tonal zones and six frequency bands. Compared Surface Blur with Guarded Guided for local shadow and highlight corrections.
+
+### Preview and GPU migration
+
+- Matched Fit to physical display pixels, reused pan overlap and rendered visible tiles with filter margins. Migrated preview, camera conversion, sensor reconstruction, spatial filtering and analysis to Metal. Kept the CPU reference path. Added two mutually exclusive Auto Curves modes.
+
+## 2026-12-21
+
+### Local tone, export and monitoring
+
+- Retained Guarded Guided at a 0.55 EV threshold. The retired Surface Blur used a triangular range weight over log Y with 1.10 EV support and a black guard from −10 to −6 EV. See commit `0fa5502` and the [original notes](../ssf_works_v2/agent_tasks.md#origin-v2--retiring-surface-blur) for the implementation.
+- Added full-resolution batch export, TIFF, JPEG, JPEG XL and conversion-only Linear DNG. Persisted choices, matched preview and export color, fixed paste and slider interaction, and updated filmstrip thumbnails after edits. Kept source autosave separate from DNG delivery.
+- Made grading sections switchable. Added the separate waveform window, Coral and Blue + palette, low-pass monitoring and skin-hue false color. Viewer overlays stay out of exports.
+
+### Trichromate integration
+
+- Migrated the Trichromate GUI and OFX film lookup to Oklab and brought the rendering into Origin's Film tab on Metal. Deferred Photoshop. Added film selection, pre-curve, print tuning, look preset, trims, master bypass and shared controls.
+- Removed redundant exposure and Black Out overrides. Fixed dropped previews during Density drags and clarified which controls depend on normalization.
+
+## 2026-12-22
+
+### Windows feasibility
+
+- Discussed a shared C++/Qt source tree and a Windows x64 build and debug workflow over local SSH. The proposed sequence starts with CPU validation on the PC before Direct3D. Windows implementation remains open.
+
+## 2026-12-23
+
+### Output, curves and film behavior
+
+- Added AP1/ACEScct TIFF and separate camera and Trichromate data folders. Made waveform the default. Compared Gold 200 and Portra Endura on `_A210807`. The source TIFF already included a film pass.
+- On `_A170200`, white balance placement and different curve coordinates explained most of the discrepancy with Trichromate. Moved the scene grade ahead of film. Kept linear AP1 and the EV curve grid after the [scene transfer comparison](research/scene-transfer/README.md). Moved Auto Curves after manual Display curves to avoid stretching twice.
+- Investigated excessive shadow saturation on PA071546. Separated the full calibrated lookup from the adjustable print luminance blend. Rebuilt 68 film and paper pairs with multi-exposure training and automated deep-black handling. [Print study](../trichromate_dev_v2/docs/print-presentation.md)
+- Compared APU_3972 and APU_4009. Adopted the smoother luminance blend in Origin, Trichromate and OFX. Shaper moved from 0.16 through 0.35 to the requested 0.50 default.
+
+## 2026-12-24
+
+### Presentation experiment, controls and Canon cameras
+
+- Exposed Grey anchor and Shaper for A/B testing on `main_experimental_shaper`. Rebuilt 0.12.1 separately from main for comparison. Added Reset all adjustments and the shared Enable film switch to both tabs. Replaced the WB dropdown with three buttons and fixed low-contrast highlighting.
+- Built Canon R5 Mark II and R6 Mark II development profiles from the supplied RAW-to-ACES SSFs. Added CR3 recognition and DxO framing in 0.16.0. Verified seven RAW/DNG pairs. Both use scale 2 pending a measured exposure reference.
+
+### Project records
+
+- Started this dated Origin log under [.codex/rules.md](.codex/rules.md). Summarized the earlier decisions and mapped the vocabulary used in our discussions to controls, files and saved settings.
+
+### Origin 0.17.0 · Shaper and two CAT positions
+
+- Requested removal of Presentation after the A/B test and a way to compare chromatic adaptation before and after film. Restored Shaper to the expanded Look preset with default 0.50. Normalized grey is fixed at 0.18. Saved strengths carry over. If the former Presentation switch was off, the saved grade loads with its effective bypass value of 0.50.
+- Added independent Film → Pre-simulation CAT after scene grading and before the pre-curve. Film bypass and reset include it. The shared Post-conversion CAT follows the final Scene curve just before OpenDRT. Older CAT settings stay with that control. Earlier grades can render differently. Both controls default to 6000 K and zero tint and have independent reset and bypass.
+- Updated CPU and Metal preview, cache keys, spatial guides, scopes, thumbnails, export, example gallery, sidecars, the [guide](README.md#film) and [plan](PLAN.md). Installed the [signed app](<build/Origin 2.app>) on `main_experimental_shaper` and preserved [0.16.0](<build/previous-0.16.0/Origin 2.app>). Camera and film libraries were left alone.
+- Tested all four switch combinations on `_A170200.ORF` with Gold 200, Portra Endura, Shaper 1, 8350 K and +33 tint. Pre-simulation CAT changed 32,400 of 32,400 film-input samples. The shared CAT changed zero film-input samples. All four previews differed and CPU vs Metal differed by at most one 8-bit code. The source edit file was unchanged.
+- All 13 suites passed across two runs, including 32 UI cases, 68 looks, export and 77 Olympus pairs. A focused test run exposed a dependency on a window closed by a previous test. Fixed the setup and reran it in that order.
+- Two synthetic HDR pixels showed log-scope differences up to 0.00304 with two over-range channels. The Metal camera stage contributes rounding before the final CAT cancels most of the third channel. The stress test now caps both linear AP1 error (0.0001) and normalized log error (0.004) in that case. Observed maximum linear error was 0.000061 there. A separate same-input test enforces the original 0.001 log tolerance on every sample.

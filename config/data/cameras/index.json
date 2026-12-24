@@ -1,5 +1,20 @@
 {
   "cameras": {
+    "canon-eos-r5-mark-ii": {
+      "manifest": "canon-eos-r5-mark-ii/4fbbfdca8a590ccf/manifest.json",
+      "revision": "4fbbfdca8a590ccf",
+      "sha256": "f7a23fb690ecdbb30aee36da647c0db6c70829ce209decca95872b7224b81a8b"
+    },
+    "canon-eos-r6-mark-ii": {
+      "manifest": "canon-eos-r6-mark-ii/bf45b863870dfb63/manifest.json",
+      "revision": "bf45b863870dfb63",
+      "sha256": "1c44cbfa46a05927c71e8070b1711616c6ca95f53a0e44640779d639a8be5e6d"
+    },
+    "leica-m9": {
+      "manifest": "leica-m9/5ae30165daac6b54/manifest.json",
+      "revision": "5ae30165daac6b54",
+      "sha256": "492dc762a7673b83778d1f3f897cb62784478148bd5b4a531bae87336d422109"
+    },
     "nikon-d3500": {
       "manifest": "nikon-d3500/1fed4842324c8452/manifest.json",
       "revision": "1fed4842324c8452",

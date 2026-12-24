@@ -4,7 +4,7 @@
 namespace origin {
 namespace {
 bool requiresNormalization(const QString &key) {
-    return key=="presentationGray" || key=="densityOffset" || key=="toneOffset";
+    return key=="densityOffset" || key=="toneOffset";
 }
 
 QScrollArea *scrollPane(QWidget *w) {
@@ -53,9 +53,6 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
         group->addButton(tab,i);h->addWidget(tab);
     }
     h->addStretch();
-    auto *revert=button("revert",{},"reset","Reset all adjustments");
-    connect(revert,&QPushButton::clicked,this,[this]{emit edited(defaults);});
-    h->addWidget(revert);
     root->addWidget(tabs);root->addWidget(pages,1);
     auto *adjust=new QWidget;
     auto *common=column(adjust);
@@ -70,17 +67,33 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     pixel=paragraph({});pixel->setObjectName("pixel");pixel->setWordWrap(true);pixel->setMargin(15);
     fields->addWidget(pixel);fields->addWidget(info);fields->addStretch();
     pages->addWidget(scrollPane(metadata));
-    // CAT, Auto Curves and Curves are the same live widgets on both tabs.
+    auto *resetAll=panel("resetAll");
+    resetAll->setFixedHeight(42);
+    auto *revert=button("revert","Reset all adjustments","reset","Restore the defaults for this photo");
+    connect(revert,&QPushButton::clicked,this,[this]{
+        if(picking)emit pickRequested(false);
+        emit edited(defaults);
+    });
+    row(resetAll,15,2)->addWidget(revert);
+    common->addWidget(resetAll);
+
     auto *cameraBlock=new QWidget;
     auto *filmBlock=new QWidget;
     auto *toneBlock=new QWidget;
     common->addWidget(cameraBlock);
+    // Share one switch and one CAT section. Only their display order changes.
+    auto *filmAndCat=column(nullptr);
+    common->addLayout(filmAndCat);
+    filmAndCat->addWidget(filmMaster());
+    auto *catBlock=new QWidget;
+    filmAndCat->addWidget(catBlock);
     filmBlock->hide();
     connect(group,&QButtonGroup::idClicked,this,[=,scroll=std::array<int,2>{},active=0](int i) mutable {
         pages->setCurrentIndex(i==2?1:0);
         if(i==2 || i==active)return;
         scroll[active]=area->verticalScrollBar()->value();
         active=i;
+        filmAndCat->setDirection(i==0?QBoxLayout::TopToBottom:QBoxLayout::BottomToTop);
         cameraBlock->setVisible(i==0);
         toneBlock->setVisible(i==0);
         filmBlock->setVisible(i==1);
@@ -99,8 +112,7 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     });
     stack->addWidget(first);
     conversion();
-    // CAT is first on Film for access. It still processes the simulated result.
-    stack=common;
+    stack=column(catBlock);
     addSliders(section("adaptation"),"cat");
     common->addWidget(filmBlock);
     stack=column(filmBlock);
@@ -121,7 +133,26 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
 void Inspector::resizeEvent(QResizeEvent *) {scopes->setFixedHeight(qRound(.85*width()));}
 void Inspector::describe(QString html) {info->setText(html);}
 void Inspector::inspect(QString text) {pixel->setText(text);}
-void Inspector::setPicking(bool active) {picker->setChecked(active);}
+void Inspector::setPicking(bool active) {
+    picking=active;
+    refreshWhiteBalance();
+}
+void Inspector::refreshWhiteBalance() {
+    // Arming the picker is temporary. Cancel restores the committed selection.
+    wbMode->select(picking || current.wb=="Sampled" ? 2 : current.wb=="Follow source" ? 1 : 0);
+    auto *follow=wbMode->option(1);
+    follow->setEnabled(!current.matrixOnly());
+    follow->setToolTip(current.matrixOnly() ? "Follow source requires a scene light profile" :
+                                           "Link white balance to the selected scene light");
+    picker->setText(picking ? "Picking…" : current.sampled ? "Sampled" : "Pick");
+    picker->setAccessibleName(picking ? "Cancel white balance picker" :
+                              current.sampled ? "Sampled white balance" : "Pick white balance");
+    if(picking)picker->setToolTip("Click a neutral patch in the photo. Press Esc to cancel.");
+    else if(current.sampled)
+        picker->setToolTip(QString("Sampled RGB gains  %1 · 1 · %2\nPress W to sample again.")
+            .arg((*current.sampled)[0],0,'f',4).arg((*current.sampled)[2],0,'f',4));
+    else picker->setToolTip("Sample white balance from a neutral patch (W)");
+}
 void Inspector::source(const Edit &base,bool sensor) {
     defaults=base;raw=sensor;
     camera->setEnabled(!raw);
@@ -174,12 +205,7 @@ QVBoxLayout *Inspector::section(QString key,bool open) {
     clear->setIconSize({14,14});
     connect(clear,&QPushButton::clicked,this,[this,key]{reset(key);});
     h->addWidget(expand);h->addWidget(help);h->addStretch();h->addWidget(clear);
-    if (key=="conversion") {
-        picker=button("sampler",{},"pipette","Sample white balance from a neutral patch (W)");
-        picker->setFixedWidth(23);picker->setCheckable(true);
-        connect(picker,&QPushButton::clicked,this,&Inspector::pickRequested);
-        h->insertWidget(h->count()-1,picker);
-    } else {
+    if (key!="conversion") {
         const auto id=key=="adaptation"?QString("cat"):key;
         Q_ASSERT(gradingSections.contains(id) || filmSections.contains(id));
         auto *toggle=new Switch(id,title);
@@ -255,24 +281,37 @@ void Inspector::conversion() {
     });
     addSliders(v,"planck");
     auto *h=row(nullptr,0,1);
-    lock=button("lock",{},"unlock","Lock the scene light");
-    lock->setCheckable(true);lock->setFixedWidth(18);lock->setIconSize({15,15});
+    lock=button("lock","Lock source","unlock","Lock the scene light");
+    lock->setCheckable(true);lock->setIconSize({15,15});
     connect(lock,&QPushButton::clicked,this,[this](bool on){auto e=current;e.locked=on;emit edited(e);});
-    mode=combo("wbMode",{"As shot","Follow source"},true);
-    // Let the flat picker give up its style's extra space on compact sidebars.
-    mode->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Fixed);
-    mode->setMinimumWidth(94);
-    connect(mode,&QComboBox::textActivated,this,[this](QString id){
-        auto e=current;e.wb=id;emit edited(e);
-    });
     spectrum=button("spectrum"," ","spectrum","View spectral power distribution");
     spectrum->setIconSize({15,15});
     connect(spectrum,&QPushButton::clicked,this,[this]{
         auto lamp=catalog.light(current);
         showDialog(this,lamp.id+"  ·  "+spectrum->text(),spectrumPlot(lamp));
     });
-    h->addWidget(lock);h->addWidget(mode);h->addStretch();h->addWidget(spectrum);
+    h->addWidget(lock);h->addStretch();h->addWidget(spectrum);
     v->addLayout(h);
+
+    wbMode=new Segments("wbMode",{"As shot","Follow source","Pick"});
+    wbMode->setAccessibleName("White balance");
+    wbMode->option(0)->setToolTip("Use the white balance recorded by the camera");
+    picker=wbMode->option(2);
+    picker->setObjectName("sampler");
+    picker->setIcon(glyph("pipette"));
+    picker->setIconSize({14,14});
+    connect(wbMode,&Segments::selected,this,[this](int index){
+        // Recall a saved sample from another mode. A second click starts a fresh pick.
+        if(index==2 && (picking || !current.sampled || current.wb=="Sampled")) {
+            emit pickRequested(!picking);
+            return;
+        }
+        if(picking)emit pickRequested(false);
+        auto e=current;
+        e.wb=index==0 ? "As shot" : index==1 ? "Follow source" : "Sampled";
+        emit edited(e);
+    });
+    v->addWidget(wbMode);
     addSliders(v,"placement");
     recovery=combo("recovery",{"Off","Conservative","Guided"});
     setting(v,"recovery","Recovery",recovery);
@@ -281,7 +320,7 @@ void Inspector::conversion() {
     });
 }
 
-void Inspector::simulation() {
+QWidget *Inspector::filmMaster() {
     auto *master=panel("filmMaster");
     master->setFixedHeight(42);
     auto *header=row(master,15,2);
@@ -302,8 +341,10 @@ void Inspector::simulation() {
         auto e=current;e.film.enabled=on;emit edited(e);
     });
     header->addWidget(resetFilm);header->addWidget(filmOn);
-    stack->addWidget(master);
+    return master;
+}
 
+void Inspector::simulation() {
     // The master is independent of each section switch and the shared grade.
     filmControls=new QWidget;
     stack->addWidget(filmControls);
@@ -322,6 +363,7 @@ void Inspector::simulation() {
     setting(v,"filmPaper","Print medium",paper);
     stack->addWidget(selection);
 
+    addSliders(section("preCat"),"preCat");
     auto *pre=section("preCurve",false);
     beforeChannel=new Segments("preChannel",{"RGB","Red","Green","Blue"});
     beforeCurve=new CurveEditor;
@@ -337,8 +379,7 @@ void Inspector::simulation() {
         emit edited(e);
     });
     addSliders(section("printCurve"),"printCurve");
-    addSliders(section("presentation"),"presentation");
-    auto *look=section("lookPreset",false);
+    auto *look=section("lookPreset");
     filmMode=combo("filmMode",{"Stock default","Print absolute","Normalized"});
     setting(look,"filmMode","Tone mode",filmMode);
     for(auto *box:{stock,paper,filmMode})connect(box,&QComboBox::activated,this,[this]{
@@ -437,17 +478,7 @@ void Inspector::setEdit(const Edit &e) {
     const auto lamp=catalog.light(e);
     family->setCurrentText(lamp.group);family->setEnabled(!e.locked && !e.matrixOnly());
     swatches->refresh(lamp.group,lamp.id,target,e.locked);
-    const bool embedded=e.matrixOnly();
-    if((mode->findText("Sampled")>=0)!=e.sampled.has_value() ||
-       (mode->findText("Follow source")>=0)==embedded) {
-        mode->clear();mode->addItem("As shot");
-        if(e.sampled)mode->addItem("Sampled");
-        if(!embedded)mode->addItem("Follow source");
-    }
-    mode->setCurrentText(e.wb);
-    mode->setToolTip(e.wb=="Sampled" && e.sampled ?
-        QString("Sampled RGB gains  %1 · 1 · %2").arg((*e.sampled)[0],0,'f',4).arg((*e.sampled)[2],0,'f',4):
-        "White balance · Press W to sample a neutral patch");
+    refreshWhiteBalance();
     lock->setChecked(e.locked);lock->setIcon(glyph(e.locked?"lock":"unlock"));
     spectrum->setText(lamp.id=="Honeycomb-4690"?"4690 K  ·  SPD":
         QString("%1 K  ·  %2%3").arg(qRound(lamp.cct)).arg(lamp.duv>=0?"+":"").arg(lamp.duv,0,'f',4));
@@ -463,8 +494,7 @@ void Inspector::setEdit(const Edit &e) {
         switches[id]->setChecked(on);
         bodies[id]->setEnabled(on);
     }
-    // Bypassing Look preset restores the stock tone mode, including for Presentation.
-    const bool normalized=e.film.enabled && catalog.effective(e).film.normalizedTone();
+    const bool normalized=e.film.enabled && e.film.normalizedTone();
     const bool legacy=e.toneFilter==ToneFilter::Legacy;
     legacyTone->setVisible(legacy);
     for (const auto &key:catalog.sections.value("planck")) controls[key]->setVisible(lamp.group=="Planckian");
@@ -485,6 +515,7 @@ void Inspector::reset(QString key) {
     } else if (key=="curves") {
         e.curves[space->index()][channel->index()]=base.curves[0][0];
     } else if(key=="conversion") {
+        if(picking)emit pickRequested(false);
         e.locked=false;e.lamp=base.lamp;e.recovery=base.recovery;e.wb=base.wb;e.sampled.reset();
         for(const auto &section:{"planck","placement"})
             for(const auto &id:catalog.sections.value(section)) e.values[id]=base.values[id];

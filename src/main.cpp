@@ -95,7 +95,7 @@ int main(int argc,char **argv) {
     parser.addOption({"acescct","Export a 16-bit AP1 / ACEScct TIFF before the display transform."});
     parser.addOption({"cpu-preview","Use CPU processing for the RAW preview, including zoomed regions."});
     parser.addOption({"gallery","Start in the rendered examples."});
-    parser.addPositionalArgument("images","RAW folder, ORF, NEF, Bayer DNG or Linear DNG files.","[images…]");
+    parser.addPositionalArgument("images","RAW folder, CR3, ORF, NEF, Bayer DNG or Linear DNG files.","[images…]");
     parser.process(app);
     if(parser.isSet("cpu-preview"))qputenv("ORIGIN_PREVIEW_CPU","1");
     if(parser.isSet("tiff") || parser.isSet("export"))return develop(parser);

@@ -19,6 +19,7 @@
             <key>LSHandlerRank</key><string>Alternate</string>
             <key>LSItemContentTypes</key>
             <array>
+                <string>com.canon.cr3-raw-image</string>
                 <string>com.olympus.raw-image</string>
                 <string>com.nikon.raw-image</string>
                 <string>com.adobe.raw-image</string>

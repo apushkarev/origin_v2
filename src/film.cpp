@@ -102,8 +102,7 @@ bool FilmSettings::normalizedTone() const {
 
 FilmPass::FilmPass(const FilmKey &key)
     :look(loadLook(key.settings)),controls(parameters(key)),
-     renderer(look,controls,{key.values["printGamma"],key.values["printShadows"],key.values["printHighlights"],
-                             float(key.values.value("presentationGray",.18))}),
+     renderer(look,controls,{key.values["printGamma"],key.values["printShadows"],key.values["printHighlights"]}),
      before(key.settings.before) {
     for(auto &curve:before)if(curve==Curve{{0,0},{1,1}})curve.clear();
 }

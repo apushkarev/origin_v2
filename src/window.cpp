@@ -229,7 +229,7 @@ Window::Window(bool gallery) {
     auto *title=new QLabel("Drop RAW photos or a folder here");
     title->setObjectName("brand");
     start->addWidget(title,0,Qt::AlignCenter);
-    auto *types=new QLabel("ORF   ·   NEF   ·   DNG   ·   Linear DNG");
+    auto *types=new QLabel("CR3   ·   ORF   ·   NEF   ·   DNG   ·   Linear DNG");
     types->setObjectName("inputTypes");
     start->addWidget(types,0,Qt::AlignCenter);
     start->addSpacing(4);
@@ -1047,11 +1047,15 @@ void Window::keyPressEvent(QKeyEvent *e) {
         inspector->stopSkinMonitor();
         keyHeld=mouseHeld=false;compare->setDown(false);pick(false);present();return;
     }
+    if(e->key()==Qt::Key_W) {
+        if(!e->isAutoRepeat())pick(hand->isChecked());
+        return;
+    }
     if(e->key()==Qt::Key_Y) {
         if (!e->isAutoRepeat()) {keyHeld=true;present();}
         return;
     }
-    static const QMap<int,QString> shortcuts={{Qt::Key_F,"film"},{Qt::Key_W,"sampler"},{Qt::Key_H,"hand"},
+    static const QMap<int,QString> shortcuts={{Qt::Key_F,"film"},{Qt::Key_H,"hand"},
         {Qt::Key_J,"clip"},{Qt::Key_G,"grid"},{Qt::Key_Left,"prev"},{Qt::Key_Right,"next"},
         {Qt::Key_Minus,"minus"},{Qt::Key_Plus,"plus"},{Qt::Key_Equal,"plus"},{Qt::Key_0,"fit"}};
     if (shortcuts.contains(e->key())) {
@@ -1124,7 +1128,7 @@ void Window::loadDirectory(const QString &path,bool silent) {
     if(path.isEmpty())return;
     const auto files=folderPhotos(path);
     if(files.isEmpty()) {
-        if(!silent)QMessageBox::information(this,"Open","This folder contains no ORF, NEF or DNG files.");
+        if(!silent)QMessageBox::information(this,"Open","This folder contains no CR3, ORF, NEF or DNG files.");
         return;
     }
     importPhotos(files,true,silent);
@@ -1142,7 +1146,7 @@ void Window::openFiles(const QStringList &paths) {
             else if(RawPhoto::accepts(path))batch<<QFileInfo(path).absoluteFilePath();
         }
         batch.removeDuplicates();
-        if(batch.isEmpty())notifyUser("No ORF, NEF or DNG files in this selection.",5500);
+        if(batch.isEmpty())notifyUser("No CR3, ORF, NEF or DNG files in this selection.",5500);
         else importPhotos(batch,true);
         return;
     }
@@ -1157,7 +1161,7 @@ void Window::openFiles(const QStringList &paths) {
         if(!known.contains(absolute)) {fresh<<absolute;known.insert(absolute);}
     }
     if(first.isEmpty()) {
-        notifyUser("Open RAW photographs in ORF, NEF or DNG format.",5500);
+        notifyUser("Open RAW photographs in CR3, ORF, NEF or DNG format.",5500);
         return;
     }
     if(!fresh.isEmpty())importPhotos(fresh,false);
@@ -1246,7 +1250,7 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
     if(upgraded)notifyUser(
         QString("Restored earlier edits with the installed SSF profile. Color may differ on %1 %2.").arg(upgraded).arg(upgraded==1?"photo":"photos"),12000);
     if(!bad.isEmpty() && !silent)QMessageBox::warning(this,"Unsupported or unreadable images",
-        "Supported inputs are Olympus ORF, profiled NEF or Bayer DNG, and integer RGB Linear DNG.\n\n"+bad.mid(0,8).join("\n"));
+        "Supported inputs are EOS R5 Mark II and R6 Mark II CR3, Olympus ORF, profiled NEF or Bayer DNG, and integer RGB Linear DNG.\n\n"+bad.mid(0,8).join("\n"));
 }
 
 namespace {

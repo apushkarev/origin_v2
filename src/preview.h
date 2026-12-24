@@ -37,7 +37,7 @@ struct MetalPixels {
 };
 // Materialize the camera grade only when a film pass needs its output.
 MetalPixels gradeFilmInput(const std::shared_ptr<MetalInput> &input,size_t count,
-                           const SceneTone &tone,Matrix correction,const std::shared_ptr<MetalInput> &gains);
+                           const SceneTone &tone,Matrix preCat,const std::shared_ptr<MetalInput> &gains);
 struct SensorSource;
 struct RawPhoto;
 enum class Recovery;
@@ -49,7 +49,7 @@ MetalPixels cameraToLinear(const MetalPixels &input,const std::shared_ptr<const 
                            bool xyz=false,int first=0,int length=0);
 
 std::shared_ptr<MetalInput> spatialMetal(const std::shared_ptr<MetalInput> &input,int w,int h,int length,
-                                         Matrix correction,const SceneTone &tone,const LocalTone &local,
+                                         const SceneTone &tone,const LocalTone &local,
                                          const Equalizer &eq);
 
 struct PreviewPass {
@@ -60,7 +60,7 @@ struct PreviewPass {
     QRect area; // relative to input, excluding filter margins
     const Edit &edit;
     const SceneTone &tone;
-    const Matrix &correction;
+    const Matrix &postCat;
     const AutoLevels &levels;
     int target;
     // Only the whole-photo pass writes scope samples.

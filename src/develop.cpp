@@ -118,29 +118,32 @@ QRgb monitorPixel(SkinView mode,Vec ap1,Vec rgb) {
     return skinPixel(rgb.x,rgb.y,rgb.z,y,false);
 }
 
+Matrix creativeCat(const Catalog &data,double temp,double tint) {
+    if(temp==6000 && tint==0)return identity;
+    const double duv=data.color["whiteDuv"].toDouble();
+    return adapt(ap1xyz,white(data,temp,duv+tint*.00025),white(data,6000,duv));
+}
+
 // Operates on camera AP1. Local masks and EQ are computed in this same
 // domain even when the following film response is strongly nonlinear.
 struct SceneGrade {
     SceneTone tone;
     Equalizer equalizer;
     LocalTone localTone;
-    Matrix correction=identity;
-    bool hasCat;
+    Matrix preCat;
+    bool hasPreCat;
     bool spatial() const {return equalizer.enabled || localTone.enabled();}
     bool needed() const {
-        return hasCat || spatial() || !tone.neutral || tone.exposure!=1 || tone.rgbContrast!=1 ||
+        return hasPreCat || spatial() || !tone.neutral || tone.exposure!=1 || tone.rgbContrast!=1 ||
                tone.add!=0 || tone.subtract!=0;
     }
     SceneGrade(const Edit &e,const Catalog &data)
         :tone(e.values,e.toneFilter),equalizer(e.values),localTone(e.values,e.toneFilter),
-         hasCat(e.values["temp"]!=6000 || e.values["tint"]!=0) {
-        if(hasCat) {
-            const double duv=data.color["whiteDuv"].toDouble();
-            correction=adapt(ap1xyz,white(data,e.values["temp"],duv+e.values["tint"]*.00025),white(data,6000,duv));
-        }
-    }
+         preCat(creativeCat(data,e.values["preTemp"],e.values["preTint"])),
+         hasPreCat(e.values["preTemp"]!=6000 || e.values["preTint"]!=0) {}
     Vec adjust(ScenePixel pixel,float local=1) const {
-        return tone.apply(correction*pixel.rgb(),ap1xyz.b,local);
+        const auto graded=tone.apply(pixel.rgb(),ap1xyz.b,local);
+        return hasPreCat?preCat*graded:graded;
     }
     std::vector<float> detail(const SceneBuffer &scene) const;
 #ifdef Q_OS_MACOS
@@ -149,14 +152,16 @@ struct SceneGrade {
 };
 
 // Without film the final pass can fuse grading and curves. With film the
-// adjustment has already run, leaving only scene and display curves here.
+// grade and pre-CAT have already run. Post-CAT always follows the Scene curve.
 struct Output : SceneGrade {
     const Edit &edit;
+    Matrix postCat;
     int target;
     AutoLevels levels;
     bool active[2][3]{};
     Output(const Edit &e,const Catalog &data,int t)
-        :SceneGrade(e.film.enabled?data.defaults:e,data),edit(e),target(t) {
+        :SceneGrade(e.film.enabled?data.defaults:e,data),edit(e),
+         postCat(creativeCat(data,e.values["temp"],e.values["tint"])),target(t) {
         const auto &line=data.defaults.curves[0][0];
         for(int k=0;k<2;++k)for(int c=0;c<3;++c)
             active[k][c]=edit.curves[k][0]!=line || edit.curves[k][c+1]!=line;
@@ -171,7 +176,7 @@ struct Output : SceneGrade {
             double y=evaluate(curves[i+1],evaluate(curves[0],x));
             v[i]*=std::exp2((y-x)*12);
         }
-        return v;
+        return postCat*v;
     }
     // The histogram and the final stretch must see the same manual grade.
     Vec beforeAuto(Vec ap1) const {
@@ -284,7 +289,7 @@ struct SceneBuffer {
         if(gpu && buffer && needGrade) {
             auto gains=grade.spatialGains(source);
             if(!grade.spatial() || gains) {
-                auto graded=gradeFilmInput(buffer,input.size(),grade.tone,grade.correction,gains);
+                auto graded=gradeFilmInput(buffer,input.size(),grade.tone,grade.preCat,gains);
                 if(graded.buffer) {
                     buffer=std::move(graded.buffer);
                     input=graded.pixels;
@@ -456,7 +461,7 @@ struct SceneBuffer {
 std::shared_ptr<MetalInput> SceneGrade::spatialGains(const SceneBuffer &scene) const {
     if(!spatial() || !scene.metalCamera || !scene.metal || qEnvironmentVariableIsSet("ORIGIN_SPATIAL_CPU"))return {};
     const int length=std::max(scene.key.raster.width(),scene.key.raster.height());
-    return spatialMetal(scene.metal,scene.width,scene.height,length,correction,tone,localTone,equalizer);
+    return spatialMetal(scene.metal,scene.width,scene.height,length,tone,localTone,equalizer);
 }
 #endif
 
@@ -467,7 +472,7 @@ bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
     auto gpuGains=spatialGains(scene);
     if(spatial() && !gpuGains)gains=detail(scene);
     metalSpatial=scene.metalSpatial || bool(gpuGains);
-    const PreviewPass pass{scene.clean,gains,gpuGains,scene.width,area,edit,tone,correction,levels,
+    const PreviewPass pass{scene.clean,gains,gpuGains,scene.width,area,edit,tone,postCat,levels,
                            target,sx,sy,overview,monitor,&image.skin};
     return renderMetal(scene.metal,pass,image.pixels,dest);
 #else
@@ -482,7 +487,7 @@ std::vector<float> SceneGrade::detail(const SceneBuffer &scene) const {
     rows(scene.height,[&](int row){
         for(int x=0;x<scene.width;++x) {
             int i=row*scene.width+x;
-            const auto rgb=correction*scene.clean[i].rgb();
+            const auto rgb=scene.clean[i].rgb();
             if(!y.empty())y[i]=float(ap1xyz.b.dot(rgb));
             if(localTone.enabled())stops[i]=tone.maskStops(rgb,ap1xyz.b);
         }
@@ -571,7 +576,7 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
 #ifdef Q_OS_MACOS
     if(preview) {
         const PreviewPass pass{clean->clean,gains,{},clean->width,QRect(QPoint(),grid),edit,
-                               output.tone,output.correction,output.levels,target,0,0,nullptr};
+                               output.tone,output.postCat,output.levels,target,0,0,nullptr};
         tails=autoCandidates(clean->metal,pass,selected);
         if(!tails && clean->metalCamera) {
             clean=sceneBuffer(edit,catalog,grid,{},RenderMode::Reference,true);
@@ -848,7 +853,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
             if(metal) {
                 auto gains=output.spatialGains(strip);
                 if(output.spatial() && !gains)return false;
-                PreviewPass pass{strip.clean,{},gains,w,part,edit,output.tone,output.correction,
+                PreviewPass pass{strip.clean,{},gains,w,part,edit,output.tone,output.postCat,
                                  output.levels,target,0,0,nullptr};
                 if(!exportMetal(strip.metal,pass,options,dst,outOfRange))return false;
                 continue;

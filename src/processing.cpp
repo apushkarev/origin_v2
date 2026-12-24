@@ -45,7 +45,8 @@ Catalog::Catalog() {
     defaults.film.stock=manifest["default_film"].toString();
     defaults.film.paper=manifest["default_print"].toString();
     families = {"Planckian", "Fluorescent", "Blue Bump LED", "Special LED", "D50", "Measured daylight"};
-    cameras = {"Nikon Z f", "Nikon D3500", "Leica M9", "Olympus Stylus 1", "Olympus XZ-2"};
+    cameras = {"Nikon Z f", "Nikon D3500", "Leica M9", "Olympus Stylus 1", "Olympus XZ-2",
+               "Canon EOS R5 Mark II", "Canon EOS R6 Mark II"};
     color = jsonResource("lights.json").object();
     for (const auto &value : color["lights"].toArray()) {
         const auto l = value.toObject();
@@ -203,7 +204,11 @@ static QMatrix4x4 diagonal(QVector3D v) {
     return m;
 }
 
-static QMatrix4x4 balance(const Catalog &data, const Edit &edit, int target) {
+struct GalleryBalance {
+    QMatrix4x4 camera,preCat,postCat;
+};
+
+static GalleryBalance balance(const Catalog &data, const Edit &edit, int target) {
     const auto lamp=data.light(edit);
     const auto coords=data.color["matrices"].toArray()[target].toArray();
     QMatrix4x4 primaries;
@@ -230,12 +235,12 @@ static QMatrix4x4 balance(const Catalog &data, const Edit &edit, int target) {
     const auto &v=edit.values;
     if (lamp.group=="Planckian" && v["rawTint"]!=0)
         matrix=adapt(white(5000,v["rawTint"]*.00025),white(5000,0))*matrix;
-    if (v["temp"]!=6000 || v["tint"]!=0) {
-        const double duv=data.color["whiteDuv"].toDouble();
-        auto cat=adapt(white(v["temp"],duv+v["tint"]*.00025),white(6000,duv));
-        matrix=cat*matrix;
-    }
-    return matrix;
+    const double duv=data.color["whiteDuv"].toDouble();
+    auto creative=[&](double temp,double tint) {
+        if(temp==6000 && tint==0)return QMatrix4x4{};
+        return adapt(white(temp,duv+tint*.00025),white(6000,duv));
+    };
+    return {matrix,creative(v["preTemp"],v["preTint"]),creative(v["temp"],v["tint"])};
 }
 
 // Raster QWidget painting copies channel values without matching the source
@@ -328,7 +333,7 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
             for(int x=0;x<input.width();++x) {
                 QRgb p=line[x];
                 int i=row*input.width()+x;
-                auto v=matrix.mapVector({linear[qRed(p)],linear[qGreen(p)],linear[qBlue(p)]});
+                auto v=matrix.camera.mapVector({linear[qRed(p)],linear[qGreen(p)],linear[qBlue(p)]});
                 if(eq.enabled)y[i]=float(weights.dot({v.x(),v.y(),v.z()}));
                 if(localTone.enabled()) {
                     auto rgb=place(v);
@@ -340,7 +345,7 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
         localTone.apply(guide,input.width(),input.height(),detail);
     }
     auto adjusted=[&](QVector3D rgb,int i) {
-        auto v=place(matrix.mapVector(rgb));
+        auto v=place(matrix.camera.mapVector(rgb));
         auto result=tone.apply({v.x(),v.y(),v.z()},weights,detail.empty()?1.:detail[i]);
         return QVector3D(float(result.x),float(result.y),float(result.z));
     };
@@ -358,6 +363,7 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
             for(int x=0;x<input.width();++x) {
                 auto pixel=line[x];
                 auto v=adjusted({linear[qRed(pixel)],linear[qGreen(pixel)],linear[qBlue(pixel)]},y*input.width()+x);
+                v=matrix.preCat.mapVector(v);
                 Vec rgb{v.x(),v.y(),v.z()};
                 Vec ap1=toAP1*(target?rgb:toP3*rgb);
                 const int at=y*input.width()+x;
@@ -408,9 +414,11 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
             if (!original) {
                 const int i=y*input.width()+x;
                 v=simulation?printed[i]:adjusted(v,i);
+                for (int c=0;c<3;++c)
+                    v[c]=scene[std::clamp(qRound(v[c]*8192/3),0,8192)][c];
+                v=matrix.postCat.mapVector(v);
                 int rgb[3];
                 for (int c=0;c<3;++c) {
-                    v[c]=scene[std::clamp(qRound(v[c]*8192/3),0,8192)][c];
                     const auto out=display[std::clamp(qRound(v[c]*8192),0,8192)][c];
                     if(automatic)encoded[y*input.width()+x][c]=out;
                     else rgb[c]=qRound(out);

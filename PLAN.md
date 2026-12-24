@@ -1,6 +1,6 @@
 # Origin v2 · RAW converter plan
 
-**Goal** — develop Nikon D3500, Nikon Z f, Leica M9, Olympus Stylus 1 and Olympus XZ-2 RAW files on macOS with camera-specific SSF Works profiles. Choose the illuminant, recover clipped channels where evidence remains, edit in linear light, and export a faithful scene master or the same OpenDRT rendering shown in the preview. Retain a path to Windows from the first GPU experiment.
+**Goal** — develop Canon EOS R5 Mark II, Canon EOS R6 Mark II, Nikon D3500, Nikon Z f, Leica M9, Olympus Stylus 1 and Olympus XZ-2 RAW files on macOS with camera-specific SSF Works profiles. Choose the illuminant, recover clipped channels where evidence remains, edit in linear light, and export a faithful scene master or the same OpenDRT rendering shown in the preview. Retain a path to Windows from the first GPU experiment.
 
 [Joint roadmap](../ssf_works/docs/raw_pipeline/plan.md) · [Profile generator](../ssf_works_v2/PROFILE_PLAN.md) · [Draft interchange format](../ssf_works_v2/PROFILE_FORMAT.md) · [Research and A/B viewer](../ssf_works/docs/raw_pipeline/research.html)
 
@@ -8,7 +8,7 @@
 
 The [interactive mockup](mockup.html) is the reference for layout, default expansion, labels, help, shortcuts and gestures. The [first native window](src/window.cpp) implements that workspace in C++20 and Qt 6 Widgets. See the [build and test guide](README.md). Make future interaction changes in both versions and compare at desktop and compact window sizes.
 
-**Available now.** The native developer opens Nikon D3500 NEF and DNG, Nikon Z f NEF, Olympus Stylus 1 and XZ-2 ORF and DNG, and three-channel integer Linear DNG. All four installed profiles start at As shot and Measured daylight → Sun. Choose Honeycomb 4690 K with Follow source to reproduce the DSC_9435 baseline. Other compatible Linear DNGs use the embedded matrix and as-shot neutral. The app provides individual and folder import, automatic source sidecars, RGB export records, batch paste, Guarded Guided shadows and highlights, two saturation controls, a six-band frequency equalizer, device-pixel Fit, incremental zoom rendering, two Auto Curves modes, input and display clipping, highlight recovery, camera RGB white balance sampling, a Metal preview and waveform, and full-resolution batch export to TIFF, JPEG, JPEG XL, PNG and conversion-only Linear DNG. See [current controls and limits](README.md).
+**Available now.** The native developer opens Canon EOS R5 Mark II and R6 Mark II CR3 and DNG, Nikon D3500 NEF and DNG, Nikon Z f NEF, Olympus Stylus 1 and XZ-2 ORF and DNG, and three-channel integer Linear DNG. All six installed profiles start at As shot and Measured daylight → Sun. Choose Honeycomb 4690 K with Follow source to reproduce the DSC_9435 baseline. Other compatible Linear DNGs use the embedded matrix and as-shot neutral. The app provides individual and folder import, automatic source sidecars, RGB export records, batch paste, Guarded Guided shadows and highlights, two saturation controls, a six-band frequency equalizer, device-pixel Fit, incremental zoom rendering, two Auto Curves modes, input and display clipping, highlight recovery, camera RGB white balance sampling, a Metal preview and waveform, and full-resolution batch export to TIFF, JPEG, JPEG XL, PNG and conversion-only Linear DNG. See [current controls and limits](README.md).
 
 **Next milestone.** Validate the broader decoder set and characterize exposure scale beyond the two measured files. Float DNG, more camera profiles, recovery validation, interpolation between anchors, standalone recipe import and floating-point linear AP1 export are pending. Keep CPU rendering as the numeric reference for Metal and future backends.
 
@@ -35,15 +35,15 @@ The initial GPU backend uses native Metal compute on macOS behind the Qt worker 
 | Viewer | Fit to the physical image area with a small margin. At 100% map one image pixel to one device pixel. Support pan, wheel zoom about the pointer, double-click to toggle Fit and 100%. Preserve framing when comparing. |
 | Lower toolbar | Filmstrip and hand on the left. Center zoom out, Fit, 100% and zoom in. The filmstrip opens beneath the viewer with an outlined selection and an edit mark. |
 | Right sidebar | Waveform opens by default in a fixed scope area above Adjust, Film and Info, 85% as tall as the sidebar is wide. The tab row uses the same background as the controls. Only the controls beneath the tabs scroll. Keep scope selection and the active tab when changing photos. |
-| Adjust | Camera profile first. Then **Conversion Settings**, **Post-conversion CAT**, **Scene tone**, **Shadows & Highlights**, **Saturation**, **Frequency equalizer**, **Curves** and **Auto Curves**, in that order. Frequency equalizer and Curves start closed. The rest start open. Conversion Settings contains the WB pipette and stays active. Every grading header has a bypass switch. Right-click an interior curve point to remove it. Collapsing a section preserves its effect. |
-| Film | Shared **Post-conversion CAT** first, then **Enable film**, film and print selection, **Pre-simulation curve**, **Print curve tuning**, **Presentation**, **Look preset**, **Trims**, then the shared **Curves** and **Auto Curves** sections. Print curve tuning and Presentation open initially. |
+| Adjust | **Reset all adjustments**, Camera profile, **Conversion Settings**, **Enable film**, **Post-conversion CAT**, **Scene tone**, **Shadows & Highlights**, **Saturation**, **Frequency equalizer**, **Curves** and **Auto Curves**, in that order. Frequency equalizer and Curves start closed. The rest start open. Conversion Settings contains the WB pipette and stays active. Every grading header has a bypass switch. Right-click an interior curve point to remove it. Collapsing a section preserves its effect. |
+| Film | **Reset all adjustments**, **Post-conversion CAT**, **Enable film**, film and print selection, **Pre-simulation CAT**, **Pre-simulation curve**, **Print curve tuning**, **Look preset**, **Trims**, then the shared **Curves** and **Auto Curves** sections. Pre-simulation CAT, Print curve tuning and Look preset open initially. |
 | Info | Source and preview sizes, file and camera details, profile, selected light, balance mode, exposures and display path. Hover the RAW viewer for camera RGB before white balance and exposure. |
 
 Use the mockup's charcoal surfaces, amber active state, muted uppercase collapsible headings and brighter mixed-case setting names. Every setting label opens help with its purpose, choices or range, step and reset value as applicable. Use a fixed, centered chevron that rotates when the section opens. Keep section help and reset independent of disclosure. Drag slider labels for continuous changes, allow numeric entry and double-click tracks to reset. Group a drag into one undo step. A click on the CCT/Duv readout opens the active spectrum. Keep the control text, defaults and ranges in [settings.json](assets/settings.json).
 
 **Compare** shows the full original while the mouse button or Y is held. The scopes follow it. Release, Escape, cancellation or window deactivation restores the edit, including after a release outside the button. Comparison changes neither history nor export. For rendered images the original is the loaded rendering. RAW comparison uses the initial development at the same display target. Use F for filmstrip, W for camera WB sampling, H for pan, J for clipping, G for grid, 0 for Fit, ± for zoom and the arrow keys to step through photos outside an active control.
 
-**Folder workflow.** One native macOS Open panel accepts a file, multiple files or a folder. Limit local import to ORF, NEF and DNG across Open, folders, file drops, Finder and the command line. Restore the last successfully opened folder at launch. Provide an empty drop area on first use and when the folder is unavailable. Keep bundled examples behind `--gallery`. Opening a directory shows just its supported photographs, with a single progress dialog across the batch. Use embedded previews during import, then show the edited crop. Use the active whole-image render before overlays. Develop other sources individually in the background with their own WB, crop and Auto Curves analysis. Give visible edits priority and finish pasted selections beyond the visible strip. Discard results when the folder, edit or output target has changed. Command-click toggles a selection and Shift-click selects a range. The thumbnail menu opens after button release. Defer loading and pasting until the menu closes. Keep independent history for each destination. Command+0 fits, Command+1 selects 100% and Command+2 selects 50%. Use Ctrl for these shortcuts on Windows.
+**Folder workflow.** One native macOS Open panel accepts a file, multiple files or a folder. Limit local import to CR3, ORF, NEF and DNG across Open, folders, file drops, Finder and the command line. Restore the last successfully opened folder at launch. Provide an empty drop area on first use and when the folder is unavailable. Keep bundled examples behind `--gallery`. Opening a directory shows just its supported photographs, with a single progress dialog across the batch. Use embedded previews during import, then show the edited crop. Use the active whole-image render before overlays. Develop other sources individually in the background with their own WB, crop and Auto Curves analysis. Give visible edits priority and finish pasted selections beyond the visible strip. Discard results when the folder, edit or output target has changed. Command-click toggles a selection and Shift-click selects a range. The thumbnail menu opens after button release. Defer loading and pasting until the menu closes. Keep independent history for each destination. Command+0 fits, Command+1 selects 100% and Command+2 selects 50%. Use Ctrl for these shortcuts on Windows.
 
 **Olympus import.** Use the matching Stylus 1 or XZ-2 SSF for ORF and matching camera RGB DNG. Use the LibRaw matrix for other supported Olympus Bayer files without an SSF. Identify the active conversion in Info. When an SSF becomes available, carry over validated same-camera matrix edits in memory and save them on the next edit.
 
@@ -66,12 +66,14 @@ Use the mockup's charcoal surfaces, amber active state, muted uppercase collapsi
 
 **Exit test** — reproduce the [decoder experiment](../ssf_works/docs/raw_pipeline/recovery.md) on the [12 Bayer and two linear DNG fixtures](../ssf_works_v2/data/test_images/highlight%20restoration/). The older WB/scaling path produced **835,660** newly white trusted sites. Require zero newly clipped trusted sites through the equivalent scaling stage. Check midtone scale, compare every channel of both LinearRaw inputs to the stored samples and verify unchanged sensor flags while moving WB and exposure. Recheck this independently of profile quality.
 
-## O1a · Install and recognize the five studio cameras
+## O1a · Install and recognize camera profiles
 
 Use the [studio capture list](../ssf_works_v2/PROFILE_PLAN.md) to build one multi-illuminant package per camera. Read `config/data/cameras/index.json` and resolve `config/data/cameras/<camera-id>/<revision>/manifest.json` using the [shared format](../ssf_works_v2/PROFILE_FORMAT.md). Include this data tree in packaged builds. Test offline startup with no SSF Works checkout or calibration files present.
 
 | Camera | Stable ID | Matching and round-trip fixtures |
 |---|---|---|
+| Canon EOS R5 Mark II | `canon-eos-r5-mark-ii` | Measured RAW-to-ACES `EOS R5m2` sensitivity, CR3 and DxO Linear DNG, 8192 × 5464. |
+| Canon EOS R6 Mark II | `canon-eos-r6-mark-ii` | Measured RAW-to-ACES `EOS R6m2` sensitivity, CR3 and DxO Linear DNG, 6000 × 4000. |
 | Nikon D3500 | `nikon-d3500` | `NIKON D3500` NEF and Nikon D3500 DNG, starting with DSC_9435. |
 | Nikon Z f | `nikon-z-f` | `NIKON Z f` NEF and Nikon Z f DNG from Session 5. |
 | Leica M9 | `leica-m9` | `Leica Camera AG` with `M9 Digital Camera` in the native DNG. |
@@ -88,7 +90,7 @@ Use two independently resettable sections. **Conversion Settings** groups Scene 
 
 ### Scene light · six source groups
 
-Show one group selector and the controls for the active group. Populate it from the verified camera profile. Counts below describe the current SSF Works defaults. Place the source lock, **As shot / Sampled / Follow source** selector and CCT/Duv readout below the swatches or Planckian controls. Put **Profile EV** and **Recovery** underneath.
+Show one group selector and the controls for the active group. Populate it from the verified camera profile. Counts below describe the current SSF Works defaults. Place the source lock and CCT/Duv readout below the swatches or Planckian controls. Follow with a single row of white balance buttons for **As shot**, **Follow source** and **Pick**. After a pick, **Sampled** recalls the saved gains. Put **Profile EV** and **Recovery** underneath.
 
 | Group | Lights | Control |
 |---|---:|---|
@@ -119,10 +121,9 @@ Given recovered and balanced camera RGB `x` including any Planckian tint, let `F
 ```text
 XYZ_D50     = F(2^p × x)
 clean_AP1   = D50_to_AP1(XYZ_D50)
-scene_input = post_CAT(clean_AP1)
-graded_AP1  = SceneGrade(scene_input, exposure = 2^e, tone, local, EQ, saturation)
-printed_AP1 = Film(pre_curve(graded_AP1), look, print_tuning, LUT, trims) if enabled else graded_AP1
-scene_out   = scene_curves(printed_AP1)
+graded_AP1  = SceneGrade(clean_AP1, exposure = 2^e, tone, local, EQ, saturation)
+printed_AP1 = Film(pre_curve(pre_CAT(graded_AP1)), look, print_tuning, LUT, trims) if enabled else graded_AP1
+scene_out   = post_CAT(scene_curves(printed_AP1))
 display_out = auto_curves(display_curves(OpenDRT(scene_out)))
 ```
 
@@ -132,11 +133,11 @@ Record `profileEvMode = visible-pre-profile` with both values. Preserve the hist
 
 | Setting | Range or choices | Reset |
 |---|---|---|
-| Camera WB | As shot, Sampled after picking, Follow source | As shot |
+| Camera WB | As shot, Follow source, Pick (Sampled after picking) | As shot |
 | Planckian CCT, Tint | 2200–10000 K in 10 K steps, −100…+100 by 1 | 5500 K, 0 |
 | Profile EV | −3…+3 EV by 0.1 | 0 |
 | Recovery | Off, Conservative, Guided | Conservative |
-| Post-conversion CAT | 2500–10000 K in 10 K steps, tint −100…+100 by 1 | Enabled, 6000 K, 0 and identity |
+| Pre-simulation CAT and Post-conversion CAT | 2500–10000 K in 10 K steps, tint −100…+100 by 1 | Enabled, 6000 K, 0 and identity |
 | Scene tone → Exposure | −4…+4 EV by 0.05 | 0 |
 | RGB contrast, Y contrast, Whites, Blacks | −100…+100 by 1 | 0 |
 | Amount for each region | −0.80…+0.80 EV by 0.01 | 0 |
@@ -146,11 +147,11 @@ Record `profileEvMode = visible-pre-profile` with both values. Preserve the hist
 | Subtractive and additive saturation | −100…+100 by 1 | 0 |
 | Frequency equalizer | −100…+100 for each of 0.05%, 0.1%, 0.16%, 0.3%, 0.55%, 1% of the long edge | 0 |
 
-### Post-conversion CAT · CCT and tint
+### Pre-simulation CAT and Post-conversion CAT · CCT and tint
 
-Apply this optional correction to the profile output in linear AP1, before scene grading and film simulation. Provide **CCT (K)** and **Tint** sliders with numeric entry, bypass and reset. Interpret the controls as the scene white to neutralize. Reset to the exact ACES working white and an identity transform. Treat the displayed 6000 K and zero tint as the exact identity preset. Express tint as a signed offset from the working white’s Duv in CIE 1960 uv. Check that increasing Kelvin warms the image and positive tint adds magenta.
+The film-only CAT acts on graded linear AP1 before the pre-simulation curve. The shared Post-conversion CAT follows the manual Scene curve and immediately precedes OpenDRT, including with film disabled. Both feed scene TIFF exports. Linear DNG bypasses both. Provide **CCT (K)** and **Tint** sliders with numeric entry, bypass and reset. Interpret the controls as the scene white to neutralize. Reset to the exact ACES working white and an identity transform. Treat the displayed 6000 K and zero tint as the exact identity preset. Express tint as a signed offset from the working white’s Duv in CIE 1960 uv. Check that increasing Kelvin warms the image and positive tint adds magenta.
 
-Convert linear AP1 to XYZ, adapt the selected white to the ACES white at equal Y, then return to AP1. Cache the composite 3 × 3 matrix. Preserve signed and above-white values. A change here reuses the developed AP1 buffer and leaves RAW gains, lamp, recovery, camera profile and sensor clipping flags untouched. Follow it with scene exposure (one 2^EV gain, initially 0 EV), tone, local adjustments, saturation, optional film, scene curves and display rendering.
+Convert linear AP1 to XYZ, adapt the selected white to the ACES white at equal Y, then return to AP1. Cache the composite 3 × 3 matrix. Preserve signed and above-white values. A change here reuses the developed AP1 buffer and leaves RAW gains, lamp, recovery, camera profile and sensor clipping flags untouched. Keep exposure, tone, local adjustments and saturation upstream of both creative CATs.
 
 **Exit tests**
 
@@ -161,9 +162,9 @@ Convert linear AP1 to XYZ, adapt the selected white to the ACES white at equal Y
 
 ### Film · Trichromate print simulation
 
-The native tab reuses CAT, Auto Curves and Curves across both views. The CAT controls sit above film selection. CAT and all scene grading feed the pre-simulation curve. The manual Scene curve runs after the print and before OpenDRT. The manual Display curve follows OpenDRT. Auto Curves measures that result and runs last. Use one explicit **Enable film** switch above Film Simulation. Bypass disables the selectors and five film control groups, preserving their values and local switches. The look preset uses the stored film and paper calibration with no manual exposure, symmetric placement or black lift offsets. The pre-simulation scene curve feeds the calibrated print. The Oklab LUT always samples the full absolute shaper F(Y). Print tuning, shaper strength and normalized density set H(Y) from the same scene Y. The experimental Presentation section groups Grey anchor (linear Y, default 0.18) and Shaper (default 0.50). Its switch compares against those defaults. The anchor sets the normalized brightness reference. It leaves the lookup, the print tuning knee and Print absolute unchanged. In normalized mode, scale the cube’s brightness contribution along with the print curve. With L equal to the cube output Y and w equal to Shaper × Tone scale, the target is H × (L/F)^w. Keep full residual luminance in Print absolute and neutralize the deepest shadows at constant Y. Origin 0.15.0 and OFX 2.4 use the same v4 catalog with all 68 multi-exposure bakes.
+The native tab shares Post-conversion CAT, Auto Curves and Curves with Adjust. Keep the shared CAT above film selection in the UI. Pre-simulation CAT belongs just above the pre-simulation curve. The manual Scene curve follows the print and precedes the shared CAT. The manual Display curve follows OpenDRT. Auto Curves measures that result and runs last. Both tabs start with the same **Reset all adjustments** action. The shared **Enable film** switch follows Conversion Settings on Adjust and CAT on Film. Bypass disables the selectors and five film control groups, preserving their values and local switches. The look preset uses the stored film and paper calibration with no manual exposure, symmetric placement or black lift offsets. The pre-simulation scene curve feeds the calibrated print. The Oklab LUT always samples the full absolute shaper F(Y). Print tuning, shaper strength and normalized density set H(Y) from the same scene Y. Look preset contains Shaper, initially 0.50, and starts expanded. Use a fixed 0.18 reference for normalized luminance. In normalized mode, scale the cube’s brightness contribution along with the print curve. With L equal to the cube output Y and w equal to Shaper × Tone scale, the target is H × (L/F)^w. Keep full residual luminance in Print absolute and neutralize the deepest shadows at constant Y. Origin 0.17.0 and OFX 2.4 use the same v4 catalog with all 68 multi-exposure bakes.
 
-Use the same Oklab catalog and Metal transform as the Trichromate OFX, with the linear AP1 to XYZ D50 bridge in Origin. Cache camera and film output separately. Invalidate the print for CAT, scene or film changes. Reuse it across final curves and display changes. Sample the pre-simulation histogram after scene grading. Render the visible zoom region with spatial overlap, full-image Auto Curves analysis, thumbnails and full-size RGB exports through the same pipeline. Keep Linear DNG at the camera conversion boundary. Verify the entire catalog against the CPU reference, including print tuning, look overrides, trims, bypass and edit restoration.
+Use the same Oklab catalog and Metal transform as the Trichromate OFX, with the linear AP1 to XYZ D50 bridge in Origin. Cache camera and film output separately. Invalidate the print for Pre-simulation CAT, scene or film changes. Reuse it across Post-conversion CAT, final curves and display changes. Sample the pre-simulation histogram after scene grading and Pre-simulation CAT. Render the visible zoom region with spatial overlap, full-image Auto Curves analysis, thumbnails and full-size RGB exports through the same pipeline. Keep Linear DNG at the camera conversion boundary. Verify the entire catalog against the CPU reference, including print tuning, look overrides, trims, bypass and edit restoration.
 
 ## O3 · Recover actual highlight loss
 
@@ -181,7 +182,7 @@ Keep this in camera space using original evidence, upstream of the nonlinear pro
 
 - [Scene tone](src/scene.cpp) uses linear AP1 Y in stops around Pivot, initially 0.18. Apply RGB contrast per channel, then Y contrast via one gain. Both use the same pivot. Keep Blacks and Whites as ±0.8 EV end trims. Positive Blacks deepens blacks. Preserve the [four fixed zones](tone-zones.html) for older edits until a local method is chosen.
 - [Local tone](src/localtone.cpp) uses the exposed and contrasted AP1 Y relative to 18% gray. Filter the mask in stops. Apply the resulting exposure to the original RGB. Independent smooth ramps for Shadows and Highlights share a guard at −10 to −6 EV. Cache the two most recent guided bases by guide and pixel radius.
-- Calculate multiscale gains from log Y after post-conversion CAT. Use half-octave residuals and taper the 1% control to zero by 2%. Ignore earlier EQ settings. Multiply the result into RGB alongside tone, then apply subtractive and additive saturation, optional film and the final scene curves. Keep full-resolution export consistent with the 100% preview. Check bright edges and noise as well as neutral and colored patches.
+- Calculate multiscale gains from camera AP1 log Y before either creative CAT. Use half-octave residuals and taper the 1% control to zero by 2%. Ignore earlier EQ settings. Multiply the result into RGB alongside tone, then apply subtractive and additive saturation, optional film and the final scene curves. Keep full-resolution export consistent with the 100% preview. Check bright edges and noise as well as neutral and colored patches.
 - Follow the O0a workspace. Keep per-photo history in the editing session and preserve the original for comparison.
 - The current `.origin.json` sidecar checks the filename, size and modification time. Back up an incompatible file on the first new edit and keep external changes protected. The `.edits.json` export record describes rendered RGB pixels. Future revisions should also pin source and profile hashes in editable sidecars. Save the light family and exact ID or Planckian CCT, source lock, gain mode, actual gains and RAW tint separately from post-conversion CAT enablement, CCT and tint. Preserve the CAT method/version, both exposures and their gain convention, reconstruction, scene edits, display preset and export settings. Older edits open with the new correction bypassed.
 - Cache decode, recovery, profile, scene and display separately. Invalidate only dependent stages. Render a quick linear-light proxy while dragging, then refine visible tiles with sufficient border context. Test seams against a full-frame render and preserve global recovery context. Cancel stale jobs and never display an old result over a new file.

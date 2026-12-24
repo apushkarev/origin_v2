@@ -181,6 +181,7 @@ const Anchor &Profile::at(const QString &light) const {
 
 QString Profile::cameraName(const QString &key) {
     static const QMap<QString,QString> names{
+        {"canon-eos-r5-mark-ii","Canon EOS R5 Mark II"},{"canon-eos-r6-mark-ii","Canon EOS R6 Mark II"},
         {"nikon-d3500","Nikon D3500"},{"nikon-z-f","Nikon Z f"},{"leica-m9","Leica M9"},
         {"olympus-stylus-1","Olympus Stylus 1"},{"olympus-xz-2","Olympus XZ-2"}};
     return names.value(key);

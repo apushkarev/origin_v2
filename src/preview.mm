@@ -33,8 +33,8 @@ Matrix compose(Matrix left,Matrix right) {
     return {row(left.a),row(left.b),row(left.c)};
 }
 
-void packAdjustments(PreviewUniforms &p,const SceneTone &t,Matrix correction) {
-    pack(p.correction,correction);
+void packAdjustments(PreviewUniforms &p,const SceneTone &t,Matrix cat) {
+    pack(p.cat,cat);
     p.exposure=t.exposure;p.pivot=t.pivot;p.contrast=t.contrast;p.rgbContrast=t.rgbContrast;
     p.blacks=t.blacks;p.shadows=t.shadows;p.highlights=t.highlights;p.whites=t.whites;
     p.add=t.add;p.subtract=t.subtract;
@@ -43,7 +43,7 @@ void configure(const PreviewPass &job,PreviewUniforms &p,std::vector<PreviewSegm
     p.width=job.area.width();p.height=job.area.height();
     p.offset=job.area.y()*job.stride+job.area.x();p.stride=job.stride;
     p.sx=job.sx;p.sy=job.sy;p.target=job.target;p.hasGains=bool(job.gpuGains) || !job.gains.empty();
-    packAdjustments(p,job.tone,job.correction);
+    packAdjustments(p,job.tone,job.postCat);
     pack(p.toP3,ap1ToDisplayP3());
     pack(p.to709,displayP3To709());
     for(int c=0;c<3;c++) {
@@ -274,7 +274,7 @@ MetalPixels cameraToLinear(const MetalPixels &input,const std::shared_ptr<const 
 }
 
 MetalPixels gradeFilmInput(const std::shared_ptr<MetalInput> &input,size_t count,
-                           const SceneTone &tone,Matrix correction,const std::shared_ptr<MetalInput> &gains) {
+                           const SceneTone &tone,Matrix preCat,const std::shared_ptr<MetalInput> &gains) {
     @autoreleasepool {
         static auto lib=previewLibrary();
         static auto kernel=metal::kernel(lib,@"beforeFilm");
@@ -285,7 +285,7 @@ MetalPixels gradeFilmInput(const std::shared_ptr<MetalInput> &input,size_t count
         PreviewUniforms p{};
         p.width=int(count);
         p.hasGains=bool(gains);
-        packAdjustments(p,tone,correction);
+        packAdjustments(p,tone,preCat);
         metal::Batch batch(@"Origin · scene adjustments before film");
         batch.pass(kernel,p,count,{input->rgb,gains?gains->rgb:input->rgb,result.buffer->rgb});
         if(!batch.finish())return {};

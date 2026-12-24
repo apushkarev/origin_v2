@@ -65,7 +65,7 @@ int difference(const QImage &x,const QImage &y) {
 
 // Ordinary CI also exercises CPU fallback. For a hardware check, set
 // ORIGIN_REQUIRE_METAL=1 and ORIGIN_REQUIRE_CAMERA_METAL=1 to require both passes.
-void compare(const Frame &cpu,const Frame &gpu) {
+void compare(const Frame &cpu,const Frame &gpu,bool signedStress=false) {
     check(!cpu.metal,"Reference used the preview renderer");
     check(gpu.metal || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"Expected a Metal preview");
     check(gpu.metalCamera || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"),"Expected Metal camera conversion");
@@ -75,20 +75,31 @@ void compare(const Frame &cpu,const Frame &gpu) {
     check(std::abs(cpu.extensionFraction-gpu.extensionFraction)<.0001,"Profile extension count");
     const auto reference=cpu.scopeValues(),preview=gpu.scopeValues();
     check(!reference.empty() && cpu.sampleColumns==gpu.sampleColumns && reference.size()==preview.size(),"Preview sample shape");
-    double scene=0,display=0;
+    double scene=0,display=0,nearZero=0;
     for(size_t j=0;j<reference.size();++j) {
         const auto &a=reference[j],&b=preview[j];
         check(std::abs(a.x-b.x)<1e-6,"Incorrect scope column");
         for(int c=0;c<4;++c) {
             check(std::isfinite(b.scene[c]) && std::isfinite(b.display[c]),"Non-finite scope sample");
-            scene=std::max(scene,std::abs(double(a.scene[c])-b.scene[c]));
+            const auto delta=std::abs(double(a.scene[c])-b.scene[c]);
+            // A signed-channel CAT sum near zero can amplify float camera
+            // rounding in log coordinates. For the synthetic HDR stress ramp
+            // only, bound both linear and log error if two channels overflow.
+            if(signedStress && gpu.metalCamera && c<3 &&
+               a.scene[(c+1)%3]==1 && a.scene[(c+2)%3]==1 && delta>=.001) {
+                auto linear=[](double x){return .18*std::exp2(x*12-8);};
+                nearZero=std::max(nearZero,std::abs(linear(a.scene[c])-linear(b.scene[c])));
+                check(nearZero<1e-4 && delta<.004,"Excessive near-zero AP1 error");
+            } else check(delta<.001,"Preview and CPU scene scopes differ");
+            scene=std::max(scene,delta);
             display=std::max(display,std::abs(double(a.display[c])-b.display[c]));
         }
     }
     const int peak=difference(cpu.pixels,gpu.pixels);
     std::printf("%s %dx%d   max RGB %d   scene %.8g   display %.8g\n",
                 gpu.metal?"Metal":"CPU",cpu.pixels.width(),cpu.pixels.height(),peak,scene,display);
-    check(peak<=1 && scene<.001 && display<.001,"Preview and CPU output differ");
+    if(nearZero>0)std::printf("HDR stress ramp, near-zero channel max linear error %.8g\n",nearZero);
+    check(peak<=1 && display<.001,"Preview and CPU output differ");
 }
 
 void signedInputs(const Catalog &catalog) {
@@ -113,7 +124,19 @@ void signedInputs(const Catalog &catalog) {
     auto render=[&](int target){
         const auto ref=raw.renderFit(e,catalog,target,raw.size());
         const auto frame=raw.renderFit(e,catalog,target,raw.size(),RenderMode::Preview);
-        compare(ref,frame);
+        compare(ref,frame,true);
+        // Isolate the grading passes on exactly the same linear camera input.
+        // Enforce the original log tolerance for every sample, including HDR.
+        if(frame.metalCamera) {
+            qputenv("ORIGIN_PROFILE_CPU","1");
+            const auto graded=raw.renderFit(e,catalog,target,raw.size(),RenderMode::Preview);
+            qunsetenv("ORIGIN_PROFILE_CPU");
+            check(graded.metal && !graded.metalCamera,"Missing shared-input Metal grade");
+            const auto a=ref.scopeValues(),b=graded.scopeValues();
+            check(a.size()==b.size(),"Missing shared-input samples");
+            for(size_t j=0;j<a.size();++j)for(int c=0;c<4;++c)
+                check(std::abs(a[j].scene[c]-b[j].scene[c])<.001,"Shared-input CAT parity");
+        }
     };
     render(0);
     e.values["ev"]=2.7;e.values["place"]=.35;
@@ -367,11 +390,17 @@ void skinPreview(const RawPhoto &raw,Edit e,const Catalog &c) {
 // with film off and pass them directly through the reference film renderer.
 void filmOrder(const RawPhoto &raw,const Catalog &catalog,Edit e) {
     e.curves=catalog.defaults.curves;
+    e.values["temp"]=6000;e.values["tint"]=0;
+    e.values["preTemp"]=6000;e.values["preTint"]=0;
     QImage last;
     const FilmPass pass{FilmKey(e)};
     auto test=[&] {
         auto bypass=e;
         bypass.film.enabled=false;
+        // With a straight Scene curve the shared CAT on the unprinted
+        // grade must equal the input of the film's pre-simulation curve.
+        bypass.values["temp"]=e.values["preTemp"];
+        bypass.values["tint"]=e.values["preTint"];
         const auto graded=raw.renderFit(bypass,catalog,0,raw.size());
         const auto printed=raw.renderFit(e,catalog,0,raw.size(),RenderMode::Preview);
         const auto input=graded.scopeValues(),output=printed.scopeValues();
@@ -398,7 +427,7 @@ void filmOrder(const RawPhoto &raw,const Catalog &catalog,Edit e) {
         last=printed.pixels;
     };
     test();
-    e.values["temp"]=8350;e.values["tint"]=33;test();
+    e.values["preTemp"]=8350;e.values["preTint"]=33;test();
     e.values["ev"]=-.4;test();
     e.values["rgbContrast"]=15;e.values["contrast"]=-25;test();
     e.values["subSat"]=41;e.values["addSat"]=22;test();
@@ -408,6 +437,38 @@ void filmOrder(const RawPhoto &raw,const Catalog &catalog,Edit e) {
     const auto printed=raw.renderFit(e,catalog,0,raw.size(),RenderMode::Preview);
     e.curves[0][1]={{0,0},{.5,.62},{1,1}};
     const auto scene=raw.renderFit(e,catalog,0,raw.size(),RenderMode::Preview);
+    auto post=e;
+    post.values["temp"]=8350;post.values["tint"]=33;
+    check(FilmKey(post)==FilmKey(e),"Post-CAT should reuse the print");
+    const auto result=raw.renderFit(post,catalog,0,raw.size(),RenderMode::Preview);
+    compare(raw.renderFit(post,catalog,0,raw.size()),result);
+    check(result.pixels!=scene.pixels && result.preFilm.size()==scene.preFilm.size(),"Missing post-CAT");
+    for(int i=0;i<scene.preFilm.size();++i)
+        check(scene.preFilm[i].scene==result.preFilm[i].scene,"Post-CAT changed the film input");
+    // Independently computed linear AP1 Bradford matrix at 8350 K and +33.
+    const Matrix cat{{1.09456039,.0618619407,-.00464856012},{.00401314921,.958591272,.00159204202},
+                     {-.000243932185,.00538027894,.803812041}};
+    const auto unadapted=scene.scopeValues(),adapted=result.scopeValues();
+    int matched=0;
+    for(size_t i=0;i<unadapted.size();i+=37) {
+        const auto &s=unadapted[i].scene;
+        if(std::min({s[0],s[1],s[2]})<=0 || std::max({s[0],s[1],s[2]})>=1)continue;
+        Vec v;
+        for(int c=0;c<3;++c)v[c]=.18*std::exp2(double(s[c])*12-8);
+        const Vec expected=cat*v;
+        for(int c=0;c<3;++c) {
+            const double x=std::clamp((std::log2(std::max(.000703125,expected[c])/.18)+8)/12,0.,1.);
+            check(std::abs(adapted[i].scene[c]-x)<.001,"Post-CAT must follow the manual Scene curve");
+        }
+        ++matched;
+    }
+    check(matched>200,"Insufficient post-CAT samples");
+    post.bypassed.insert("cat");
+    check(raw.renderFit(post,catalog,0,raw.size(),RenderMode::Preview).pixels==scene.pixels,
+          "Post-CAT bypass disabled the film CAT");
+    post.bypassed.insert("preCat");
+    check(raw.renderFit(post,catalog,0,raw.size(),RenderMode::Preview).pixels!=scene.pixels,
+          "Film CAT bypass left the cached print active");
     e.autoCurve=AutoCurve::PerChannel;
     e.curves[1][0]={{0,0},{.5,.42},{1,1}};
     const auto display=raw.renderFit(e,catalog,0,raw.size(),RenderMode::Preview);
@@ -490,6 +551,7 @@ void integration(const Catalog &c) {
     auto film=e;
     film.film.enabled=true;
     film.film.before[0]={{0,0},{.45,.51},{1,1}};
+    film.values["preTemp"]=7600;film.values["preTint"]=-13;
     film.values["printGamma"]=.22;
     film.values["trimGammaB"]=.2;
     const auto before=raw.renderFit(e,c,0,native,RenderMode::Preview);

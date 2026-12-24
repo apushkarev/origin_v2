@@ -15,6 +15,22 @@
 using namespace origin;
 namespace {
 void require(bool ok,const char *reason){if(!ok)fail(reason);}
+// DxO's canvas depends on lens corrections and export options. Check the actual
+// RGB stride and untrimmed preview, including the odd widths in the R6 II set.
+void checkFullDng(const RawPhoto &cropped,const Catalog &catalog) {
+    const auto full=RawPhoto::open(cropped.path,dataRoot(),Framing::Full);
+    const auto sensor=cropped.sensorSize;
+    require(full->crop==QRect(QPoint(),sensor),"Full DNG crop differs from the decoded raster");
+    const auto size=full->size();
+    const auto frame=full->render(full->defaults(catalog),catalog,0,false,RenderMode::Preview);
+    require(frame.pixels.size()==QSize((size.width()+3)/4,(size.height()+3)/4),"Full DNG preview lost pixels");
+    if(!full->orientation)for(int y=0;y<sensor.height();++y) {
+        const auto last=3*(sensor.width()*(y+1)-1)+1;
+        const auto green=double(full->pixels.at(last)-full->black[1])/(full->limit[1]-full->black[1]);
+        require(full->camera(sensor.width()-1,y).y==green,"Full DNG RGB stride");
+    }
+}
+
 void checkTone(const Catalog &data) {
     auto v=data.defaults.values;
     const double pivot=v["pivot"];
@@ -259,6 +275,43 @@ int main(int argc,char **argv) {
         }
         checkBalance(patch,p,data);
         checkSpatialExport(patch,p,data);
+        if(argc==3 && QString::fromUtf8(argv[1])=="--canon-pairs") {
+            const QDir root(QString::fromUtf8(argv[2]));
+            for(int body:{5,6}) {
+                const auto name=QString("Canon EOS R%1 Mark II").arg(body);
+                const auto sensor=body==5?QSize(8192,5464):QSize(6000,4000);
+                const QDir folder(root.filePath(QString("CR%1II").arg(body)));
+                const auto files=folder.entryList({"*.cr3"},QDir::Files);
+                require(!files.isEmpty(),"Missing Canon CR3 samples");
+                for(const auto &file:files) {
+                    const auto original=RawPhoto::open(folder.filePath(file));
+                    const auto path=folder.filePath("_ldng/"+QFileInfo(file).completeBaseName()+".dng");
+                    const auto linear=RawPhoto::open(path);
+                    require(original->format=="CR3" && !original->linear && linear->linear &&
+                            original->profile->digest==linear->profile->digest,"Canon profile mismatch");
+                    require(original->crop.size()==sensor && linear->crop.size()==sensor &&
+                            original->size()==linear->size(),"Canon crop or orientation mismatch");
+                    if(linear->sensorSize!=sensor)checkFullDng(*linear,data);
+                    for(int i=0;i<3;++i)
+                        require(std::abs(original->asShot[i]-linear->asShot[i])<.001,"Canon WB mismatch");
+                    for(const auto &raw:{original,linear}) {
+                        const auto edit=raw->defaults(data);
+                        require(edit.camera==name && data.cameras.contains(name) && edit.wb=="As shot" &&
+                                edit.lamp=="Sun-50" && raw->profile->anchors.size()==56,"Canon defaults");
+                        const auto frame=raw->render(edit,data,0,false,RenderMode::Preview);
+                        require(!frame.pixels.isNull() && frame.pixels.size()==raw->size()/4,"Canon preview");
+                        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"))
+                            require(frame.metalCamera && frame.metalSensor,"Missing Canon Metal conversion");
+                        printf("%s %s %s %dx%d  %s  sensor %d camera %d\n",
+                            qPrintable(QFileInfo(raw->path).fileName()),qPrintable(name),qPrintable(raw->profile->revision),
+                            raw->size().width(),raw->size().height(),qPrintable(raw->cropSource),
+                            frame.metalSensor,frame.metalCamera);
+                        fflush(stdout);
+                    }
+                }
+            }
+            return 0;
+        }
         if(argc==3 && QString::fromUtf8(argv[1])=="--olympus-pairs") {
             QDir folder(QString::fromUtf8(argv[2]));
             const auto files=folder.entryList({"*.ORF"},QDir::Files);
@@ -337,9 +390,10 @@ int main(int argc,char **argv) {
             for(const auto &name:files) {
                 auto r=RawPhoto::open(folder.filePath(name));
                 auto e=r->defaults(data);
-                require(r->linear && r->size()==QSize(6000,4000) && e.lamp=="Sun-50","D3500 Linear DNG framing");
+                require(r->linear && r->crop.size()==QSize(6000,4000) && e.lamp=="Sun-50","D3500 Linear DNG framing");
+                const QSize upright=r->orientation>=5?QSize(4000,6000):QSize(6000,4000);
                 auto frame=r->render(e,data,0,false);
-                require(frame.pixels.size()==QSize(1500,1000),"Linear preview size");
+                require(r->size()==upright && frame.pixels.size()==upright/4,"Linear preview size");
                 printf("%s %dx%d -> %dx%d at %d,%d   %s   clip %d\n",qPrintable(name),
                     r->sensorSize.width(),r->sensorSize.height(),r->size().width(),r->size().height(),
                     r->crop.x(),r->crop.y(),qPrintable(r->sensorDigest),r->clipped);
@@ -360,10 +414,7 @@ int main(int argc,char **argv) {
                     for(int y=0;y<frame.pixels.height();++y)for(int x=0;x<frame.pixels.width();++x)
                         if(!frame.sensorMask.constScanLine(y)[x])
                             require(frame.pixels.pixel(x,y)==recovered.pixels.pixel(x,y),"Recovery changed a trusted RGB pixel");
-                    auto full=RawPhoto::open(folder.filePath(name),dataRoot(),Framing::Full);
-                    require(full->size()==QSize(6143,4000) && full->render(e,data,0,false).pixels.size()==QSize(1536,1000),
-                            "Odd-width output lost a column");
-                    require(full->camera(6142,3999).y==double(full->pixels[3*(6143*4000-1)+1])/65535,"RGB stride");
+                    checkFullDng(*r,data);
                 }
             }
             return 0;
