@@ -11,7 +11,7 @@ QPushButton#revert, QPushButton#toggleFilm { text-align: left; padding: 0 2px; f
 QFrame#divider { background: #404146; }
 QLabel { background: transparent; }
 QLabel#brand { font-size: 20px; font-weight: 600; letter-spacing: -0.65px; }
-QLabel#filename, QLabel#zoneHeading { font-weight: 600; }
+QLabel#zoneHeading { font-weight: 600; }
 QPushButton[autoCurve=true] { background: #2d2f33; border-color: #404249; font-size: 11px; padding: 0 1px; }
 QPushButton[autoCurve=true]:hover { border-color: #858891; }
 QPushButton[autoCurve=true]:checked { background: #382f24; border-color: #af8452; color: #f3be73; }
@@ -29,6 +29,8 @@ QPushButton:hover { background: #34353a; color: white; }
 QPushButton:pressed { background: #414248; }
 QPushButton:checked { background: #372f26; color: #f3be73; }
 QPushButton:disabled, QComboBox:disabled, QDoubleSpinBox:disabled {color: #73757a;}
+QPushButton#filename { color: #e4e5e7; font-weight: 600; text-align: left; background: transparent; border: none; padding: 0; }
+QPushButton#filename:hover, QPushButton#filename:focus { color: #f3be73; }
 QPushButton#open { color: #e3e4e8; padding: 0 8px; font-size: 13px; }
 QPushButton#export,QPushButton#save { color: #211708; font-weight: 600; font-size: 13px; background: #f4bf73; border-radius: 6px; }
 QPushButton#browse { background: #333439; font-size: 13px; padding: 0 16px; }
@@ -77,7 +79,7 @@ QDialog#exportDialog QSlider::sub-page:horizontal {background: #f3be73;}
 QDialog#exportDialog QSlider::handle:horizontal {width: 12px; height: 12px; margin: -5px 0; border-radius: 6px; background: #dedfe2;}
 QDialog#exportDialog QSlider::handle:horizontal:hover {background: #f3be73;}
 QDialog#exportDialog QCheckBox {spacing: 8px; min-height: 26px;}
-QDialog#exportDialog, QDialog#details { background: #242529; }
+QDialog#exportDialog, QDialog#details, QDialog#photoInfo { background: #242529; }
 QLabel#dialogTitle { color: #f3be73; font-size: 16px; font-weight: 600; }
 QLabel#paragraph { color: #e2e4e7; font-size: 13px; }
 QToolTip { background: #2c2e32; color: #f2f2f2; border: 1px solid #45464b; padding: 5px; }

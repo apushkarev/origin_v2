@@ -84,7 +84,7 @@ QLabel *logo() {
     w->setPixmap(disk);return w;
 }
 
-// Let a long file name or notification elide inside its allocation. In
+// Elide capture details and notifications inside their allocations. In
 // particular a transient message must never resize the RAW viewport.
 class ElidedLabel : public QLabel {
 public:
@@ -127,19 +127,25 @@ class PhotoCaption : public QWidget {
 public:
     PhotoCaption() {
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Preferred);
+        name->setObjectName("filename");
+        name->setCursor(Qt::PointingHandCursor);
+        name->setAutoDefault(false);
         count->setObjectName("count");
     }
     void showPhoto(const QString &file,const QString &position,const QString &metadata) {
-        name->setText(file);name->setToolTip(file);
+        filename=file;
+        name->setAccessibleName("Show photo info for "+file);
+        name->setToolTip(Qt::convertFromPlainText(file+"\nShow photo info"));
         count->setText(position);
         details=metadata;
         capture->setToolTip(details);
         arrange();
     }
+    QPushButton *name=new QPushButton(this);
 protected:
     void resizeEvent(QResizeEvent *) override {arrange();}
 private:
-    ElidedLabel *name=new ElidedLabel("filename",this);
+    QString filename;
     QLabel *count=new QLabel(this);
     ElidedLabel *capture=new ElidedLabel("capture",this);
     QString details;
@@ -148,16 +154,48 @@ private:
         auto spaced=details;
         spaced.replace(" · ","   ·   ");
         capture->setText(capture->fontMetrics().horizontalAdvance(spaced)+2<=width()?spaced:details);
-        int filename=std::min(240,natural(name));
+        const auto metrics=name->fontMetrics();
+        int nameWidth=std::min(240,metrics.horizontalAdvance(filename)+2);
         int position=natural(count);
-        const bool wrap=!capture->text().isEmpty() && filename+position+natural(capture)+30>width();
+        const bool wrap=!capture->text().isEmpty() && nameWidth+position+natural(capture)+30>width();
         const int height1=wrap?height()/2+2:height();
-        filename=std::min(filename,std::max(0,width()-position-9));
-        name->setGeometry(0,0,filename,height1);
-        count->setGeometry(filename+9,0,position,height1);
-        const int x=wrap?0:filename+position+29;
+        nameWidth=std::min(nameWidth,std::max(0,width()-position-9));
+        name->setText(metrics.elidedText(filename,Qt::ElideMiddle,nameWidth).replace("&","&&"));
+        name->setGeometry(0,0,nameWidth,height1);
+        count->setGeometry(nameWidth+9,0,position,height1);
+        const int x=wrap?0:nameWidth+position+29;
         capture->setGeometry(x,wrap?height()/2-2:0,std::max(0,width()-x),height1);
     }
+};
+
+// A modeless tool keeps the viewer available for live sensor sampling.
+class PhotoInfo : public QDialog {
+public:
+    explicit PhotoInfo(QWidget *owner):QDialog(owner,Qt::Tool) {
+        setObjectName("photoInfo");
+        setWindowTitle("Photo info");
+        auto *layout=column(this,0);
+        auto *scroll=new QScrollArea;
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        metadata->setObjectName("photoMetadata");
+        metadata->setMargin(18);
+        metadata->setAlignment(Qt::AlignLeft|Qt::AlignTop);
+        scroll->setWidget(metadata);
+        layout->addWidget(scroll,1);
+        pixel->setObjectName("pixel");
+        pixel->setMargin(16);
+        pixel->setMinimumHeight(3*pixel->fontMetrics().lineSpacing()+36);
+        layout->addWidget(pixel);
+        setMinimumSize(320,240);
+    }
+    void resetPixel(bool raw) {
+        pixel->setVisible(raw);
+        pixel->setText(raw?"Move over the image to inspect a sensor pixel.":"");
+    }
+    QLabel *metadata=paragraph({});
+    QLabel *pixel=paragraph({});
 };
 
 class Thumbnail : public QPushButton {
@@ -515,6 +553,7 @@ QWidget *Window::viewer() {
     connect(prev,&QPushButton::clicked,this,[this]{select((index-1+photos.size())%photos.size());});
     connect(next,&QPushButton::clicked,this,[this]{select((index+1)%photos.size());});
     caption=new PhotoCaption;
+    connect(caption->name,&QPushButton::clicked,this,&Window::showPhotoInfo);
     h->addWidget(prev);h->addWidget(next);h->addSpacing(7);h->addWidget(caption,1);h->addSpacing(8);
     compare=button("compare","Compare","compare","Hold to see the original (Y)");
     compare->setFixedWidth(100);
@@ -883,10 +922,39 @@ void Window::sync() {
     undo->setEnabled(!p.undo.isEmpty());redo->setEnabled(!p.redo.isEmpty());
     p.thumb->setProperty("edited",p.edit!=p.base);p.thumb->update();
     inspector->setEdit(p.edit);
-    if(p.raw) {describeRaw();requestRender();return;}
+    updatePhotoInfo();
+    requestRender();
+}
+
+void Window::showPhotoInfo() {
+    if(index<0)return;
+    if(!photoInfo) {
+        photoInfo=new PhotoInfo(this);
+        const auto screenArea=screen()->availableGeometry();
+        const int height=photos[index].raw?590:340;
+        photoInfo->resize(392,std::min(height,screenArea.height()-72));
+        // Leave the center of the photograph clear. Remember moves on reopen.
+        const QPoint corner=mapToGlobal(QPoint(width()-photoInfo->width()-16,105));
+        const QPoint limit=screenArea.bottomRight()-QPoint(photoInfo->width()-1,photoInfo->height()-1);
+        photoInfo->move(std::max(screenArea.left(),std::min(corner.x(),limit.x())),
+                        std::max(screenArea.top()+32,std::min(corner.y(),limit.y())));
+    }
+    if(!photoInfo->isVisible()) {
+        photoInfo->resetPixel(bool(photos[index].raw));
+        photoInfo->show();
+        updatePhotoInfo();
+    }
+    photoInfo->raise();
+    photoInfo->activateWindow();
+}
+
+void Window::updatePhotoInfo() {
+    if(!photoInfo || !photoInfo->isVisible() || index<0)return;
+    const auto &p=photos[index];
+    if(p.raw) {describeRaw();return;}
     const auto edit=data.effective(p.edit);
     const auto &v=edit.values;
-    inspector->describe(QString("<b>%1</b><p>%2<br>%3 × %4 &nbsp;·&nbsp; %5<br>%6 × %7 preview</p>"
+    photoInfo->metadata->setText(QString("<b>%1</b><p>%2<br>%3 × %4 &nbsp;·&nbsp; %5<br>%6 × %7 preview</p>"
         "<p><b>Conversion Settings</b><br>%8 &nbsp;·&nbsp; %9<br>Profile EV &nbsp;%10<br>Exposure &nbsp;%11 EV</p>"
         "<p><b>%12</b><br>%13</p><p style='color:#babdc5'>Bundled examples use rendered pixels. "
         "Scene scopes, recovery and clipping are preview estimates.</p>")
@@ -895,7 +963,6 @@ void Window::sync() {
         .arg(data.light(p.edit).id,p.edit.wb)
         .arg(v["place"],0,'f',2).arg(v["ev"],0,'f',2).arg(output->currentText(),
              "OpenDRT 1.1.0 reference image"));
-    requestRender();
 }
 
 void Window::describeRaw() {
@@ -921,7 +988,10 @@ void Window::describeRaw() {
     }
     if(edit.film.enabled)renderer+=f.metalFilm && (!zoomed || f.detail.metalFilm)?
         "<br>Trichromate · Metal":"<br>Trichromate · CPU";
-    inspector->describe(QString("<b>%27 &nbsp; · &nbsp; %1</b><p>%2<br>%3 &nbsp; · &nbsp; %4<br>"
+    QString profileLabel=r.matrixOnly()?r.profile->id:"SSF Works · NN-B + JzAzBz";
+    if(!r.profile->testSource.isEmpty())
+        profileLabel+="<br>Test profile from "+r.profile->testSource.toHtmlEscaped();
+    photoInfo->metadata->setText(QString("<b>%27 &nbsp; · &nbsp; %1</b><p>%2<br>%3 &nbsp; · &nbsp; %4<br>"
         "%5 × %6 %28 → %7 × %8<br>Black %9 &nbsp; · &nbsp; White %10<br>Input limit %11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
         "<p><b>Preview renderer</b><br>%31<br>%24 × %25 preview</p>"
         "<p><b>%29</b><br>Revision %14<br>%15 &nbsp; · &nbsp; %16"
@@ -940,19 +1010,25 @@ void Window::describeRaw() {
         .arg(edit.values["place"],0,'f',2).arg(edit.values["ev"],0,'f',2)
         .arg(f.extensionFraction*100,0,'f',2).arg(f.pixels.width()).arg(f.pixels.height())
         .arg(target==hdr::Target?"Rec.2100 PQ · 1,000 nits · P3-D65 limited · white 203 nits":"100 nits · "+output->currentText())
-        .arg(p.edit.camera.toHtmlEscaped(),r.linear?"RGB · "+r.cropSource:r.cfa(),r.matrixOnly()?r.profile->id:"SSF Works · NN-B + JzAzBz",
+        .arg(p.edit.camera.toHtmlEscaped(),r.linear?"RGB · "+r.cropSource:r.cfa(),profileLabel,
              r.linear?"J shows clipping in the exported RGB data. The original sensor mask is unavailable.":
                       r.warpPending?"J shows sensor clipping. Sensor geometry retained. DNG lens warp unapplied.":
                       "J shows sensor clipping. Full resolution uses bilinear demosaicing.")
         .arg(renderer));
 }
 void Window::inspect(QPoint pos) {
-    if(index<0 || !photos[index].raw || !findChild<QPushButton *>("info")->isChecked())return;
+    if(!photoInfo || !photoInfo->isVisible() || index<0 || !photos[index].raw)return;
     const auto &r=*photos[index].raw;
-    if(!QRect(QPoint(),r.size()).contains(pos))return;
+    const auto raster=view->nativePixels();
+    if(!QRect(QPoint(),raster).contains(pos))return;
+    // Map the center of the Publish preview pixel back into the RAW crop.
+    if(raster!=r.size()) {
+        pos={int((pos.x()+.5)*r.size().width()/raster.width()),
+             int((pos.y()+.5)*r.size().height()/raster.height())};
+    }
     bool clipped=false;
     auto rgb=r.camera(pos.x(),pos.y(),&clipped);
-    inspector->inspect(QString("<b>Camera RGB · %1, %2</b><br>%3 &nbsp; %4 &nbsp; %5<br>%6")
+    photoInfo->pixel->setText(QString("<b>Camera RGB · %1, %2</b><br>%3 &nbsp; %4 &nbsp; %5<br>%6")
         .arg(pos.x()).arg(pos.y()).arg(rgb.x,0,'f',5).arg(rgb.y,0,'f',5).arg(rgb.z,0,'f',5)
         .arg(clipped?(r.linear?"Clipped input channel":"Clipped sensor contributor"):"Before WB and exposure"));
 }
@@ -975,6 +1051,7 @@ void Window::configureViewer() {
         inspector->setPublishDimensions(size);
     }
     view->setNativeSize(size);
+    if(photoInfo)photoInfo->resetPixel(bool(p.raw));
     compare->setToolTip(publishing?"Hold to see the unsharpened resize (Y)":"Hold to see the original (Y)");
     clip->setToolTip(publishing || !p.raw?"Display clipping (J)":p.raw->linear?
         "J · File clipping    Shift+J · Display clipping":"J · Sensor clipping    Shift+J · Display clipping");
@@ -991,8 +1068,8 @@ void Window::finishPreview() {
             p.initialTarget=target;
             input=original.pixels;
         }
-        describeRaw();
     }
+    updatePhotoInfo();
     present();
     scheduleThumbnails();
     emit rendered();
@@ -1201,7 +1278,7 @@ void Window::keyPressEvent(QKeyEvent *e) {
             "<p><b>"+QKeySequence(Qt::CTRL|Qt::Key_0).toString(QKeySequence::NativeText)+"</b> &nbsp; Fit &nbsp; · &nbsp; "
             "<b>"+QKeySequence(Qt::CTRL|Qt::Key_1).toString(QKeySequence::NativeText)+"</b> &nbsp; 100% &nbsp; · &nbsp; "
             "<b>"+QKeySequence(Qt::CTRL|Qt::Key_2).toString(QKeySequence::NativeText)+"</b> &nbsp; 50%</p>"
-            "<p>Right-click a thumbnail to copy or paste edits. Click the expand arrows or double-click the waveform for a separate live window.</p>"
+            "<p>Click the filename for photo info. Right-click a thumbnail to copy or paste edits. Click the expand arrows or double-click the waveform for a separate live window.</p>"
             "<p><b>G</b> &nbsp; Grid &nbsp; · &nbsp; <b>J</b> &nbsp; Clipping &nbsp; · &nbsp; <b>0</b> &nbsp; Fit &nbsp; · &nbsp; <b>− +</b> &nbsp; Zoom</p>"
             "Click a setting name for help. Drag a slider label to adjust it. Double-click a slider to reset it."));
         return;

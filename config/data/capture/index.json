@@ -4,6 +4,11 @@
       "manifest": "nikon-d3500/8c67a02a741cf8fe/manifest.json",
       "revision": "8c67a02a741cf8fe",
       "sha256": "d48765718ce0743395f177069c95621f38ee8df72d2f58f523f06d24a556abf0"
+    },
+    "nikon-d3400": {
+      "manifest": "nikon-d3400/c126525095d26f75/manifest.json",
+      "revision": "c126525095d26f75",
+      "sha256": "1c2ab43590b2be13eee3b419741a8c4d24bac874a3affbc25d1ac48978a72386"
     }
   },
   "schema": "ssf-works.library/1"

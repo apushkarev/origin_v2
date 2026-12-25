@@ -182,7 +182,8 @@ const Anchor &Profile::at(const QString &light) const {
 QString Profile::cameraName(const QString &key) {
     static const QMap<QString,QString> names{
         {"canon-eos-r5-mark-ii","Canon EOS R5 Mark II"},{"canon-eos-r6-mark-ii","Canon EOS R6 Mark II"},
-        {"nikon-d3500","Nikon D3500"},{"nikon-z-f","Nikon Z f"},{"leica-m9","Leica M9"},
+        {"nikon-d3400","Nikon D3400"},{"nikon-d3500","Nikon D3500"},{"nikon-d5600","Nikon D5600"},
+        {"nikon-z-f","Nikon Z f"},{"leica-m9","Leica M9"},
         {"olympus-stylus-1","Olympus Stylus 1"},{"olympus-xz-2","Olympus XZ-2"}};
     return names.value(key);
 }
@@ -219,6 +220,7 @@ Profile Profile::read(const QString &root,const QString &cameraKey) {
           "Unsupported schema or required features");
     const auto camera=m["camera"].toObject(),cal=m["calibration"].toObject(),t=m["transform"].toObject();
     p.camera=camera["name"].toString();p.id=m["profile_id"].toString();
+    p.testSource=m["test_profile"].toObject()["source_camera"].toString();
     p.ssfHash=m["ssf"].toObject()["normalized_sha256"].toString();
     check(camera["id"]==cameraKey && p.camera==name && camera["channels"]=="RGB" &&
           p.id==cameraKey+".nnb-jz33" && p.ssfHash.size()==64,"Camera mismatch");

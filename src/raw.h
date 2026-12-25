@@ -34,6 +34,7 @@ struct RawPhoto {
     bool calibrated=false,linear=false,warpPending=false;
     Matrix cameraToXYZ{};
     Vec asShot{1,1,1};
+    Vec clipStart{1,1,1}; // Normalized linearity limits in camera RGB
     QString cfa() const;
     std::array<int,4> black{},limit{},channels{};
     int clipped=0,underBlack=0;

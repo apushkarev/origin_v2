@@ -31,6 +31,55 @@ void checkFullDng(const RawPhoto &cropped,const Catalog &catalog) {
     }
 }
 
+void checkRecoveryEdges() {
+    RawPhoto raw;
+    raw.linear=true;
+    raw.sensorSize={73,73};raw.crop=QRect({},raw.sensorSize);
+    raw.limit={1000,1000,1000,0};
+    raw.flags.resize(73*73,2);
+    for(int i=0;i<73*73;++i)raw.pixels.insert(raw.pixels.end(),{300,1000,500});
+    const Vec wb{3,1,1.6};
+    const auto recover=[&](Vec v,int mask,Recovery mode=Recovery::Guided) {
+        return raw.recover(36,36,v,mask,wb,mode);
+    };
+    // A dark, intact line 32 pixels away must not paint a copy on the sky.
+    for(int y=0;y<73;++y) {
+        int i=y*73+4;
+        raw.flags[i]=0;
+        raw.pixels[3*i+1]=940;
+    }
+    Vec sky{.48,1,.8};
+    const auto fallback=recover(sky,2,Recovery::Conservative);
+    require(recover(sky,2).y==fallback.y,"Distant edge supplied highlight color");
+    int adjacent=36*73+35;
+    raw.flags[adjacent]=0;raw.pixels[3*adjacent+1]=940;
+    require(recover(sky,2).y==fallback.y,"One neighbor supplied highlight color");
+    // A saturated donor in a Bayer footprint does not make the entire
+    // interpolated channel a white pixel on the dark side of an edge.
+    RawPhoto edge;
+    edge.sensorSize={5,5};edge.crop=QRect({},edge.sensorSize);
+    edge.channels={0,1,1,2};edge.normalizer=1000;
+    edge.pixels.resize(25,300);edge.flags.resize(25);
+    edge.pixels[11]=1000;edge.flags[11]=2;
+    quint8 mask=0;
+    const auto sample=edge.camera(2,2,nullptr,&mask);
+    require(mask==2 && std::abs(sample.y-.475)<1.e-9,"Lost clipped donor in Bayer footprint");
+    for(auto mode:{Recovery::Conservative,Recovery::Guided})
+        require(edge.recover(2,2,sample,mask,wb,mode).y==sample.y,"Brightened dark side of edge");
+    // Blue hits its limit after green. Its measured lower bound still matters.
+    raw.clipStart={.93,.93,.93};
+    for(auto mode:{Recovery::Conservative,Recovery::Guided}) {
+        const auto before=recover({.4,1,.92999},2,mode);
+        const auto after=recover({.4,1,.93001},6,mode);
+        require(std::abs(before.y-after.y)<.0001 && before.x==.4 && before.z==.92999,
+                "Second clipped channel caused a color step");
+        require(recover({.65,.93,.8},2,mode).y==.93,"Recovery jumped at linearity limit");
+        const auto peak=recover({.90,1,1},6,mode)*wb;
+        require(std::abs(peak.y-2.7)<1.e-9 && std::abs(peak.z-peak.x)<1.e-9,
+                "Strong WB caused a magenta ring");
+    }
+}
+
 void checkTone(const Catalog &data) {
     auto v=data.defaults.values;
     const double pivot=v["pivot"];
@@ -268,13 +317,49 @@ int main(int argc,char **argv) {
         require(guided.x==input.x && guided.y==input.y && std::abs(guided.z-1.5)<1.e-9,"Channel ratio recovery");
         require(patch.recover(5,5,input,4,wb,Recovery::Off).z==1 &&
                 patch.recover(5,5,input,7,wb,Recovery::Off).z==1 &&
-                patch.recover(5,5,input,4,wb,Recovery::Conservative).z==1.5,"Recovery limits");
+                patch.recover(5,5,input,4,wb,Recovery::Conservative).z==1.25,"Balanced channel mean");
         for(auto mode:{Recovery::Conservative,Recovery::Guided}) {
             auto neutral=patch.recover(5,5,input,7,wb,mode)*wb;
             require(neutral.x==.75 && neutral.x==neutral.y && neutral.x==neutral.z,"White cast in clipped core");
         }
+        checkRecoveryEdges();
         checkBalance(patch,p,data);
         checkSpatialExport(patch,p,data);
+        if(argc==3 && QString::fromUtf8(argv[1])=="--nikon-samples") {
+            const QDir root(QString::fromUtf8(argv[2]));
+            for(int body:{3400,5600}) {
+                const auto name=QString("Nikon D%1").arg(body);
+                const QDir folder(root.filePath(QString("ND%1").arg(body)));
+                const auto files=folder.entryList({"*.nef"},QDir::Files);
+                require(!files.isEmpty(),"Missing Nikon sample");
+                for(const auto &file:files) {
+                    const auto path=folder.filePath(file);
+                    auto raw=RawPhoto::open(path);
+                    auto edit=raw->defaults(data);
+                    require(raw->format=="NEF" && !raw->matrixOnly() && edit.camera==name &&
+                            data.cameras.contains(name) && edit.wb=="As shot","Nikon profile selection");
+                    require(!raw->calibrated && raw->profile->captureRevision.isEmpty(),"Inherited chart calibration");
+                    if(!raw->profile->testSource.isEmpty()) {
+                        require(raw->metadata(edit)["testProfileSource"]==p.camera && raw->profile->ssfHash==p.ssfHash &&
+                                raw->profile->digest!=p.digest,"Test profile provenance");
+                    }
+                    auto thumb=data.defaults;
+                    QStringList lights;
+                    QString matrix;
+                    if(!RawPhoto::thumbnail(path,thumb,lights,matrix).isNull())
+                        require(thumb==edit && lights==raw->profile->anchors.keys(),"Nikon thumbnail profile");
+                    for(auto mode:{"Off","Conservative","Guided"}) {
+                        edit.recovery=mode;
+                        auto frame=raw->render(edit,data,0,false,RenderMode::Preview);
+                        require(!frame.pixels.isNull(),"Nikon recovery preview");
+                        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"))
+                            require(frame.metalCamera && frame.metalSensor,"Missing Nikon Metal conversion");
+                    }
+                    printf("%s %s limit %d, clipped %d\n",qPrintable(name),qPrintable(file),raw->limit[0],raw->clipped);
+                }
+            }
+            return 0;
+        }
         if(argc==3 && QString::fromUtf8(argv[1])=="--canon-pairs") {
             const QDir root(QString::fromUtf8(argv[2]));
             for(int body:{5,6}) {

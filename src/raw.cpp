@@ -1,4 +1,5 @@
 #include "raw.h"
+#include "recovery_kernel.h"
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
@@ -31,8 +32,10 @@ QString cameraKey(const libraw_iparams_t &id) {
         if(name=="EOS R6M2" || name=="EOS R6 MARK II")return "canon-eos-r6-mark-ii";
     }
     if(brand.startsWith("NIKON")) {
-        if(model=="NIKON D3500" || model=="D3500")return "nikon-d3500";
-        if(model=="NIKON Z F" || model=="Z F")return "nikon-z-f";
+        auto name=model;
+        if(name.startsWith("NIKON "))name.remove(0,6);
+        if(name=="D3400" || name=="D3500" || name=="D5600")return "nikon-"+name.toLower();
+        if(name=="Z F")return "nikon-z-f";
     }
     if(olympus(id)) {
         // ORF, Adobe and DxO can use different strings for the same camera.
@@ -438,6 +441,12 @@ std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Fram
         if(pattern!=std::array<int,4>{0,1,1,2} || (r.channels[0]==1)!=(r.channels[3]==1))
             fail("Expected a two-by-two RGB Bayer pattern.");
         r.normalizer=r.white-std::accumulate(r.black.begin(),r.black.end(),0.)/4;
+        // Some Bayer files declare the linearity limit below encoded white.
+        // Keep the original flags, but make that remaining range a soft onset.
+        for(int k=0;k<4;++k) {
+            auto &start=r.clipStart[r.channels[k]];
+            start=std::min(start,(r.limit[k]-r.black[k])/r.normalizer);
+        }
         r.pixels.resize(count);
         for(int y=0;y<s.height;++y) {
             const auto *line=d.rawdata.raw_image+(y+s.top_margin)*(s.raw_pitch/2)+s.left_margin;
@@ -570,55 +579,22 @@ Vec RawPhoto::camera(int x,int y,bool *clamped,quint8 *mask) const {
     if(clamped)*clamped=hit!=0;
     return value*(1/normalizer);
 }
-// Recover only lost channels. The original observations and their clipping
+// Recover only flagged channels. The original observations and their clipping
 // flags remain available for J, the inspector, and neutral picking.
 Vec RawPhoto::recover(int x,int y,Vec sensor,quint8 mask,Vec wb,Recovery mode) const {
     if(mode==Recovery::Off || mask==0)return sensor;
-    if(mask==7) {
-        // With no surviving channel, WB would tint the encoded white magenta.
-        // A neutral specular lower bound is all we can infer. Retain the
-        // clip mask and avoid introducing artificial texture into flat cores.
-        const auto balanced=sensor*wb;
-        const double peak=std::max({balanced.x,balanced.y,balanced.z});
-        return {peak/wb.x,peak/wb.y,peak/wb.z};
-    }
-    int guide=-1;
-    for(int c=0;c<3;++c)
-        if(!(mask&(1<<c)) && (guide<0 || sensor[c]>sensor[guide]))guide=c;
-    if(guide<0 || sensor[guide]<.01)return sensor;
-    double light=sensor[guide]*wb[guide];
-    for(int c=0;c<3;++c)if(!(mask&(1<<c)))light=std::max(light,sensor[c]*wb[c]);
-    Vec estimate=Vec{1/wb.x,1/wb.y,1/wb.z}*light;
-    if(mode==Recovery::Guided) {
-        // Estimate local channel ratios from nearby intact, similarly lit
-        // pixels. Reject near-black denominators and weight the nearest ring.
-        Vec sum;
-        double weight=0;
-        for(int radius=1;radius<=32 && weight<2;radius*=2) {
-            for(int dy:{-radius,0,radius})for(int dx:{-radius,0,radius}) {
-                int u=x+dx,v=y+dy;
-                if((!dx && !dy) || u<0 || v<0 || u>=size().width() || v>=size().height())continue;
-                bool bad;
-                auto ref=camera(u,v,&bad);
-                if(bad || ref[guide]<.1*sensor[guide])continue;
-                const double delta=ref[guide]/sensor[guide]-1;
-                double w=1/(1+8*delta*delta);
-                sum=sum+ref*(w*sensor[guide]/ref[guide]);weight+=w;
-            }
-        }
-        if(weight>0) {
-            // Fade local chroma toward the neutral core as the last
-            // trustworthy channel approaches its own saturation limit.
-            const double trust=std::clamp((.99-sensor[guide])/.24,0.,1.);
-            estimate=estimate*(1-trust)+sum*(trust/weight);
-        }
-    }
-    for(int c=0;c<3;++c)if(mask&(1<<c))
-        sensor[c]=std::max(sensor[c],std::min(estimate[c],mode==Recovery::Guided?4.:2.));
-    return sensor;
+    const auto bounds=size();
+    auto neighbor=[&](int dx,int dy){
+        const int u=x+dx,v=y+dy;
+        if(u<0 || v<0 || u>=bounds.width() || v>=bounds.height())return Vec{};
+        bool bad;
+        auto ref=camera(u,v,&bad);
+        return bad?Vec{}:ref;
+    };
+    return highlight::recover(sensor,mask,wb,clipStart,mode==Recovery::Guided,neighbor);
 }
 QJsonObject RawPhoto::metadata(const Edit &e) const {
-    return {{"camera",profile->camera},{"profile",profile->id},{"revision",profile->revision},
+    QJsonObject report{{"camera",profile->camera},{"profile",profile->id},{"revision",profile->revision},
         {"profileSha256",profile->digest},{"captureRevision",profile->captureRevision},
         {"captureSha256",profile->captureDigest},{"sourceSha256",digest},{"format",format},
         {"sensorSha256",sensorDigest},{"sensorSize",QJsonArray{sensorSize.width(),sensorSize.height()}},
@@ -627,5 +603,7 @@ QJsonObject RawPhoto::metadata(const Edit &e) const {
         {"asShot",triple(asShot)},{"gains",triple(gains(e))},{"illuminant",e.lamp},
         {"profileEvMode","visible-pre-profile"},{"scale",scale},{"m13Calibrated",calibrated},
         {linear?"fileClipped":"sensorClipped",clipped},{"belowBlack",underBlack},{"libraw",decoder},{"iso",iso},{"shutter",shutter},{"aperture",aperture}};
+    if(!profile->testSource.isEmpty())report["testProfileSource"]=profile->testSource;
+    return report;
 }
 } // namespace origin

@@ -46,9 +46,9 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     auto *h=row(tabs,8,2);
     auto *pages=new QStackedWidget;
     auto *group=new QButtonGroup(this);
-    const QStringList ids{"adjust","filmTab","publishTab","info"};
-    const QStringList labels{"Adjust","Film","Publish","Info"};
-    const QStringList icons{"sliders","film","export","info"};
+    const QStringList ids{"adjust","filmTab","publishTab","geometryTab"};
+    const QStringList labels{"Adjust","Film","Publish","Geometry"};
+    const QStringList icons{"sliders","film","export","grid"};
     for(int i=0;i<ids.size();++i) {
         auto *tab=button(ids[i],labels[i],icons[i]);
         tab->setProperty("tab",true);
@@ -62,16 +62,11 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     auto *area=scrollPane(adjust);
     area->setObjectName("controls");
     pages->addWidget(area);
-    info=paragraph({});
-    info->setAlignment(Qt::AlignTop);
-    info->setMargin(18);
-    auto *metadata=new QWidget;
-    auto *fields=column(metadata);
-    pixel=paragraph({});pixel->setObjectName("pixel");pixel->setWordWrap(true);pixel->setMargin(15);
-    fields->addWidget(pixel);fields->addWidget(info);fields->addStretch();
     auto *publishPage=new QWidget;
     pages->addWidget(scrollPane(publishPage));
-    pages->addWidget(scrollPane(metadata));
+    auto *geometryPage=new QWidget;
+    geometryPage->setObjectName("geometryPage");
+    pages->addWidget(geometryPage);
     connect(pages,&QStackedWidget::currentChanged,this,[this](int page){emit publishChanged(page==1);});
     auto *resetAll=panel("resetAll");
     resetAll->setFixedHeight(42);
@@ -152,8 +147,6 @@ void Inspector::setPublishDimensions(QSize size) {
 }
 
 void Inspector::resizeEvent(QResizeEvent *) {scopes->setFixedHeight(qRound(.85*width()));}
-void Inspector::describe(QString html) {info->setText(html);}
-void Inspector::inspect(QString text) {pixel->setText(text);}
 void Inspector::setPicking(bool active) {
     picking=active;
     refreshWhiteBalance();
@@ -179,8 +172,6 @@ void Inspector::source(const Edit &base,bool sensor) {
     const bool embedded=base.matrixOnly();
     lock->setVisible(!embedded);spectrum->setVisible(!embedded);
     recovery->setToolTip(raw?"Estimate clipped channels before conversion. J shows the original clipping.":"");
-    pixel->setVisible(raw);
-    inspect(raw?"Move over the image to inspect a sensor pixel.":"");
     family->clear();family->addItems(embedded?QStringList{base.lamp}:catalog.families);
     controls["cct"]->setToolTip(raw?"Snaps to the nearest installed Planckian anchor.":"");
 }
@@ -571,8 +562,8 @@ void Inspector::showHelp(QString key) {
             content["text"]="Estimate saturated channels before camera conversion. Press J to check the original clip mask.";
             content["options"]=QJsonObject{
                 {"Off","Use the recorded values."},
-                {"Conservative","The default. Use surviving channels and the conversion white balance to lift missing channels toward neutral."},
-                {"Guided","Use color ratios from nearby unclipped pixels. Fall back to a neutral estimate when no usable neighbors remain."}};
+                {"Conservative","The default. Estimate clipped channels from the measured levels and conversion white balance. The transition starts at the sensor’s linearity limit."},
+                {"Guided","When one channel clips, refine the estimate using intact neighbors with similar brightness and color. Fall back to Conservative when the evidence is weak or more channels clip."}};
             content["note"]="Both modes treat fully clipped pixels as neutral reflections. The original brightness, color and texture there are unknown. J still shows the recorded clipping.";
         }
         if(defaults.matrixOnly() && (key=="family" || key=="conversion")) {

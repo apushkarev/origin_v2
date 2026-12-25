@@ -15,7 +15,7 @@ struct SensorSource {
 bool sampleMetal(std::shared_ptr<SensorSource> &source,const RawPhoto &raw,QSize raster,QRect area,
                  Recovery recovery,Vec wb,const MetalPixels &dest,QImage &mask) {
     @autoreleasepool {
-        static auto kernel=metal::kernel(metal::shaders({":/src/sensor_kernel.h"}),@"reconstruct");
+        static auto kernel=metal::kernel(metal::shaders({":/src/recovery_kernel.h",":/src/sensor_kernel.h"}),@"reconstruct");
         if(!kernel || !dest.buffer || area.isEmpty() || !QRect(QPoint(),raster).contains(area))return false;
         const auto native=raw.size();
         const size_t sites=size_t(raw.sensorSize.width())*raw.sensorSize.height();
@@ -46,7 +46,7 @@ bool sampleMetal(std::shared_ptr<SensorSource> &source,const RawPhoto &raw,QSize
         p.normalizer=float(raw.normalizer);
         for(int c=0;c<4;++c) {
             p.black[c]=raw.black[c];p.limit[c]=raw.limit[c];p.channel[c]=raw.channels[c];
-            if(c<3)p.wb[c]=float(wb[c]);
+            if(c<3) {p.wb[c]=float(wb[c]);p.clipStart[c]=float(raw.clipStart[c]);}
         }
         auto overlay=metal::allocate(count,true);
         metal::Batch batch(@"Origin · camera reconstruction and recovery");

@@ -7,6 +7,7 @@
 
 namespace origin {
 class PhotoCaption;
+class PhotoInfo;
 class Thumbnail;
 class Window : public QMainWindow {
     Q_OBJECT
@@ -90,6 +91,7 @@ private:
     Inspector *inspector;
     ImageView *view;
     PhotoCaption *caption;
+    PhotoInfo *photoInfo=nullptr;
     QLabel *status,*notification;
     QPropertyAnimation *fade;
     void notifyUser(const QString &message,int duration=3600);
@@ -121,6 +123,8 @@ private:
     void sync();
     void history(bool forward);
     void requestRender();
+    void showPhotoInfo();
+    void updatePhotoInfo();
     void describeRaw();
     void inspect(QPoint pos);
     void present() {present(preview);}

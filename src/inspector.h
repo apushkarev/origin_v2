@@ -8,7 +8,6 @@ public:
     explicit Inspector(const Catalog &catalog);
     void setEdit(const Edit &edit);
     void source(const Edit &defaults,bool raw);
-    void inspect(QString text);
     void setPicking(bool active);
     int publishEdge() const;
     void setPublishEdge(int edge);
@@ -16,7 +15,6 @@ public:
     void stopSkinMonitor() {scopes->stopSkinMonitor();}
     void display(const Frame &frame, int target);
     const Frame &displayedFrame() const {return frame;}
-    void describe(QString html);
 signals:
     void publishChanged(bool active);
     void publishSizeChanged(int edge);
@@ -55,7 +53,6 @@ private:
     Segments *space,*channel;
     QPushButton *legacyTone;
     CurveEditor *curve;
-    QLabel *info,*pixel;
     QPushButton *perChannel,*darkLight;
     QVBoxLayout *section(QString key,bool open=true);
     void setting(QVBoxLayout *v,QString key,QString label,QWidget *widget);

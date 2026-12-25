@@ -216,15 +216,33 @@ private slots:
         }
         btn("undo")->click();QTRY_VERIFY(w->ready());
         QVERIFY(!btn("filmOn")->isChecked());
-        btn("info")->click();
+        QVERIFY(!w->findChild<QPushButton *>("info"));
+        auto *geometry=btn("geometryTab");
+        QCOMPARE(geometry->text(),"Geometry");
+        QVERIFY(!geometry->icon().isNull());
+        geometry->click();
+        auto *page=item<QWidget>("geometryPage");
+        QVERIFY(page->isVisible() && page->findChildren<QWidget *>().isEmpty());
         QVERIFY(!btn("conversion")->isVisible());
         QVERIFY(!resetAll->isVisible() && !btn("filmOn")->isVisible());
+        QTest::mouseClick(btn("filename"),Qt::LeftButton);
+        auto *popup=item<QDialog>("photoInfo");
+        QVERIFY(popup->isVisible() && !popup->isModal());
+        QVERIFY(item<QLabel>("photoMetadata")->text().contains("Bundled examples"));
+        QVERIFY(!item<QLabel>("pixel")->isVisible());
+        QVERIFY(geometry->isChecked());
+        QTest::keyClick(popup,Qt::Key_Escape);
+        QVERIFY(!popup->isVisible());
         btn("adjust")->click();
         w->resize(1000,700);
         QTest::qWait(40);
         QCOMPARE(scope->height(),qRound(.85*scope->width()));
         QVERIFY(btn("spectrum")->isVisible());
         snapshot("compact");
+        for(auto *tab:{btn("adjust"),btn("filmTab"),btn("publishTab"),geometry}) {
+            QVERIFY(tab->parentWidget()->rect().contains(tab->geometry()));
+            QVERIFY(tab->width()>=tab->sizeHint().width());
+        }
         auto *wb=item<Segments>("wbMode");
         QCOMPARE(wb->index(),0);
         QCOMPARE(wb->option(0)->text(),"As shot");
@@ -451,6 +469,49 @@ private slots:
         btn("film")->click();QVERIFY(btn("thumb0")->isVisible());
     }
 
+    void photoInfoWindow() {
+        QTemporaryDir dir;
+        const QString first=dir.filePath("First.dng");
+        const QString name="A very long name with & and spaces in the middle of the filename.dng";
+        QVERIFY(makeDng(first));
+        QVERIFY(makeDng(dir.filePath(name)));
+        w=std::make_unique<Window>();
+        w->resize(960,680);w->show();
+        w->openFiles({first,dir.filePath(name)});
+        QTRY_VERIFY(w->ready());
+        btn("filmTab")->click();
+        auto *filename=btn("filename");
+        QCOMPARE(filename->text(),"First.dng");
+        QTest::mouseClick(filename,Qt::LeftButton);
+        auto *info=item<QDialog>("photoInfo");
+        auto *metadata=item<QLabel>("photoMetadata"),*pixel=item<QLabel>("pixel");
+        QVERIFY(info->isVisible() && info->isWindow() && !info->isModal());
+        QVERIFY(metadata->text().contains("First.dng") && pixel->isVisible());
+        QVERIFY(btn("filmTab")->isChecked());
+        QTest::mouseClick(filename,Qt::LeftButton);
+        QCOMPARE(w->findChildren<QDialog *>("photoInfo").size(),1);
+        item<ImageView>("viewer")->hovered({35,12});
+        QVERIFY(pixel->text().contains("Camera RGB · 35, 12"));
+        btn("next")->click();
+        QTRY_VERIFY(w->ready());
+        QVERIFY(info->isVisible() && btn("filmTab")->isChecked());
+        QVERIFY(filename->accessibleName().contains(name));
+        QVERIFY(metadata->text().contains(name.toHtmlEscaped()));
+        QVERIFY(!pixel->text().contains("35, 12"));
+        QVERIFY(!btn("undo")->isEnabled());
+        btn("adjust")->click();
+        num("ev")->setValue(.5);
+        QTRY_VERIFY(w->ready());
+        QVERIFY(metadata->text().contains("Scene Exposure &nbsp;0.50 EV"));
+        info->close();
+        item<ImageView>("viewer")->hovered({89,17});
+        QVERIFY(!pixel->text().contains("89, 17"));
+        QTest::keyClick(filename,Qt::Key_Space);
+        QVERIFY(info->isVisible() && metadata->text().contains(name.toHtmlEscaped()));
+        info->close();
+        w.reset();
+    }
+
     void localFileAndExport() {
         QTemporaryDir dir;
         auto source=dir.filePath("source.DnG"), png=dir.filePath("out.png"),json=dir.filePath("out.json");
@@ -470,7 +531,7 @@ private slots:
         QDragEnterEvent drag({1,1},Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
         QApplication::sendEvent(w.get(),&drag);QVERIFY(!drag.isAccepted());
         w->openFiles({jpg,source,png});QTRY_VERIFY(w->ready());
-        QCOMPARE(item<QLabel>("filename")->text(),"source.DnG");
+        QCOMPARE(btn("filename")->text(),"source.DnG");
         QCOMPARE(item<QLabel>("count")->text(),"01 / 1");
         QCOMPARE(item<QComboBox>("family")->currentText(),"Embedded DNG");
         QVERIFY(!item<QComboBox>("family")->isEnabled());
@@ -514,7 +575,7 @@ private slots:
         QVERIFY(makeDng(second));
         QFileOpenEvent finder(second);
         QApplication::sendEvent(qApp,&finder);
-        QTRY_COMPARE(item<QLabel>("filename")->text(),"second.dng");
+        QTRY_COMPARE(btn("filename")->text(),"second.dng");
         QCOMPARE(num("ev")->value(),0.);
         QVERIFY(!QFileInfo::exists(png+".origin.json"));
     }
@@ -658,7 +719,7 @@ private slots:
         QTRY_VERIFY(w->ready());
         QCOMPARE(warnings,0);
         QCOMPARE(item<QLabel>("count")->text(),"01 / 3");
-        QCOMPARE(item<QLabel>("filename")->text(),"01.DNG");
+        QCOMPARE(btn("filename")->text(),"01.DNG");
         QCOMPARE(btn("thumb1")->accessibleName(),"02.dng");
         QCOMPARE(btn("thumb2")->accessibleName(),"05.dng");
         QVERIFY(!w->findChild<QPushButton *>("thumb3"));
@@ -669,7 +730,7 @@ private slots:
         QCOMPARE(num("ev")->value(),.75);
         w->openFolder(bad.path());
         QCOMPARE(warnings,1);
-        QCOMPARE(item<QLabel>("filename")->text(),"02.dng");
+        QCOMPARE(btn("filename")->text(),"02.dng");
         QCOMPARE(QSettings().value("lastFolder").toString(),dir.path());
         w.reset();
 
@@ -881,10 +942,10 @@ private slots:
             QVERIFY(handled && !overlap);
         };
         choose(a.path());QTRY_VERIFY(w->ready());
-        QCOMPARE(item<QLabel>("filename")->text(),"first.dng");
+        QCOMPARE(btn("filename")->text(),"first.dng");
         choose({});QVERIFY(btn("open")->isEnabled());
         choose(b.path());QTRY_VERIFY(w->ready());
-        QCOMPARE(item<QLabel>("filename")->text(),"large.dng");
+        QCOMPARE(btn("filename")->text(),"large.dng");
         QCOMPARE(item<QLabel>("count")->text(),"01 / 2");
         QTest::mouseClick(btn("thumb1"),Qt::LeftButton,Qt::ControlModifier);
         QTRY_VERIFY(w->ready());
@@ -935,10 +996,12 @@ private slots:
         btn("reset-publish")->click();
         QTRY_VERIFY(w->ready());
         QCOMPARE(current().pixels,sharpened);
-        btn("adjust")->click();
+        btn("geometryTab")->click();
         QTRY_VERIFY(w->ready());
         QCOMPARE(current().pixels,regular);
         QVERIFY(view->fit());
+        btn("adjust")->click();
+        QCOMPARE(current().pixels,regular);
 
         QTemporaryDir dir;
         const auto file=dir.filePath("vertical.dng");
@@ -1003,6 +1066,12 @@ private slots:
         QCOMPARE(view->pixelScale(),1.);
         QCOMPARE(inspector->displayedFrame().pixels.size(),QSize(2560,1707));
         snapshot("publishNikon");
+        // The popup must leave Publish active and report sensor coordinates.
+        btn("filename")->click();
+        view->hovered({1280,853});
+        QVERIFY(item<QLabel>("pixel")->text().contains("Camera RGB · 3001, 2000"));
+        QVERIFY(btn("publishTab")->isChecked());
+        item<QDialog>("photoInfo")->close();
         auto initial=inspector->displayedFrame().pixels;
         num("pubTexture")->setValue(30);
         num("pubGlobal")->setValue(70);
@@ -1936,7 +2005,7 @@ private slots:
         if(dialogs.shown)QCOMPARE(dialogs.maximum,item<QLabel>("count")->text().section('/',1).trimmed().toInt());
         qInfo()<<"Batch progress dialogs"<<dialogs.shown<<"for"<<dialogs.maximum<<"files";
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QCOMPARE(item<QLabel>("filename")->text(),"DSC_5630.NEF");
+        QCOMPARE(btn("filename")->text(),"DSC_5630.NEF");
         auto *capture=item<QLabel>("capture");
         const QString expected="Nikon D3500 · 1/320 s · f/9 · ISO 100";
         QCOMPARE(capture->text().simplified(),expected);
@@ -2043,7 +2112,7 @@ private slots:
         const auto full=RawPhoto::open(folder+"/_ldng/DSC_5630.dng")->sensorSize;
         QVERIFY(std::abs(view->bounds().width()/view->bounds().height()-double(full.width())/full.height())<.0001);
         btn("next")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QCOMPARE(item<QLabel>("filename")->text(),"DSC_5776.dng");
+        QCOMPARE(btn("filename")->text(),"DSC_5776.dng");
         btn("prev")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(crop->currentIndex(),1);
         btn("equalizer")->click();
@@ -2105,7 +2174,7 @@ private slots:
             auto record=readSidecar(file);
             auto saved=record["settings"].toObject();
             w->openFiles({file});QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-            QCOMPARE(item<QLabel>("filename")->text(),QFileInfo(file).fileName());
+            QCOMPARE(btn("filename")->text(),QFileInfo(file).fileName());
             QVERIFY(item<QLabel>("capture")->text().startsWith("Olympus Stylus 1"));
             QVERIFY(light->isEnabled());
             if(saved["wbMode"]=="sampled")QCOMPARE(item<Segments>("wbMode")->index(),2);
@@ -2167,12 +2236,9 @@ private slots:
         w->openFiles({file});
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         auto *view=item<ImageView>("viewer");
-        auto backend=[&]() -> QString {
-            for(auto *label:w->findChildren<QLabel *>("paragraph"))
-                if(label->text().contains("Preview renderer"))return label->text();
-            return {};
-        };
-        QVERIFY(!backend().isEmpty() && !backend().contains("%31"));
+        btn("filename")->click();
+        auto backend=[&]{return item<QLabel>("photoMetadata")->text();};
+        QVERIFY(backend().contains("Preview renderer") && !backend().contains("%31"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(backend().contains("Metal"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"))QVERIFY(backend().contains("Metal · camera"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"))QVERIFY(backend().contains("Reconstruction · Metal"));
@@ -2307,10 +2373,14 @@ private slots:
         QCOMPARE(item<QComboBox>("recovery")->currentText(),"Conservative");
         QCOMPARE(item<QLabel>("capture")->text().simplified(),"Nikon D3500 · 1.6 s · f/8 · ISO 100");
         snapshot("rawWindow");
-        btn("info")->click();
-        QTest::mouseMove(view,view->rect().center());QTest::qWait(50);
-        snapshot("metadata");
-        btn("adjust")->click();
+        QTest::mouseClick(btn("filename"),Qt::LeftButton);
+        auto *metadataDialog=item<QDialog>("photoInfo");
+        QVERIFY(item<QLabel>("photoMetadata")->text().contains("DSC_9435.dng"));
+        QTest::mouseMove(view,view->rect().center());
+        QTRY_VERIFY(item<QLabel>("pixel")->text().contains("Camera RGB"));
+        if(auto dir=qEnvironmentVariable("ORIGIN_TEST_SHOTS");!dir.isEmpty())
+            QVERIFY(metadataDialog->grab().save(dir+"/metadata.png"));
+        metadataDialog->close();
         family->textActivated("Planckian");
         num("cct")->setValue(4600);
         QCOMPARE(num("cct")->value(),4500.);

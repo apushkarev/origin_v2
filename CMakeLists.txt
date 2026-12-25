@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.20.0 LANGUAGES CXX)
+project(Origin VERSION 0.20.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,7 +13,7 @@ add_library(origin_ui STATIC
     src/publish.h src/publish_kernel.h
     src/output.cpp src/output.h src/edits.cpp src/edits.h src/autocurve.cpp src/autocurve.h
     src/scene.cpp src/scene.h src/localtone.cpp src/localtone.h
-    src/display.cpp src/display.h src/drt_kernel.h src/preview.h src/raw.cpp src/raw.h src/develop.cpp
+    src/display.cpp src/display.h src/drt_kernel.h src/preview.h src/raw.cpp src/raw.h src/recovery_kernel.h src/develop.cpp
     src/profile.cpp src/profile.h
     src/processing.cpp src/processing.h
     src/widgets.cpp src/widgets.h
@@ -33,7 +33,7 @@ if(APPLE)
     target_link_libraries(origin_ui PRIVATE "-framework Metal" "-framework Foundation" "-framework AppKit" "-framework QuartzCore" "-framework CoreGraphics")
     qt_add_resources(origin_ui shaders PREFIX "/" BASE . FILES src/hdr_kernel.h src/monitor.metal src/wave_kernel.h src/skin_kernel.h)
     qt_add_resources(origin_ui preview_shaders PREFIX "/" BASE . FILES src/film_kernel.h src/curve_kernel.h src/preview_kernel.h src/fit_kernel.h src/publish_kernel.h src/drt_kernel.h src/camera_kernel.h
-        src/spatial_kernel.h src/sensor_kernel.h src/analysis_kernel.h src/scope_kernel.h)
+        src/spatial_kernel.h src/recovery_kernel.h src/sensor_kernel.h src/analysis_kernel.h src/scope_kernel.h)
 endif()
 file(GLOB samples CONFIGURE_DEPENDS assets/previews/*.jpg)
 file(GLOB_RECURSE notices CONFIGURE_DEPENDS licenses/*)
@@ -140,6 +140,10 @@ if(BUILD_TESTING)
     set_tests_properties(native_ui PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     if(ORIGIN_OS1_DIR)
         set_property(TEST native_ui APPEND PROPERTY ENVIRONMENT "ORIGIN_OS1_TEST=${ORIGIN_OS1_DIR}")
+    endif()
+    set(ORIGIN_NIKON_DIR "" CACHE PATH "Optional NEF sample root with ND3400 and ND5600 folders")
+    if(ORIGIN_NIKON_DIR)
+        add_test(NAME nikon_samples COMMAND raw_tests --nikon-samples "${ORIGIN_NIKON_DIR}")
     endif()
     set(ORIGIN_CANON_DIR "" CACHE PATH "Optional sample root with CR5II and CR6II CR3 and _ldng pairs")
     if(ORIGIN_CANON_DIR)

@@ -44,6 +44,7 @@ struct Anchor {
 struct Profile {
     QString camera,id,revision,digest,ssfHash;
     QString captureRevision,captureDigest;
+    QString testSource; // Donor camera for a temporary test profile, otherwise empty.
     QMap<QString,std::shared_ptr<const Anchor>> anchors;
     static QString cameraName(const QString &key);
     static Profile read(const QString &cameraRoot,const QString &key="nikon-d3500");

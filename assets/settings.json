@@ -441,7 +441,7 @@
         "Pick": "After you sample a neutral, choose Sampled to recall it. Click Sampled again or press W to take a new sample.",
         "Follow source": "Link white balance to the selected light."
       },
-      "note": "Origin matches the camera profile automatically. See Info for the profile revision. The lock holds Scene light fixed."
+      "note": "Origin matches the camera profile automatically. Click the filename to see the profile revision. The lock holds Scene light fixed."
     },
     "family": {
       "text": "Choose the spectrum illuminating the subject. The profile changes how colors are rendered. As shot and Sampled keep RGB gains fixed. Click the Kelvin readout for the spectrum.",

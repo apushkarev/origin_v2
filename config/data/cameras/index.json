@@ -20,6 +20,11 @@
       "revision": "1fed4842324c8452",
       "sha256": "f79d058b4e284fb053c9ac0b0c12a5e76db0423183522a62764f796b6735faaf"
     },
+    "nikon-d3400": {
+      "manifest": "nikon-d3400/13a2b1c967581427/manifest.json",
+      "revision": "13a2b1c967581427",
+      "sha256": "5309194f4d7580e5c5feb51e6c71f7e59f102f213fdb19928661d5a32028e44f"
+    },
     "nikon-z-f": {
       "manifest": "nikon-z-f/5159306385348085/manifest.json",
       "revision": "5159306385348085",
@@ -34,6 +39,11 @@
       "manifest": "olympus-xz-2/def0517e8c649888/manifest.json",
       "revision": "def0517e8c649888",
       "sha256": "83bd707aee6558ad0c65cd0978d2b1cb395bfec721ef5148a5f8b1f858c5fbe2"
+    },
+    "nikon-d5600": {
+      "manifest": "nikon-d5600/a8fe1beb60738999/manifest.json",
+      "revision": "a8fe1beb60738999",
+      "sha256": "78481ba33513b64fbf32d106cf253b6300cd2941a621e88bb4d458658b770ff3"
     }
   },
   "schema": "ssf-works.library/1"

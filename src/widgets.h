@@ -59,6 +59,7 @@ public:
     Viewport visiblePixels() const;
     Viewport hdrTile() const {return extendedDetail.isNull()?Viewport{}:where;}
     double pixelScale() const {return ratio()*devicePixelRatioF();}
+    QSize nativePixels() const {return nativeSize;}
     void setNativeSize(QSize size) {nativeSize=size;}
     void setPicking(bool value);
     void setGrid(bool value);

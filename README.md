@@ -4,20 +4,22 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Canon EOS R5 Mark I
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.20.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.20.3) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Origin skips subfolders and loads matching edit sidecars. One progress dialog covers the batch. The first readable photo opens in the viewer. Origin loads the other previews in parallel and preserves file order. Embedded JPEG and RGB previews, including Leica M9 thumbnails, appear while Origin develops the visible edits. Processing and export always use the original RAW.
 
-If some RAWs are unsupported or unreadable, hover over the **Skipped** count in the top bar for filenames and reasons. If none can open, the current filmstrip and last folder stay unchanged. Origin matches camera profiles automatically. Check the model next to the filename and the profile revision in **Info**.
+If some RAWs are unsupported or unreadable, hover over the **Skipped** count in the top bar for filenames and reasons. If none can open, the current filmstrip and last folder stay unchanged. Origin matches camera profiles automatically. The camera model appears beside the filename. Click the filename to check the profile revision in **Photo info**.
 
 1. **Conversion Settings** starts with **As shot** white balance and **Measured daylight → Sun** for cameras with the supplied SSF profiles. Changing Scene light selects the color transform. As shot keeps the camera’s green-normalized gains. **Follow source** explicitly links the gains to the chosen illuminant. To reproduce DSC_9435, choose **Honeycomb 4690 K** with **Follow source**. Planckian CCT snaps to the available anchors. Click the Kelvin readout for the spectrum.
 2. **Profile EV** scales balanced input before the camera profile. Its effect stays visible. **Scene tone → Exposure** changes brightness independently after conversion, before film and both creative CAT stages. For a capture one stop low, try Profile EV +1 with Exposure at 0. Click a setting name for help, drag it to adjust, type values or double-click a slider to reset.
-3. **Fit** renders in linear light at the physical size of the photo in the viewer, including Retina scaling, up to the camera resolution. Zooming develops the visible region with a small margin. **100%** maps one source pixel to one physical display pixel. **50%** maps two source pixels across each display pixel. Pan to reuse the overlap. Open **Info** and move over the image to inspect camera RGB, calibration, profile revision and clipping. The Scene and Display scope switches are independent of the curve editor.
+3. **Fit** renders in linear light at the physical size of the photo in the viewer, including Retina scaling, up to the camera resolution. Zooming develops the visible region with a small margin. **100%** maps one source pixel to one physical display pixel. **50%** maps two source pixels across each display pixel. Pan to reuse the overlap. Click the filename in the second toolbar to open **Photo info**. Move over the image to inspect camera RGB before white balance and exposure. The Scene and Display scope switches are independent of the curve editor.
 4. **[Publish](#publish)** previews sharpening on a resized image. Choose the long edge and inspect texture at 100%. Hold **Compare** to check the unsharpened resize.
 5. **[Export](#export)** defaults to the entire crop at its original size. **Fit image** can limit its long edge to 1920, 2560 or 3840 px. Select several photos in the filmstrip to export them to a folder in one pass.
 6. Right-click a thumbnail and choose **Copy Edits**. Select the first destination, then Command-click additional photos or Shift-click a range. Right-click a selected thumbnail and choose **Paste Edits**. Each destination keeps its camera, calibration, framing and independent undo history. The current edit and framing persist across launches. Undo and redo history live only in the current session.
 
-The image toolbar shows the camera model, shutter speed, aperture and ISO when recorded. At narrow widths they move under the filename within the same bar. The scope panel uses 85% of the sidebar width as its height. Histogram and waveform keep their full width.
+The image toolbar shows the camera model, shutter speed, aperture and ISO when recorded. At narrow widths they move under the filename within the same bar. The **Photo info** window follows the current photo and edits. It stays open while you use the viewer, including in Publish. Press Esc in that window to close it.
+
+The tools are **Adjust**, **Film**, **Publish** and **Geometry**. Geometry is empty in this version. The scope panel uses 85% of the sidebar width as its height. Histogram and waveform keep their full width.
 
 The active thumbnail follows the edited whole image even while zoomed or holding Compare. Up to four background workers refresh the filmstrip. After a paste, each selected photo is developed from its own source. Visible photos get priority as you scroll, and the rest of the selection finishes in the background. Hiding the filmstrip pauses new work until you show it again.
 
@@ -37,7 +39,7 @@ Use Ctrl in place of Command on Windows. Drag the black point right on the botto
 
 ## Canon Mark II profiles
 
-The EOS R5 Mark II and EOS R6 Mark II use separate SSF Works profiles. Open the original **CR3** or a matching DxO **Linear DNG** and check **Info** for the camera and revision. Origin only selects these profiles for the Mark II models.
+The EOS R5 Mark II and EOS R6 Mark II use separate SSF Works profiles. Open the original **CR3** or a matching DxO **Linear DNG** and check **Photo info** for the camera and revision. Origin only selects these profiles for the Mark II models.
 
 Each profile uses the supplied RAW-to-ACES sensitivities from wetadigital, sampled at 5 nm from 380 to 695 nm. SSF Works fits NN-B and a 33³ JzAzBz LUT for each of 56 illuminants using 864 CMP patches and 100 NIST skin spectra. The manifest records the SSF filename, checksum and simulated validation results. See the [data notice](licenses/RAW-to-ACES-data.txt).
 
@@ -45,7 +47,7 @@ There is no Canon M13 exposure measurement in these files. Origin uses the usual
 
 ## Olympus profiles
 
-The supplied Stylus 1 profile covers the camera’s `STYLUS1,1s` identifier in ORF, Adobe DNG and camera RGB DxO Linear DNG files. Check **Info** for the active profile. The XZ-2 has a separate 56-light profile. Its December 17 studio ORF and Adobe Bayer DNG both open at 3968 × 2976 with a crop origin of (8, 10). Origin retains the sensor geometry and flags the optional post-demosaic lens warp as pending. The two formats carry different white levels, so exposure can differ by about 0.07 EV.
+The supplied Stylus 1 profile covers the camera’s `STYLUS1,1s` identifier in ORF, Adobe DNG and camera RGB DxO Linear DNG files. Check **Photo info** for the active profile. The XZ-2 has a separate 56-light profile. Its December 17 studio ORF and Adobe Bayer DNG both open at 3968 × 2976 with a crop origin of (8, 10). Origin retains the sensor geometry and flags the optional post-demosaic lens warp as pending. The two formats carry different white levels, so exposure can differ by about 0.07 EV.
 
 Other three-channel Olympus Bayer ORFs with usable LibRaw color data can open with **LibRaw matrix** when there is no installed SSF. Matrix conversion supports As shot and Sampled WB and creative CAT. The spectral Scene light choices require a matching SSF.
 
@@ -148,7 +150,7 @@ Switches follow the photo through undo, redo, copy and paste, sidecars and expor
 
 ## Film
 
-Open **Film** between **Adjust** and **Info**. The two chromatic adaptation controls affect different parts of the scene. Each has independent CCT, Tint, bypass and reset. Both start at 6000 K and zero tint.
+Open **Film** between **Adjust** and **Publish**. The two chromatic adaptation controls affect different parts of the scene. Each has independent CCT, Tint, bypass and reset. Both start at 6000 K and zero tint.
 
 - **Pre-simulation CAT** belongs to Film. It acts on the graded scene just before the pre-simulation curve. It changes the light reaching the film and the histogram behind that curve. Disabling Film bypasses it.
 - **Post-conversion CAT** is shared with Adjust. It acts after film, trims and the manual Scene curve, immediately before OpenDRT. It stays active with Film off. It leaves the film input and camera WB untouched.
@@ -228,7 +230,7 @@ Changing or bypassing a manual curve recalculates the levels. Scene edits, frami
 
 During a drag, the viewer and scopes show completed frames for the current adjustment even if the slider has already moved again. Origin renders the latest requested position next. Releasing the slider settles on the final value. Undo restores the entire drag in one step.
 
-On macOS, check **Info → Preview renderer** while viewing a RAW.
+On macOS, check **Photo info → Preview renderer** while viewing a RAW.
 
 - **Metal · camera, scene and display** runs the SSF camera profile or embedded matrix on Metal. Changing Scene light, Profile EV or Planckian tint reuses the sampled camera RGB. Changing WB can also reuse it when Recovery is Off. With recovery enabled, a change to the gains requires fresh sampling.
 - **Metal · scene and display** means the CPU supplied linear AP1. Both Metal paths reuse AP1 for post-conversion edits, apply spatial gains, OpenDRT and automatic and manual curves, and return scope samples. This covers Fit, zoom, newly exposed strips and Compare.
@@ -250,9 +252,11 @@ The [viewport and Metal study](research/preview/README.md) measures first zoom, 
 
 ## White balance, highlights and scopes
 
-- In **Conversion Settings**, choose **As shot**, **Follow source** or **Pick**. To sample, click **Pick** or press **W**, then click an evenly lit gray midtone. **Esc** cancels and restores the previous selection. The picker averages a 5 × 5 patch of linear camera RGB before WB, recovery, the profile and creative edits. It rejects clipped donors and dark patches. **Sampled** stores gains `[G/R, 1, G/B]`. Changes to Scene light leave them fixed. Switch back to As shot and return to Sampled without picking again. Click the selected **Sampled** button again or press **W** to replace the sample. Hover over Sampled or open Info to see the gains.
+- In **Conversion Settings**, choose **As shot**, **Follow source** or **Pick**. To sample, click **Pick** or press **W**, then click an evenly lit gray midtone. **Esc** cancels and restores the previous selection. The picker averages a 5 × 5 patch of linear camera RGB before WB, recovery, the profile and creative edits. It rejects clipped donors and dark patches. **Sampled** stores gains `[G/R, 1, G/B]`. Changes to Scene light leave them fixed. Switch back to As shot and return to Sampled without picking again. Click the selected **Sampled** button again or press **W** to replace the sample. Hover over Sampled or open **Photo info** to see the gains.
 - **Post-conversion CAT** independently adjusts warmth and tint in the developed scene. Sampling leaves its values and bypass state untouched. Reset CAT for a neutral view.
-- **Recovery** defaults to **Conservative** for new photos, conversion resets and command-line exports. Saved Off and Guided settings are preserved. Conservative estimates clipped channels from a surviving channel and the conversion white balance. Guided uses ratios from intact nearby pixels out to 32 pixels, falling back to the conservative estimate. Both preserve unmasked observations and the original clip mask. With either recovery mode, completely saturated pixels are treated as neutral reflections at the highest recorded WB-adjusted channel. This suppresses false color on specular highlights. True color, texture and peak brightness remain unknown. A colored emitter can appear white. These are estimates and can introduce color errors near edges. Use Compare and inspect at 100%. Rendered examples only simulate a highlight shoulder.
+- **Recovery** defaults to **Conservative** for new photos, conversion resets and command-line exports. **Off** uses the recorded samples. Conservative estimates flagged channels from white-balanced camera data and eases in near the sensor limit. **Guided** looks for several intact pixels with similar brightness and color in a 9 × 9 neighborhood. It uses Conservative when the match is weak or fewer than two channels survive.
+  - Both modes preserve unflagged channels and the original clipping mask. Press **J** to check the mask and inspect at 100%. Where every channel clips, Origin assumes a neutral reflection at the highest recorded white-balanced value. A colored light can appear white. True color, texture and peak brightness there remain unknown.
+  - Version 0.20.2 keeps the saved recovery mode. Existing Conservative and Guided edits can render differently in clipped areas. Lowering **Scene Tone → Exposure** makes false color and edge artifacts easier to see. Rendered examples only simulate a highlight shoulder.
 - **Waveform** opens by default and offers RGB, Luma and Parade in Scene or Display. RGB and Parade use the fixed Coral & blue + colors in both windows. Equal RGB density and Luma remain neutral. Click the two outward arrows beside **Low pass** or double-click the plot to open a separate live window. It starts centered at up to 70% of the available width and height, capped at 1040 × 680. Resize it freely. Escape closes it. **Low pass** starts enabled and filters the sampled image before interpolating scanlines and accumulating density. Switch it off to inspect fine extremes. The scope uses a shared Metal and CPU implementation. Set `ORIGIN_WAVEFORM_CPU=1` to force the CPU path. Scope processing never affects exports. Compare waveform levels only with matching input, grade and output transform.
 - **Vectorscope** has its own **Low pass** switch, enabled by default. It applies the same two-pass filter to the Scene or Display samples before plotting chroma. Switch it off to see fine color variation and noise. Magnification, the skin tone guide and the waveform filter are independent. Set `ORIGIN_SCOPES_CPU=1` to run histogram and vectorscope on the CPU.
 
@@ -264,6 +268,12 @@ Choose **Vectorscope → Skin** to check the photo against the skin-tone guide. 
 - The viewer keeps nearby hues in false color against a gray photo. The scope isolates them at their measured angles and distances. Very weak chroma fades out. Hair, wood and other objects of similar hue can also light up.
 - **Display** checks the selected output after the display transform and curves. **Scene** checks the scene scope signal before the display transform. **Low pass** filters only the scope. Gain changes its magnification. The viewer keeps fine detail at either setting.
 - Hold **Compare** to check the original with the same monitor. Click **Skin** again or press **Esc** to return. Choosing another scope or enabling clipping also exits. Monitoring starts off and leaves grades, saved edits, thumbnails and exports unchanged.
+
+## Nikon D3400 and D5600 test profiles
+
+The temporary D3400 and D5600 profiles borrow the Nikon D3500 matrices and LUTs for highlight recovery experiments. **Photo info** names the donor camera. RGB export records include `testProfileSource`. Color accuracy is unverified on both bodies. Each NEF supplies its own black and saturation levels and as-shot white balance. The DSC_9435 chart calibration applies only to the original D3500 files.
+
+Each copy has a separate [camera index entry](config/data/cameras/index.json), camera ID, revision and manifest checksum. Removing the two entries disables these profiles. Origin requires a matching installed package for each Nikon NEF. The D3400 capture and reference copies are inactive.
 
 ## D3500 processing and calibration
 
@@ -299,7 +309,7 @@ The **Nikon Z f** profile was checked with `can-1.NEF`. The companion `can-1.dng
 
 The installed **Olympus XZ-2** profile `def0517e8c649888` uses PC170023 / PC170024, Adaptive PCA 4/5/4 and the 4690 K Honeycomb capture spectrum assumption. See the [measurement notes](../ssf_works_v2/results/XZ-2/README.md). As with the Stylus 1, the absolute input scale remains provisional.
 
-The installed **Olympus Stylus 1** package includes 56 lights. The Session 4 ORF, Adobe Bayer DNG and DxO Linear DNG share the STYLUS1,1s identifier and open at 3968 × 2976. The DNG labels differ between 1 and 1s. Check the selected profile in Info. Origin keeps the Adobe file in its original sensor geometry and reports the unapplied rectilinear lens warp. The DxO file retains its baked geometry. These files use a provisional input scale of 2 pending a measured M13 calibration.
+The installed **Olympus Stylus 1** package includes 56 lights. The Session 4 ORF, Adobe Bayer DNG and DxO Linear DNG share the STYLUS1,1s identifier and open at 3968 × 2976. The DNG labels differ between 1 and 1s. Check the selected profile in **Photo info**. Origin keeps the Adobe file in its original sensor geometry and reports the unapplied rectilinear lens warp. The DxO file retains its baked geometry. These files use a provisional input scale of 2 pending a measured M13 calibration.
 
 ## Command line and verification
 
@@ -336,6 +346,8 @@ All three outputs matched the independent decoder, SSF Works and Trichromate ref
 CMake reads the adjacent Trichromate v2 checkout and its Python environment. Set `TRICHROMATE_ROOT` and `TRICHROMATE_PYTHON` to override those paths. The build packages the default Oklab looks as ordinary data files and compiles the OFX renderer into Origin. Use the [library updater](#updating-cameras-and-film-simulations) for subsequent look changes. The finished app needs neither Python nor an installed OFX plugin.
 
 For JPEG and ZIP use libjpeg-turbo with the TurboJPEG 3.1 ICC API and zlib. To enable JPEG XL on a fresh checkout, see [codec setup](research/preview/export.md#build). For AVIF, run `cmake/build-avif.sh` from a fresh checkout before configuring the app. It verifies and builds static libavif 1.4.0 and libaom 3.13.1 in `build/avif`. CMake also detects a system libavif via pkg-config. The standalone Mac build includes both encoders. Use `ORIGIN_EDR_OFF=1` to test the SDR proof on a Mac with EDR.
+
+To test the Nikon profiles, configure with `-DORIGIN_NIKON_DIR="$HOME/Documents/_profile_works/_test_pics"` and run `ctest -R nikon_samples` in the build directory. This checks the ND3400 and ND5600 folders with all three recovery modes.
 
 For the optional Canon integration test, set `-DORIGIN_CANON_DIR="$HOME/Documents/_profile_works/_test_pics"`. Run `ctest -R canon_pairs` in the build directory. It opens CR3 files from `CR5II` and `CR6II` and expects same-stem Linear DNGs in each `_ldng` subfolder. The test reads the photographs without saving edits.
 

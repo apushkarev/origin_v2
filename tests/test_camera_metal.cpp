@@ -73,6 +73,7 @@ void sensorCases() {
         raw.limit={15500,14900,16000,15200};raw.black={310,456,510,392};
         raw.normalizer=15083;
         raw.channels={1,2,0,1};
+        if(!linear)raw.clipStart={.93,.93,.93};
         for(int y=0;y<52;y++)for(int x=0;x<68;x++) {
             quint8 mask=0;
             for(int c=0;c<(linear?3:1);c++) {
