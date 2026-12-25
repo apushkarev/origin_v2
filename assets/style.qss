@@ -19,7 +19,7 @@ QPushButton[autoCurve=true]:checked:disabled { background: #323237; border-color
 QPushButton#skinMonitor, QPushButton#lowPass, QPushButton#vectorLowPass { font-size: 11px; padding: 0 5px; }
 QPushButton#legacyTone { color: #f3be73; font-size: 11px; }
 QLabel#displayPath, QLabel#inputTypes { color: #aeb0b8; }
-QLabel#capture { color: #bfc2c9; font-size: 11px; }
+QLabel#publishPixels, QLabel#capture { color: #bfc2c9; font-size: 11px; }
 QLabel#notification { color: #f3be73; font-size: 12px; }
 QLabel#rawStatus { color: #f3be73; font-size: 11px; }
 QLabel#count { font-family: "Menlo", monospace; font-size: 10px; color: #a0a2ab; }
@@ -42,7 +42,7 @@ QPushButton[segment=true] { padding: 0 6px; color: #afb1b9; border-radius: 3px; 
 QPushButton[segment=true]:checked { background: #3a3c41; color: #f4f4f6; }
 QPushButton#scopeDomain0, QPushButton#scopeDomain1 { font-size: 11px; padding: 0 3px; }
 QPushButton#scope0:checked, QPushButton#scope1:checked, QPushButton#scope2:checked { color: #f3be73; }
-QPushButton[tab=true] { border: none; border-radius: 0; padding: 0 4px; border-bottom: 2px solid transparent; }
+QPushButton[tab=true] { border: none; border-radius: 0; padding: 0 3px; border-bottom: 2px solid transparent; }
 QPushButton[tab=true]:checked { color: #f3be73; background: transparent; border-bottom: 2px solid #f3be73; }
 QPushButton[sectionTitle=true] { text-align: left; padding: 0; font-size: 11px; letter-spacing: 0.75px; font-weight: 600; color: #bfc1c9; background: transparent; }
 QPushButton[label=true] { text-align: left; padding: 0; color: #e6e7ea; }

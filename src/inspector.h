@@ -10,11 +10,16 @@ public:
     void source(const Edit &defaults,bool raw);
     void inspect(QString text);
     void setPicking(bool active);
+    int publishEdge() const;
+    void setPublishEdge(int edge);
+    void setPublishDimensions(QSize size);
     void stopSkinMonitor() {scopes->stopSkinMonitor();}
     void display(const Frame &frame, int target);
     const Frame &displayedFrame() const {return frame;}
     void describe(QString html);
 signals:
+    void publishChanged(bool active);
+    void publishSizeChanged(int edge);
     void edited(Edit value);
     void pickRequested(bool enabled);
     void skinChanged(SkinView mode);
@@ -37,7 +42,8 @@ private:
     QWidget *filmMaster();
     void simulation();
     Scopes *scopes;
-    QComboBox *family,*recovery;
+    QComboBox *family,*recovery,*publishSize;
+    QLabel *publishPixels;
     Segments *wbMode;
     bool picking=false;
     void refreshWhiteBalance();

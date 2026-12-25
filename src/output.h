@@ -13,6 +13,9 @@ enum class FileFormat { Tiff, Jpeg, Jxl, Dng, Png, Recipe, Avif };
 struct ExportOptions {
     FileFormat format=FileFormat::Tiff;
     bool gpu=true;
+    static constexpr int fitEdges[]{1920,2560,3840};
+    int longEdge=0; // zero keeps the original dimensions
+    QSize fittedSize(QSize source) const;
     int tiffBits=16;
     bool tiffAces=false;
     bool zip=true;

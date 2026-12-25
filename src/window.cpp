@@ -1,4 +1,5 @@
 #include "window.h"
+#include "publish.h"
 #include "hdr_kernel.h"
 #include "exportdialog.h"
 #include "edits.h"
@@ -28,32 +29,43 @@ QString fileJob(QWidget *parent,const QString &label,std::function<void()> task,
                 std::atomic_int *completed=nullptr,int total=0) {
     QProgressDialog progress(label,QString(),0,0,parent);
     progress.setCancelButton(nullptr);
-    progress.setWindowModality(Qt::ApplicationModal);
+    // The nested loop already excludes user input. Starting an AppKit modal
+    // session while the file sheet is dismissing can strand the next Open.
+    if(qobject_cast<QMainWindow *>(parent)) {
+        progress.setWindowFlag(Qt::WindowDoesNotAcceptFocus);
+        progress.setAttribute(Qt::WA_ShowWithoutActivating);
+    } else progress.setWindowModality(Qt::ApplicationModal);
     progress.setMinimumDuration(300);
     if(completed && total>1)progress.setRange(0,total);
     progress.setAutoClose(false);
     progress.setAutoReset(false);
     progress.setValue(0);
-    QTimer poll;
-    if(completed && total>1) {
-        auto update=[&progress,completed,total,label]{
-            const int done=completed->load();
-            progress.setLabelText(label+QString("   %1 of %2").arg(done).arg(total));
-            progress.setValue(done);
-        };
-        update();
-        QObject::connect(&poll,&QTimer::timeout,&progress,update);
-        poll.start(75);
-    }
     QEventLoop loop;
     QFutureWatcher<QString> done;
     QObject::connect(&done,&QFutureWatcher<QString>::finished,&loop,&QEventLoop::quit);
-    done.setFuture(QtConcurrent::run([task=std::move(task)]{
+    const auto result=QtConcurrent::run([task=std::move(task)]{
         try {task();return QString();}
         catch(const std::exception &ex) {return QString::fromUtf8(ex.what());}
-    }));
-    loop.exec(QEventLoop::ExcludeUserInputEvents);
-    return done.result();
+    });
+    done.setFuture(result);
+    // Native dialog callbacks may defer posted events, including the watcher
+    // notification. Timers still run, so also check the actual future.
+    QTimer poll;
+    int previous=-1;
+    QObject::connect(&poll,&QTimer::timeout,&loop,[&]{
+        if(result.isFinished()) {loop.quit();return;}
+        if(!completed || total<=1)return;
+        const int count=completed->load();
+        if(count==previous)return;
+        previous=count;
+        progress.setLabelText(label+QString("   %1 of %2").arg(count).arg(total));
+        progress.setValue(count);
+    });
+    poll.start(75);
+    if(!result.isFinished())loop.exec(QEventLoop::ExcludeUserInputEvents);
+    poll.stop();
+    progress.hide();
+    return result.result();
 }
 QWidget *divider() {
     auto *line=panel("divider");line->setFixedSize(1,16);return line;
@@ -255,6 +267,27 @@ Window::Window(bool gallery) {
     setCentralWidget(base);
     setMinimumSize(940,630);
     resize(QSize(1440,950).boundedTo(screen()->availableGeometry().size()-QSize(20,50)));
+    const int edge=ExportDialog::lastUsed(target).longEdge;
+    inspector->setPublishEdge(edge?edge:2560);
+    connect(inspector,&Inspector::publishChanged,this,[this](bool active){
+        if(active==publishing)return;
+        publishing=active;
+        if(index<0)return;
+        if(active) {
+            editZoom=view->fit()?0:view->pixelScale();
+            pendingFit=inspector->publishEdge();
+            pick(false);
+        }
+        configureViewer();
+        view->zoom(active?1:editZoom);
+        requestRender();
+    });
+    connect(inspector,&Inspector::publishSizeChanged,this,[this](int edge){
+        pendingFit=edge;
+        if(!publishing || index<0)return;
+        configureViewer();
+        requestRender();
+    });
     connect(inspector,&Inspector::edited,this,&Window::edit);
     connect(inspector,&Inspector::pickRequested,this,&Window::pick);
     connect(clip,&QPushButton::toggled,this,[this](bool on){
@@ -268,7 +301,7 @@ Window::Window(bool gallery) {
             clip->setChecked(false);
         } else {
             // The unmarked pixels are always available, even at 100% zoom.
-            for(auto *f:{&original,&preview}) {
+            for(auto *f:{&original,&preview,&publishBefore}) {
                 f->monitor=SkinView::Off;
                 f->skin={};f->detail.skin={};
             }
@@ -300,6 +333,7 @@ Window::Window(bool gallery) {
             return;
         }
         if(!next.edited.error.isEmpty()) {
+            publishCache.reset();
             status->setText("Development failed");
             QMessageBox::warning(this,"Development failed",next.edited.error);return;
         }
@@ -309,14 +343,15 @@ Window::Window(bool gallery) {
             p.thumbRequest=0;p.refreshOffscreen=false;
         }
         preview=std::move(next.edited);
-        if(!next.reference.pixels.isNull())original=std::move(next.reference);
+        if(publishing)publishBefore=std::move(next.reference);
+        else if(!next.reference.pixels.isNull())original=std::move(next.reference);
         finishPreview();
     });
     // Finder sends one QFileOpenEvent per file, including to a running app.
     openBatch.setSingleShot(true);
     openBatch.setInterval(80);
     connect(&openBatch,&QTimer::timeout,this,[this]{
-        if(importing || QApplication::activeModalWidget()) {openBatch.start();return;}
+        if(importing || choosingFiles || QApplication::activeModalWidget()) {openBatch.start();return;}
         const auto files=std::exchange(finderFiles,{});
         openFiles(files);
     });
@@ -456,6 +491,7 @@ QWidget *Window::header() {
             // Regrade through the normal worker. Changing the target inside
             // Export must not open another modal dialog or reload the RAW.
             original={};preview={};previewEdit.reset();
+            publishCache.reset();publishBefore={};
             requestRender();
         } else if(index>=0)select(index,true);
         QSettings().setValue("outputSpace",output->currentText());
@@ -538,16 +574,16 @@ QWidget *Window::viewer() {
     connect(view,&ImageView::zoomChanged,this,[this]{
         fit->setChecked(view->fit());
         actual->setChecked(!view->fit() && qFuzzyCompare(view->pixelScale(),1.));
-        if(index>=0 && photos[index].raw && !preview.pixels.isNull())requestRender();
+        if(!publishing && index>=0 && photos[index].raw && !preview.pixels.isNull())requestRender();
     });
     viewportTimer.setSingleShot(true);
     viewportTimer.setInterval(24);
     connect(view,&ImageView::viewportChanged,this,[this]{
-        if(index>=0 && photos[index].raw && !original.pixels.isNull() && !viewportTimer.isActive())
+        if(!publishing && index>=0 && photos[index].raw && !original.pixels.isNull() && !viewportTimer.isActive())
             viewportTimer.start();
     });
     connect(&viewportTimer,&QTimer::timeout,this,[this]{
-        if(index<0 || !photos[index].raw)return;
+        if(publishing || index<0 || !photos[index].raw)return;
         // Let an in-flight strip land during a long drag. The next request
         // will reuse its overlap and read the latest pointer position.
         if(rendering) {viewportTimer.start();return;}
@@ -808,17 +844,17 @@ void Window::select(int n,bool preserve) {
     inspector->source(p.raw?p.raw->defaults(data):data.defaults,bool(p.raw));
     framing->setVisible(p.raw && p.raw->linear);
     framing->setCurrentIndex(int(p.framing));
-    view->setNativeSize(p.raw?p.size:QSize());
-    clip->setToolTip(!p.raw?"Display clipping (J)":p.raw->linear?
-        "J · File clipping    Shift+J · Display clipping":"J · Sensor clipping    Shift+J · Display clipping");
+    configureViewer();
     setWindowTitle(p.raw?"Origin 2  ·  "+p.name+"  ·  "+p.edit.camera:"Origin 2  ·  Preview");
     updateSelection();
     QTimer::singleShot(0,this,[this]{strip->ensureWidgetVisible(photos[index].thumb,5,0);});
     pick(false);
     mouseHeld=keyHeld=grouping=grouped=false;
     original=p.raw?p.initial:origin::render(input,data,data.defaults,target,true);
-    preview={};previewEdit.reset();
-    if(jump || reframed)view->zoom(0);
+    if(jump || reframed) {
+        editZoom=0;
+        view->zoom(publishing?1:0);
+    }
     present();
     sync();
 }
@@ -921,10 +957,33 @@ void Window::inspect(QPoint pos) {
         .arg(clipped?(r.linear?"Clipped input channel":"Clipped sensor contributor"):"Before WB and exposure"));
 }
 
+// Publish owns a complete output raster. The standard view instead requests
+// visible sensor tiles when the user pans or zooms.
+void Window::configureViewer() {
+    viewportTimer.stop();
+    renderDrag=0;
+    publishCache.reset();
+    publishBefore={};
+    preview={};
+    previewEdit.reset();
+    const auto &p=photos[index];
+    QSize size=p.raw?p.size:QSize();
+    if(publishing) {
+        ExportOptions o;
+        o.longEdge=inspector->publishEdge();
+        size=o.fittedSize(p.raw?p.size:input.size());
+        inspector->setPublishDimensions(size);
+    }
+    view->setNativeSize(size);
+    compare->setToolTip(publishing?"Hold to see the unsharpened resize (Y)":"Hold to see the original (Y)");
+    clip->setToolTip(publishing || !p.raw?"Display clipping (J)":p.raw->linear?
+        "J · File clipping    Shift+J · Display clipping":"J · Sensor clipping    Shift+J · Display clipping");
+}
+
 void Window::finishPreview() {
     auto &p=photos[index];
     previewEdit=p.edit;
-    if(p.raw) {
+    if(p.raw && !publishing) {
         if(p.initialTarget!=target) {
             p.initial=original;
             p.initial.monitor=SkinView::Off;p.initial.skin={};
@@ -940,8 +999,39 @@ void Window::finishPreview() {
 }
 
 bool Window::matchesView(const Frame &f) const {
+    if(publishing)return f.monitor==skinView && !f.pixels.isNull();
     return f.monitor==skinView && (!photos[index].raw ||
         (f.pixels.size()==view->fitPixels() && f.viewport==view->visiblePixels()));
+}
+
+void Window::renderPublish() {
+    const auto &photo=photos[index];
+    auto grade=photo.edit;
+    data.resetGrade(grade,"publish");
+    // Source, crop, output space and size changes invalidate the cache in
+    // configureViewer or the output handler. Only upstream edits matter here.
+    if(!publishCache || publishCache->grade!=grade) {
+        publishCache=std::make_shared<PublishSource>();
+        publishCache->grade=grade;
+        publishBefore={};
+        status->setText("Preparing Publish preview…");
+    }
+    watcher.setFuture(QtConcurrent::run([base=publishCache,raw=photo.raw,catalog=data,source=input,
+                                        settings=photo.edit,space=target,edge=inspector->publishEdge(),
+                                        monitor=skinView,before=publishBefore]{
+        RenderResult result;
+        try {
+            if(base->signal.empty()) {
+                if(raw)raw->preparePublish(*base,catalog,space,edge);
+                else base->fromGallery(origin::render(source,catalog,base->grade,space),space,
+                                       !qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU"));
+            }
+            result.reference=before.pixels.isNull() || before.monitor!=monitor?
+                base->preview(settings,monitor,true):before;
+            result.edited=base->params(settings).global?base->preview(settings,monitor):result.reference;
+        } catch(const std::exception &ex) {result.edited.error=QString::fromUtf8(ex.what());}
+        return result;
+    }));
 }
 
 void Window::requestRender() {
@@ -951,10 +1041,11 @@ void Window::requestRender() {
     const auto &p=photos[index];
     const bool same=previewEdit && p.edit==*previewEdit;
     if(same && matchesView(preview)) {finishPreview();return;}
-    const auto fitSize=view->fitPixels();
-    const auto visible=view->visiblePixels();
     rendering=true;
     renderDrag=grouping?dragSerial:0;
+    if(publishing) {renderPublish();return;}
+    const auto fitSize=view->fitPixels();
+    const auto visible=view->visiblePixels();
     // Each worker owns an immutable snapshot of its inputs.
     if(p.raw) {
         if(!visible.area.isEmpty() && visible.raster!=preview.viewport.raster)status->setText("Developing visible area…");
@@ -990,8 +1081,9 @@ void Window::requestRender() {
 
 void Window::present(const Frame &edited) {
     bool held=mouseHeld||keyHeld;
-    compare->setText(held?"Original":"Compare");
-    const auto &frame=held || edited.pixels.isNull()?original:edited;
+    compare->setText(held?(publishing?"Before":"Original"):"Compare");
+    const auto &reference=publishing && !publishBefore.pixels.isNull()?publishBefore:original;
+    const auto &frame=held || edited.pixels.isNull()?reference:edited;
     status->clear();
     if(clip->isChecked())status->setText(displayClip || frame.sensorMask.isNull()?"Display clipping":
         QString(photos[index].raw->linear?"File · %1 clipped":"Sensor · %1 clipped").arg(photos[index].raw->clipped));
@@ -1016,6 +1108,7 @@ void Window::present(const Frame &edited) {
 }
 
 void Window::pick(bool active) {
+    if(publishing && active)return;
     view->setPicking(active);
     hand->setChecked(!active);inspector->setPicking(active);
 }
@@ -1117,9 +1210,11 @@ void Window::keyPressEvent(QKeyEvent *e) {
 }
 
 void Window::chooseFiles() {
+    if(importing || choosingFiles)return;
 #ifdef Q_OS_MACOS
     if(QGuiApplication::platformName()=="cocoa") {chooseNativeFiles();return;}
 #endif
+    QScopedValueRollback guard(choosingFiles,true);
     QFileDialog dialog(this,"Open RAW photos or a folder");
     dialog.setOption(QFileDialog::DontUseNativeDialog);
     dialog.setFileMode(QFileDialog::ExistingFiles);
@@ -1149,7 +1244,7 @@ void Window::dropEvent(QDropEvent *event) {
     }
 }
 void Window::restoreFolder() {
-    if(importing || !finderFiles.isEmpty())return;
+    if(importing || choosingFiles || !finderFiles.isEmpty())return;
     auto last=QSettings().value("lastFolder").toString();
     if(!last.isEmpty() && QFileInfo(last).isDir())loadDirectory(last,true);
 }
@@ -1354,6 +1449,13 @@ void saveExample(const QString &source,const QString &name,const Edit &edit,cons
     if(image.isNull())fail(reader.errorString());
     image.setColorSpace(targetSpace(target));
     auto result=render(image,catalog,edit,target);
+    if(options.longEdge) {
+        PublishSource base;
+        base.fromGallery(result,target,options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU"));
+        record["publishApplied"]=base.params(edit).global>0;
+        record["longEdge"]=options.longEdge;
+        result=base.preview(edit,SkinView::Off);
+    }
     if(catalog.effective(edit).autoCurve!=AutoCurve::Off)record["autoLevels"]=result.levels.json();
     QSaveFile out(file);
     if(!out.open(QIODevice::WriteOnly) || !result.pixels.save(&out,"PNG") || !out.commit())
@@ -1455,7 +1557,18 @@ void Window::exportDialog() {
     const bool batch=selected.size()>1;
     const bool raw=std::all_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].rawFile;});
     if(!raw && target==hdr::Target)output->setCurrentIndex(1);
-    auto *dialog=new ExportDialog(this,selected.size(),raw,target,ExportDialog::lastUsed(target));
+    auto options=ExportDialog::lastUsed(target);
+    if(publishing)options.longEdge=inspector->publishEdge();
+    else if(pendingFit>=0)options.longEdge=pendingFit;
+    auto *dialog=new ExportDialog(this,selected.size(),raw,target,options);
+    const int previousEdge=inspector->publishEdge(),previousFit=pendingFit;
+    connect(dialog,&ExportDialog::fitChanged,this,[this](int edge){
+        if(edge)inspector->setPublishEdge(edge);
+    });
+    connect(dialog,&QDialog::rejected,this,[this,previousEdge,previousFit]{
+        inspector->setPublishEdge(previousEdge);
+        pendingFit=previousFit;
+    });
     connect(dialog,&ExportDialog::spaceChanged,output,&QComboBox::setCurrentIndex);
     connect(dialog->save,&QPushButton::clicked,dialog,[this,dialog,batch]{
         const auto o=dialog->options();
@@ -1480,6 +1593,7 @@ void Window::exportDialog() {
         const auto error=exportSelection(dest,o,target,dialog);
         if(!error.isEmpty())QMessageBox::warning(dialog,"Export failed",error);
         else {
+            if(o.format!=FileFormat::Recipe)pendingFit=-1;
             ExportDialog::remember(o,batch?dest:QFileInfo(dest).absolutePath(),target);
             notifyUser(batch?QString("Exported %1 photos to %2").arg(selected.size()).arg(QDir(dest).dirName()):
                              "Exported "+QFileInfo(dest).fileName());

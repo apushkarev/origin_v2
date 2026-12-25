@@ -91,14 +91,15 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
         check(catalog.stocks.contains(film.stock) && catalog.papers.contains(film.paper) &&
               film.mode>=0 && film.mode<=2);
     }
-    for(const auto &id:gradingSections+filmSections) {
+    for(const auto &id:switchableSections) {
         const auto on=obj.value(id+"On");
         check(on.isUndefined() || on.isBool());
         if(!on.toBool(true))next.bypassed.insert(id);
     }
     // Earlier edits have only the shared CAT. Keep its values there and
     // start the new film-only stage neutral, even when reusing an edit.
-    for(const auto &key:catalog.sections.value("preCat"))next.values[key]=catalog.defaults.values[key];
+    for(const auto &key:catalog.sections.value("preCat")+catalog.sections.value("publish"))
+        next.values[key]=catalog.defaults.values[key];
     // 0.15–0.16 had a separate Presentation switch. A disabled section
     // used the stock Shaper strength, independent of Look preset.
     if(obj.value("presentationOn")==false)

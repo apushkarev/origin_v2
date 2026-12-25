@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.18.0 LANGUAGES CXX)
+project(Origin VERSION 0.20.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,8 @@ include(CTest)
 include(cmake/LibRaw.cmake)
 
 add_library(origin_ui STATIC
+    src/fit.cpp src/fit.h src/fit_kernel.h
+    src/publish.h src/publish_kernel.h
     src/output.cpp src/output.h src/edits.cpp src/edits.h src/autocurve.cpp src/autocurve.h
     src/scene.cpp src/scene.h src/localtone.cpp src/localtone.h
     src/display.cpp src/display.h src/drt_kernel.h src/preview.h src/raw.cpp src/raw.h src/develop.cpp
@@ -30,7 +32,7 @@ if(APPLE)
     set_property(TARGET origin_ui PROPERTY OBJCXX_STANDARD 20)
     target_link_libraries(origin_ui PRIVATE "-framework Metal" "-framework Foundation" "-framework AppKit" "-framework QuartzCore" "-framework CoreGraphics")
     qt_add_resources(origin_ui shaders PREFIX "/" BASE . FILES src/hdr_kernel.h src/monitor.metal src/wave_kernel.h src/skin_kernel.h)
-    qt_add_resources(origin_ui preview_shaders PREFIX "/" BASE . FILES src/film_kernel.h src/curve_kernel.h src/preview_kernel.h src/drt_kernel.h src/camera_kernel.h
+    qt_add_resources(origin_ui preview_shaders PREFIX "/" BASE . FILES src/film_kernel.h src/curve_kernel.h src/preview_kernel.h src/fit_kernel.h src/publish_kernel.h src/drt_kernel.h src/camera_kernel.h
         src/spatial_kernel.h src/sensor_kernel.h src/analysis_kernel.h src/scope_kernel.h)
 endif()
 file(GLOB samples CONFIGURE_DEPENDS assets/previews/*.jpg)

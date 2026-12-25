@@ -5,6 +5,8 @@
 #include "film.h"
 #include "edits.h"
 #include "display.h"
+#include "fit.h"
+#include "publish.h"
 #include "hdr_kernel.h"
 #include <QColorSpace>
 #include <QJsonDocument>
@@ -805,24 +807,176 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
     frame.viewport=view;
 }
 
-// Use full-width strips in native coordinates. Both processors use the same
-// border support and EQ phase as a 100% view, independent of its position.
+void PublishSource::allocate(QSize extent,int space,bool metal) {
+    size=extent;
+    target=space;
+    const size_t count=size_t(size.width())*size.height();
+    gpu.reset();
+#ifdef Q_OS_MACOS
+    if(metal) {
+        auto shared=cameraInput(count);
+        if(shared.buffer) {
+            gpu=shared.buffer;
+            signal=shared.pixels;
+            return;
+        }
+    }
+#endif
+    storage.resize(count);
+    signal=storage;
+}
+
+void PublishSource::fromGallery(const Frame &frame,int space,bool metal) {
+    // Gallery examples are already smaller than the smallest Fit preset.
+    allocate(frame.pixels.size(),space,metal);
+    accelerated=bool(gpu);
+    scene=frame;
+    auto samples=frame.scopeValues();
+    if(samples.size()!=signal.size())fail("Missing image samples for Publish.");
+    for(size_t i=0;i<signal.size();++i) {
+        const auto &v=samples[i].display;
+        signal[i]=ScenePixel({v[0],v[1],v[2]});
+    }
+}
+
+PublishParams PublishSource::params(const Edit &edit) const {
+    auto strength=[&](const char *id,int initial=100) {
+        return float(std::clamp(edit.values.value(id,initial),0.,100.)*.01);
+    };
+    PublishParams p{size.width(),size.height(),target,0,step,0,strength("pubHigh"),strength("pubLight"),
+                    strength("pubDark"),strength("pubTexture"),strength("pubGlobal",50)};
+    if(edit.bypassed.contains("publish") || !(p.high || p.light || p.dark || p.texture))p.global=0;
+    return p;
+}
+
+namespace {
+template<class Write> void publishCpu(const ScenePixel *src,PublishParams p,Write write) {
+    std::vector<float> mask;
+    if(p.global) {
+        mask.resize(size_t(p.width)*p.height);
+        rows(p.height,[&](int y){
+            for(int x=0;x<p.width;++x)mask[y*p.width+x]=pubEdge(src,p,x,y);
+        });
+    }
+    rows(p.height,[&](int y){
+        for(int x=0;x<p.width;++x)write(x,y,pubSharpen(src,mask.data(),p,x,y));
+    });
+}
+}
+
+bool PublishSource::pack(const Edit &edit,int bits,QByteArray &dest) const {
+    auto p=params(edit);
+    p.bits=bits;
+#ifdef Q_OS_MACOS
+    if(accelerated)return publishMetal(*this,p,nullptr,&dest);
+#endif
+    auto *out=reinterpret_cast<uchar *>(dest.data());
+    publishCpu(signal.data(),p,[&](int x,int y,Vec rgb){
+        if(target==hdr::Target)rgb=rgb*hdr::peakCode();
+        for(int c=0;c<3;++c) {
+            int k=3*(y*p.width+x)+c;
+            auto value=qRound(std::clamp(rgb[c],0.,1.)*((1<<bits)-1));
+            if(bits>8)qToLittleEndian<quint16>(value,out+2*k);
+            else out[k]=uchar(value);
+        }
+    });
+    return true;
+}
+
+Frame PublishSource::preview(const Edit &edit,SkinView monitor,bool before) const {
+    auto p=params(edit);
+    if(before)p.global=0;
+    p.monitor=int(monitor);
+    Frame frame;
+    frame.sampleColumns=(p.width+step-1)/step;
+    frame.monitor=monitor;
+    frame.levels=scene.levels;
+    frame.extensionFraction=scene.extensionFraction;
+    auto trace=scene.scopeValues();
+    if(trace.size()!=size_t(frame.sampleColumns)*((p.height+step-1)/step))fail("Invalid Publish scope dimensions.");
+    frame.pixels=QImage(size,QImage::Format_ARGB32);
+    if(frame.pixels.isNull())fail("Could not allocate the Publish preview.");
+    frame.pixels.setColorSpace(targetSpace(target));
+    allocateEDR(frame,target);
+    if(monitor!=SkinView::Off) {
+        frame.skin=QImage(size,QImage::Format_RGB32);
+        if(frame.skin.isNull())fail("Could not allocate the skin preview.");
+    }
+#ifdef Q_OS_MACOS
+    frame.metal=accelerated && publishMetal(*this,p,&frame,nullptr);
+#endif
+    if(!frame.metal) {
+        frame.samples=QVector<Sample>(trace.begin(),trace.end());
+        auto *samples=frame.samples.data();
+        auto *pixels=reinterpret_cast<QRgb *>(frame.pixels.bits());
+        auto *edr=reinterpret_cast<qfloat16 *>(frame.edr.bits());
+        auto *skin=reinterpret_cast<QRgb *>(frame.skin.bits());
+        const auto weights=target?Vec{.22897,.69174,.07929}:Vec{.2126,.7152,.0722};
+        publishCpu(signal.data(),p,[&](int x,int y,Vec rgb){
+            const int i=y*p.width+x,j=(y/step)*frame.sampleColumns+x/step;
+            float luma=weights.dot(rgb);
+            const auto proof=edr?writeEDR(edr+4*i,rgb,&luma):rgb;
+            pixels[i]=qRgb(qRound(255*proof.x),qRound(255*proof.y),qRound(255*proof.z));
+            if(skin) {
+                const auto &s=trace[j].scene;
+                const auto v=monitor==SkinView::Scene?Vec{s[0],s[1],s[2]}:rgb;
+                skin[i]=skinPixel(v.x,v.y,v.z,skinY(rgb.x,rgb.y,rgb.z),monitor==SkinView::Scene);
+            }
+            if(x%step==0 && y%step==0) {
+                samples[j].x=(x+.5f)/p.width;
+                samples[j].display={float(rgb.x),float(rgb.y),float(rgb.z),luma};
+            }
+        });
+    }
+    frame.screen=forCanvas(frame.pixels);
+    return frame;
+}
+
+void RawPhoto::preparePublish(PublishSource &base,const Catalog &catalog,int target,int edge) const {
+    ExportOptions o;
+    o.longEdge=edge;
+    o.gpu=!qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU");
+    developOutput({},base.grade,catalog,target,o,&base);
+    // Scene scopes describe the grade upstream of output sharpening. Keep
+    // their regular low-resolution sample grid, independent of zoom.
+    int w=base.size.width(),h=base.size.height();
+    base.step=std::max({1,(w+1799)/1800,(h+749)/750});
+    QSize grid((w+base.step-1)/base.step,(h+base.step-1)/base.step);
+    base.scene=renderFit(base.grade,catalog,target,grid,base.accelerated?RenderMode::Preview:RenderMode::Reference);
+}
+
 QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const Catalog &catalog,
                                   int target,const ExportOptions &options) const {
-    options.validate(target);
+    return developOutput(dest,stored,catalog,target,options,nullptr);
+}
+
+// Use full-width strips in native coordinates. Both processors use the same
+// border support and EQ phase as a 100% view, independent of its position.
+QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const Catalog &catalog,
+                                    int target,const ExportOptions &options,PublishSource *preview) const {
+    // A floating preview doesn't need an encoder, even on HDR displays.
+    options.validate(preview?0:target);
     const auto edit=catalog.effective(stored);
-    if(QFileInfo(dest)==QFileInfo(path) || QFileInfo(dest).isSymLink())
+    if(!preview && (QFileInfo(dest)==QFileInfo(path) || QFileInfo(dest).isSymLink()))
         fail("Choose a different path to protect the source.");
     const bool xyz=options.format==FileFormat::Dng;
     const bool aces=options.acesCct();
     const bool recipe=options.format==FileFormat::Recipe;
     if(xyz && QFileInfo::exists(dest))fail("Choose a new DNG filename to protect existing RAW files.");
-    if(!recipe && !xyz)checkExportRecord(dest);
+    if(!preview && !recipe && !xyz)checkExportRecord(dest);
     const int w=size().width(),h=size().height(),bits=options.bits();
-    const qsizetype n=qsizetype(w)*h;
-    if(n<=0 || n>std::numeric_limits<int>::max())fail("Image dimensions exceed the export limit.");
+    if(w<=0 || h<=0 || qint64(w)*h>std::numeric_limits<int>::max())fail("Image dimensions exceed the export limit.");
+    const QSize destSize=options.fittedSize(size());
+    const int dw=destSize.width(),dh=destSize.height();
+    const qsizetype n=qsizetype(dw)*dh;
+    std::optional<FitPlan> fit;
+    if(destSize!=size())fit.emplace(size(),destSize);
     auto report=metadata(edit);
-    report["width"]=w;report["height"]=h;
+    report["width"]=dw;report["height"]=dh;
+    if(fit) {
+        report["nativeWidth"]=w;report["nativeHeight"]=h;
+        report["longEdge"]=options.longEdge;report["resampling"]="Bicubic Smoother";
+    }
     report["source"]=QFileInfo(path).fileName();
     report["framing"]=int(framing);
     const bool pq=target==hdr::Target && !xyz && !aces;
@@ -836,7 +990,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     }
     const CameraTransform convert(*this,edit,catalog,xyz);
     Output output(edit,catalog,target);
-    bool gpu=options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU");
+    bool gpu=options.gpu && (preview || !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU"));
 #ifndef Q_OS_MACOS
     gpu=false;
 #endif
@@ -856,7 +1010,16 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
         return settings;
     }
     std::vector<ScenePixel> linear(xyz?n:0);
-    QByteArray pixels(xyz?0:n*3*options.channelBytes(),Qt::Uninitialized);
+    PublishSource forFile;
+    PublishSource *publish=preview;
+    if(options.longEdge && !xyz && !aces) {
+        report["longEdge"]=options.longEdge;
+        bool enabled=forFile.params(stored).global>0;
+        report["publishApplied"]=enabled;
+        if(!preview && enabled)publish=&forFile;
+    }
+    if(publish)publish->allocate(destSize,target,gpu);
+    QByteArray pixels(xyz || preview?0:n*3*options.channelBytes(),Qt::Uninitialized);
     const int length=std::max(w,h);
     std::optional<FilmPass> film;
     if(!xyz && edit.film.enabled)film.emplace(FilmKey(edit));
@@ -864,28 +1027,33 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     const bool spatial=!xyz && grade.spatial();
     const int stride=spatial?grade.equalizer.alignment(length):1;
     const int pad=spatial?std::max(grade.localTone.padding(length),3*(stride-1)):0;
-    const int batch=std::max(512,2*pad);
+    const int batch=std::max(1,int(qint64(std::max(512,2*pad))*dh/h));
     double extended=0;
     qint64 outOfRange=0;
     auto renderStrips=[&](bool metal) {
         extended=0;
         outOfRange=0;
-        for(int top=0;top<h;top+=batch) {
-            const int rowsOut=std::min(batch,h-top);
-            const int y0=std::max(0,top-pad)/stride*stride;
-            const QRect area(0,y0,w,std::min(h,top+rowsOut+pad)-y0);
-            const QRect part(0,top-y0,w,rowsOut);
+        for(int destTop=0;destTop<dh;destTop+=batch) {
+            const int count=std::min(batch,dh-destTop);
+            const auto band=fit?fit->band(destTop,count,xyz):FitBand{destTop,count,destTop,count,dw,xyz};
+            // Filter support may cross a strip boundary. Include those rows
+            // before adding spatial padding, but count each sensor row once.
+            const int top=int(qint64(destTop)*h/dh);
+            const int rowsOut=int(qint64(destTop+count)*h/dh)-top;
+            const int y0=std::max(0,band.sourceTop-pad)/stride*stride;
+            const QRect area(0,y0,w,std::min(h,band.sourceTop+band.sourceRows+pad)-y0);
+            const QRect part(0,band.sourceTop-y0,w,band.sourceRows);
             const InputKey key{edit.lamp,convert.wb,edit.values["place"],edit.values["rawTint"],
                                size(),area,convert.recovery,metal};
             // Export strips do not evict the active preview. Protect the one
             // shared sensor upload against concurrent preview work.
             auto camera=[&]{
                 QMutexLocker guard(&cacheLock);
-                return SceneBuffer(*this,convert,key,nullptr,part.top(),rowsOut);
+                return SceneBuffer(*this,convert,key,nullptr,top-y0,rowsOut);
             }();
             if(metal && (!camera.metalCamera || !camera.metalSensor))return false;
             extended+=camera.extended*rowsOut;
-            if(xyz) {
+            if(xyz && !fit) {
                 std::copy(camera.clean.begin(),camera.clean.end(),linear.begin()+qsizetype(top)*w);
                 continue;
             }
@@ -893,38 +1061,79 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
             if(film)printed.emplace(camera,grade,*film,metal);
             const auto &strip=printed?*printed:camera;
             if(metal && film && (!strip.metalFilm || (spatial && !strip.metalSpatial)))return false;
-            auto *dst=reinterpret_cast<uchar *>(pixels.data())+qsizetype(top)*w*3*options.channelBytes();
+            auto *dst=publish?reinterpret_cast<uchar *>(publish->signal.data()+qsizetype(destTop)*dw):
+                xyz?reinterpret_cast<uchar *>(linear.data()+qsizetype(destTop)*dw):
+                reinterpret_cast<uchar *>(pixels.data())+qsizetype(destTop)*dw*3*options.channelBytes();
 #ifdef Q_OS_MACOS
             if(metal) {
-                auto gains=output.spatialGains(strip);
-                if(output.spatial() && !gains)return false;
+                auto gains=xyz?nullptr:output.spatialGains(strip);
+                if(!xyz && output.spatial() && !gains)return false;
                 PreviewPass pass{strip.clean,{},gains,w,part,edit,output.tone,output.postCat,
                                  output.levels,target,0,0,nullptr};
-                if(!exportMetal(strip.metal,pass,options,dst,outOfRange))return false;
+                if(!exportMetal(strip.metal,pass,options,dst,outOfRange,fit?&*fit:nullptr,band,publish!=nullptr))return false;
                 continue;
             }
 #endif
-            const auto gains=output.detail(strip);
+            const auto gains=xyz?std::vector<float>{}:output.detail(strip);
+            auto scene=[&](int x,int y) {
+                const int i=(part.top()+y)*w+x;
+                return output.scene(strip.clean[i],gains.empty()?1:gains[i]);
+            };
+            std::vector<ScenePixel> middle;
+            if(fit) {
+                middle.resize(size_t(band.sourceRows)*dw);
+                rows(band.sourceRows,[&](int y){
+                    std::vector<ScenePixel> light;
+                    const auto *input=strip.clean.data()+(part.top()+y)*w;
+                    if(!xyz) {
+                        light.resize(w);
+                        for(int x=0;x<w;++x) {
+                            const Vec v=scene(x,y);
+                            light[x]=ScenePixel(aces?v:linearLight(output.display(v),target));
+                        }
+                        input=light.data();
+                    }
+                    fit->horizontal(input,middle.data()+y*dw);
+                });
+            }
             std::atomic<int> clipped{0};
-            rows(rowsOut,[&](int y){
-                int count=0;
-                for(int x=0;x<w;++x) {
-                    const int i=(part.top()+y)*w+x;
-                    auto rgb=output.scene(strip.clean[i],gains.empty()?1:gains[i]);
+            rows(count,[&](int y){
+                if(xyz) {
+                    fit->vertical(middle.data(),linear.data()+(destTop+y)*dw,destTop+y,band.sourceTop);
+                    return;
+                }
+                std::vector<ScenePixel> reduced;
+                if(fit) {
+                    reduced.resize(dw);
+                    fit->vertical(middle.data(),reduced.data(),destTop+y,band.sourceTop);
+                }
+                int outside=0;
+                for(int x=0;x<dw;++x) {
+                    Vec rgb=fit?reduced[x].rgb():scene(x,y);
                     if(aces) {
                         rgb={acesCctEncode(rgb.x),acesCctEncode(rgb.y),acesCctEncode(rgb.z)};
-                        if(rgb.x<0 || rgb.y<0 || rgb.z<0 || rgb.x>1 || rgb.y>1 || rgb.z>1)++count;
-                    } else rgb=output.display(rgb);
+                        if(rgb.x<0 || rgb.y<0 || rgb.z<0 || rgb.x>1 || rgb.y>1 || rgb.z>1)++outside;
+                    } else if(fit)rgb=displaySignal(rgb,target,!publish);
+                    else rgb=output.display(rgb)*(pq && !publish?hdr::peakCode():1.f);
+                    if(publish) {
+                        publish->signal[(destTop+y)*dw+x]=ScenePixel(rgb);
+                        continue;
+                    }
                     for(int c=0;c<3;++c) {
-                        const qsizetype k=3*(qsizetype(y)*w+x)+c;
-                        const double value=std::clamp(rgb[c],0.,1.)*(pq?hdr::peakCode():1.f);
+                        const qsizetype k=3*(qsizetype(y)*dw+x)+c;
+                        const double value=std::clamp(rgb[c],0.,1.);
                         if(bits>8)qToLittleEndian<quint16>(qRound(value*((1<<bits)-1)),dst+2*k);
                         else dst[k]=uchar(qRound(value*255));
                     }
                 }
-                if(count)clipped.fetch_add(count,std::memory_order_relaxed);
+                if(outside)clipped.fetch_add(outside,std::memory_order_relaxed);
             });
             outOfRange+=clipped.load();
+        }
+        // All strips are ready before any neighborhood reads across them.
+        if(publish) {
+            publish->accelerated=metal;
+            if(!preview)return publish->pack(stored,bits,pixels);
         }
         return true;
     };
@@ -937,6 +1146,7 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
         }
         renderStrips(false);
     }
+    if(preview)return report;
     report["renderer"]=gpu?"Metal":"CPU";
     report["bits"]=bits;
     report["outputFormat"]=options.suffix().mid(1);
@@ -949,10 +1159,10 @@ QJsonObject RawPhoto::exportImage(const QString &dest,const Edit &stored,const C
     }
     if(xyz) {
         report["conversionOnly"]=true;
-        encodeDng(dest,size(),linear,report);
+        encodeDng(dest,destSize,linear,report);
     } else {
         report["settings"]=stored.json();
-        encodeRGB(dest,options,size(),target,pixels,report);
+        encodeRGB(dest,options,destSize,target,pixels,report);
         writeExportRecord(dest,report);
     }
     return report;

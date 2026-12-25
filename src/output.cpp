@@ -36,6 +36,12 @@ bool ExportOptions::hasAvif() {
     return false;
 #endif
 }
+QSize ExportOptions::fittedSize(QSize source) const {
+    const int longest=std::max(source.width(),source.height());
+    if(format==FileFormat::Recipe || longEdge<=0 || longest<=longEdge)return source;
+    auto fit=[&](int n){return std::max(1,int((qint64(n)*longEdge+longest/2)/longest));};
+    return {fit(source.width()),fit(source.height())};
+}
 int ExportOptions::bits() const {
     if(format==FileFormat::Avif)return 10;
     if(format==FileFormat::Jxl)return jxlBits;
@@ -67,6 +73,8 @@ QString ExportOptions::filter() const {
     fail("Unknown export format.");
 }
 void ExportOptions::validate(int target) const {
+    if(longEdge!=0 && longEdge!=1920 && longEdge!=2560 && longEdge!=3840)
+        fail("Choose Original, 1920, 2560 or 3840 px for the long edge.");
     if(target<0 || target>hdr::Target)fail("Unknown output color space.");
     if(target==hdr::Target && format!=FileFormat::Jxl && format!=FileFormat::Avif &&
        format!=FileFormat::Dng && format!=FileFormat::Recipe && !acesCct())

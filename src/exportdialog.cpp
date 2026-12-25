@@ -30,6 +30,8 @@ ExportOptions ExportDialog::lastUsed(int target) {
         return ok && n>=min && n<=max?n:fallback;
     };
     o.gpu=s.value("metal",o.gpu).toBool();
+    const int edge=s.value("longEdge").toInt();
+    if(edge==1920 || edge==2560 || edge==3840)o.longEdge=edge;
     if(s.value("tiff/bits").toInt()==8)o.tiffBits=8;
     o.tiffAces=s.value("tiff/acescct",false).toBool();
     o.zip=s.value("tiff/zip",o.zip).toBool();
@@ -58,6 +60,7 @@ void ExportDialog::remember(const ExportOptions &o,const QString &folder,int tar
     s.beginGroup("export");
     s.setValue("format",o.suffix());
     s.setValue("metal",o.gpu);
+    if(o.format!=FileFormat::Recipe)s.setValue("longEdge",o.longEdge);
     s.setValue("tiff/bits",o.tiffBits);
     s.setValue("tiff/acescct",o.tiffAces);
     s.setValue("tiff/zip",o.zip);
@@ -151,6 +154,14 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     color->option(2)->setToolTip("16-bit scene TIFF including film and scene edits, before OpenDRT and display curves.");
     auto *colorLine=line("Color space",color);
     auto *xyzLine=line("Color space",new QLabel("XYZ D50  ·  16-bit linear"));
+    fit=combo("exportFit",{});
+    fit->addItem("Original size",0);
+    for(int edge:ExportOptions::fitEdges)
+        fit->addItem(QString("%1 px · long edge").arg(edge),edge);
+    fit->setCurrentIndex(std::max(0,fit->findData(o.longEdge)));
+    fit->setToolTip("Fit applies Publish sharpening to display output. Original size, scene TIFF and DNG skip sharpening.");
+    connect(fit,&QComboBox::currentIndexChanged,this,[this]{emit fitChanged(fit->currentData().toInt());});
+    auto *fitLine=line("Fit image",fit);
     depth=new Segments("exportBits",{"8-bit","16-bit"},o.tiffBits==16);
     compression=new Segments("exportCompression",{"None","ZIP"},o.zip);
     auto *depthLine=line("Bit depth",depth);
@@ -213,6 +224,7 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         color->select(tiff && tiffAces?2:displaySpace==hdr::Target?3:displaySpace);
         colorLine->setVisible(f!=FileFormat::Dng && f!=FileFormat::Recipe);
         xyzLine->setVisible(f==FileFormat::Dng);
+        fitLine->setVisible(f!=FileFormat::Recipe);
         depthLine->setVisible(tiff && !tiffAces);
         acesDepth->setVisible(tiff && tiffAces);
         zipLine->setVisible(tiff);
@@ -244,6 +256,7 @@ ExportOptions ExportDialog::options() const {
     o.format=FileFormat(format->currentData().toInt());
     o.tiffAces=tiffAces;
     o.gpu=processor->index()==0;
+    o.longEdge=fit->currentData().toInt();
     o.tiffBits=depth->index()==1?16:8;o.zip=compression->index()==1;
     o.quality=quality->value();o.subsampling=sampling->index();o.progressive=progressive->isChecked();
     o.jxlBits=depths.at(jxlDepth->index());

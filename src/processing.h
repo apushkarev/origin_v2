@@ -40,6 +40,7 @@ struct FilmSettings {
     bool operator==(const FilmSettings &) const = default;
 };
 inline const QStringList filmSections{"preCat","preCurve","printCurve","lookPreset","trims"};
+inline const QStringList switchableSections=gradingSections+filmSections+QStringList{"publish"};
 struct Edit {
     FilmSettings film;
     QMap<QString, double> values;

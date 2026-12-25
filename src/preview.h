@@ -73,8 +73,11 @@ struct PreviewPass {
 
 // Quantize straight from floating point into packed RGB at the requested depth.
 struct ExportOptions;
+struct FitPlan;
+struct FitBand;
 bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,
-                 const ExportOptions &options,uchar *dst,qint64 &outOfRange);
+                 const ExportOptions &options,uchar *dst,qint64 &outOfRange,
+                 const FitPlan *fit,const FitBand &band,bool floating);
 
 // Fixed analysis grid. Returns selected sample indices in raster order.
 bool autoCandidates(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,

@@ -57,7 +57,7 @@ private:
     QHash<QString,History> histories;
     QTimer autosave,openBatch;
     QStringList finderFiles;
-    bool importing=false;
+    bool importing=false,choosingFiles=false;
     QSet<int> pending;
     QWidget *workspace,*welcome;
     bool flushEdits();
@@ -70,6 +70,13 @@ private:
     bool grouping=false,grouped=false,mouseHeld=false,keyHeld=false;
     QImage input;
     Frame original,preview;
+    bool publishing=false;
+    double editZoom=0;
+    int pendingFit=-1;
+    std::shared_ptr<PublishSource> publishCache;
+    Frame publishBefore;
+    void configureViewer();
+    void renderPublish();
     std::optional<Edit> previewEdit;
     void finishPreview();
     bool matchesView(const Frame &frame) const;

@@ -8,6 +8,7 @@
 
 namespace origin {
 struct SceneBuffer;
+struct PublishSource;
 // Exports have a separate native-resolution renderer.
 enum class RenderMode { Reference, Preview };
 enum class Framing { Camera, Full, ThreeTwo, FourThree };
@@ -52,8 +53,10 @@ struct RawPhoto {
     // Update only the missing part of this grade's zoomed view.
     void refine(Frame &,const Edit &,const Catalog &,int target,Viewport) const;
     QJsonObject exportImage(const QString &output,const Edit &,const Catalog &,int target,const ExportOptions &) const;
+    void preparePublish(PublishSource &,const Catalog &,int target,int longEdge) const;
     void clearCache() const;
 private:
+    QJsonObject developOutput(const QString &,const Edit &,const Catalog &,int,const ExportOptions &,PublishSource *) const;
     friend struct SceneBuffer;
 #ifdef Q_OS_MACOS
     mutable std::shared_ptr<struct SensorSource> source;

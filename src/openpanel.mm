@@ -18,6 +18,8 @@
 namespace origin {
 void Window::chooseNativeFiles() {
     auto *view=(__bridge NSView *)(void *)winId();
+    if(!view.window)return;
+    choosingFiles=true;
     NSOpenPanel *panel=NSOpenPanel.openPanel;
     panel.canChooseFiles=YES;
     panel.canChooseDirectories=YES;
@@ -31,10 +33,17 @@ void Window::chooseNativeFiles() {
     [panel beginSheetModalForWindow:view.window completionHandler:^(NSModalResponse response) {
         // The delegate property is weak. Retain it until the sheet has closed.
         if(panel.delegate==filter)panel.delegate=nil;
-        if(!owner || response!=NSModalResponseOK)return;
+        if(!owner)return;
         QStringList paths;
-        for(NSURL *url in panel.URLs)paths<<QString::fromNSString(url.path);
-        QTimer::singleShot(0,owner,[owner,paths]{owner->openFiles(paths);});
+        if(response==NSModalResponseOK)
+            for(NSURL *url in panel.URLs)paths<<QString::fromNSString(url.path);
+        [panel orderOut:nil];
+        // Release the sheet before showing progress. Keep the picker guard
+        // through the queued handoff, including Cancel and empty selections.
+        QTimer::singleShot(0,owner,[owner,paths]{
+            owner->choosingFiles=false;
+            if(!paths.isEmpty())owner->openFiles(paths);
+        });
     }];
 }
 } // namespace origin

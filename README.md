@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Canon EOS R5 Mark I
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.18.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.20.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Origin skips subfolders and loads matching edit sidecars. One progress dialog covers the batch. The first readable photo opens in the viewer. Origin loads the other previews in parallel and preserves file order. Embedded JPEG and RGB previews, including Leica M9 thumbnails, appear while Origin develops the visible edits. Processing and export always use the original RAW.
 
@@ -13,8 +13,9 @@ If some RAWs are unsupported or unreadable, hover over the **Skipped** count in 
 1. **Conversion Settings** starts with **As shot** white balance and **Measured daylight → Sun** for cameras with the supplied SSF profiles. Changing Scene light selects the color transform. As shot keeps the camera’s green-normalized gains. **Follow source** explicitly links the gains to the chosen illuminant. To reproduce DSC_9435, choose **Honeycomb 4690 K** with **Follow source**. Planckian CCT snaps to the available anchors. Click the Kelvin readout for the spectrum.
 2. **Profile EV** scales balanced input before the camera profile. Its effect stays visible. **Scene tone → Exposure** changes brightness independently after conversion, before film and both creative CAT stages. For a capture one stop low, try Profile EV +1 with Exposure at 0. Click a setting name for help, drag it to adjust, type values or double-click a slider to reset.
 3. **Fit** renders in linear light at the physical size of the photo in the viewer, including Retina scaling, up to the camera resolution. Zooming develops the visible region with a small margin. **100%** maps one source pixel to one physical display pixel. **50%** maps two source pixels across each display pixel. Pan to reuse the overlap. Open **Info** and move over the image to inspect camera RGB, calibration, profile revision and clipping. The Scene and Display scope switches are independent of the curve editor.
-4. **[Export](#export)** uses the entire selected crop at native resolution. Select several photos in the filmstrip to export them to a folder in one pass.
-5. Right-click a thumbnail and choose **Copy Edits**. Select the first destination, then Command-click additional photos or Shift-click a range. Right-click a selected thumbnail and choose **Paste Edits**. Each destination keeps its camera, calibration, framing and independent undo history. The current edit and framing persist across launches. Undo and redo history live only in the current session.
+4. **[Publish](#publish)** previews sharpening on a resized image. Choose the long edge and inspect texture at 100%. Hold **Compare** to check the unsharpened resize.
+5. **[Export](#export)** defaults to the entire crop at its original size. **Fit image** can limit its long edge to 1920, 2560 or 3840 px. Select several photos in the filmstrip to export them to a folder in one pass.
+6. Right-click a thumbnail and choose **Copy Edits**. Select the first destination, then Command-click additional photos or Shift-click a range. Right-click a selected thumbnail and choose **Paste Edits**. Each destination keeps its camera, calibration, framing and independent undo history. The current edit and framing persist across launches. Undo and redo history live only in the current session.
 
 The image toolbar shows the camera model, shutter speed, aperture and ISO when recorded. At narrow widths they move under the filename within the same bar. The scope panel uses 85% of the sidebar width as its height. Histogram and waveform keep their full width.
 
@@ -22,7 +23,7 @@ The active thumbnail follows the edited whole image even while zoomed or holding
 
 | Shortcut | Action |
 |---|---|
-| Hold Y or Compare | Original development and its scopes, release to return |
+| Hold Y or Compare | Show the original development. In Publish, show the graded resize with sharpening off. Release to return. |
 | F, ←, → | Toggle filmstrip, previous and next photo |
 | W, H, Escape | Sample camera white balance, pan, cancel |
 | Command+0, Command+1, Command+2 | Fit, 100%, 50% |
@@ -68,9 +69,31 @@ Existing **Follow source** edits retain that choice. Select **As shot** to chang
 
 A rendered RGB export also writes a record such as `DSC_5630-origin.tif.edits.json`. This describes the baked adjustments and display target. Manual Recipe JSON and export records are for reference. Direct import of these standalone records is still pending. Command-line exports use their explicit options independently of source edits.
 
+## Publish
+
+Open **Publish** to inspect web sharpening. **Long edge** offers **1920**, **2560** and **3840 px**. The first visit uses the last fitted export size if available, otherwise **2560 px**. The dimensions below the menu show the actual crop after rotation and resizing. Smaller images keep their size.
+
+The viewer opens at **100%**, with one output pixel per physical screen pixel. Pan to an area with both fine detail and a clear edge. Hold **Y** or **Compare** to see the same crop and grade with sharpening off. You can zoom or use **Fit** at any time. Leaving Publish restores the editing zoom.
+
+| Control | Default | Effect |
+| --- | ---: | --- |
+| High Pass | 100% | Adds a 1 px high-pass layer with 50% Overlay opacity at full strength. |
+| Lighten | 100% | Brightens fine detail with a 0.3 px filter and fades toward white. |
+| Darken | 100% | Deepens fine detail with a 0.4 px filter and fades toward black. |
+| Texture | 100% | Extracts detail with a 1 px Surface Blur approximation and an asymmetric curve. |
+| Global | 50% | Blends the sharpened result with the clean resize. Set to zero for a clean resize. |
+
+The **Web sharpening** switch preserves all five values when off. The switch and sliders follow each photo through undo, sidecars and Copy/Paste Edits. The long edge is a shared export setting. Export opens with the size selected in Publish. A successful image export remembers the chosen size.
+
+**Fit image** applies sharpening to display exports, including batches and HDR. **Original size**, **Linear DNG** and **AP1 / ACEScct TIFF** skip sharpening. The preview precedes file quantization and compression. Codec artifacts can change the saved result.
+
+See [the Photoshop action inventory and Origin approximations](research/publish/README.md) for the filter details.
+
 ## Export
 
 Click **Export** for one photo. The button stays available during slider changes. Each export captures the current edit values even if a preview is still rendering. Command-click individual thumbnails or Shift-click a range to export a selection. Choose a folder for a batch. Origin captures each photo’s edits and crop and assigns filenames in filmstrip order. It adds `-origin` to each name and appends `-2`, `-3` and so on to avoid collisions.
+
+**Fit image** defaults to **Original size**. Choose **1920**, **2560** or **3840 px** to cap the long edge. Origin uses each photo’s crop and orientation, rounds the short edge to the nearest pixel and leaves smaller photos alone. For example, 6000 × 4000 becomes 2560 × 1707 and a portrait crop of 3000 × 4000 becomes 1920 × 2560. The setting applies to all image formats and is remembered after a successful export. Recipe JSON has no size option.
 
 Origin exports up to four photos at a time on Metal. JPEG XL, AVIF and CPU exports use up to two workers because they also process each image on multiple threads. Files can finish in any order. The progress dialog counts completed jobs. If a photo fails, the rest continue and Origin lists the failures together at the end.
 
@@ -82,8 +105,8 @@ After a successful save, the top bar shows **Exported** for about 3.6 seconds. T
 | JPEG | Quality 1–100, 4:4:4, 4:2:2 or 4:2:0 subsampling and a Progressive checkbox. Defaults to quality 95, 4:4:4 and baseline encoding. |
 | JPEG XL | 10, 12 or 16 bits. HDR defaults to 12 bits and SDR to 16 bits. Lossless by default at effort 7. Lossy distance ranges from 0.1 to 10. Smaller distances favor fidelity. Higher effort (1–9) spends more time encoding. |
 | AVIF | 10 bits. Quality 1–100, speed 0–10 and 4:4:4 or 4:2:0. Defaults to quality 92, speed 7 and 4:4:4. |
-| Linear DNG | 16-bit XYZ D50, upright with the selected crop, full-size LinearRaw subimage and separate thumbnail. |
-| PNG | 8 bits per channel at native size. |
+| Linear DNG | 16-bit XYZ D50, upright with the selected crop, a LinearRaw subimage at the chosen size and a separate thumbnail. |
+| PNG | 8 bits per channel. |
 | Recipe JSON | Source identity, settings, framing and profile details. |
 
 Origin remembers the last successful export folder and format, renderer, TIFF scene export choice, display depth and compression, JPEG quality, subsampling and progressive flag, JPEG XL mode, distance, effort and separate SDR and HDR bit depths, and AVIF quality, speed and sampling across launches. If the folder is unavailable, the source folder is used. Canceling an export keeps the previous file settings.
@@ -98,7 +121,7 @@ For display exports Origin applies the complete grade, OpenDRT, manual Display c
 
 **Linear DNG** writes a single XYZ D50 file after demosaicing, selected recovery, camera WB, Profile EV, conversion tint, NN-B and the JzAzBz LUT. For matrix-only files, the embedded conversion takes the place of the camera profile. Origin opens its exports via the XYZ matrix to avoid applying the SSF twice.
 
-**Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. It rounds directly from the floating-point grade to the chosen RGB bit depth. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. LibRaw decoding, DNG range packing, file compression and disk writes stay on CPU. Check `renderer` in the RGB export record or command-line report.
+**Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. The optional [Bicubic Smoother filter](src/fit.cpp) uses a Mitchell–Netravali cubic with B = C = ⅓. Its sampling radius grows with the reduction ratio. CPU and Metal use the same weights across strip boundaries. Origin grades at native resolution, resizes in linear light, applies any enabled Publish sharpening to the fitted display signal and then rounds to the selected file precision. Display images use the finished display colors, scene TIFF uses linear AP1 and Linear DNG uses conversion-only XYZ. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. LibRaw decoding, DNG range packing, file compression and disk writes stay on CPU. Check `renderer` in the RGB export record or command-line report.
 
 See [file layout, tests and codec setup](research/preview/export.md).
 
@@ -291,6 +314,7 @@ src="$HOME/Documents/_profile_works/2026.12.17 ND3500 REV 1/src"
 "$app" --export /tmp/chart-8.tif --bits 8 --zip "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart.jpg --quality 95 --subsampling 444 --progressive "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart.jxl --distance 1 --effort 7 "$src/dng/DSC_9435.dng"
+"$app" --fit 2560 --export /tmp/chart-2560.jpg "$src/dng/DSC_9435.dng"
 "$app" --hdr --bits 12 --export /tmp/chart-pq.jxl "$src/dng/DSC_9435.dng"
 "$app" --hdr --quality 92 --speed 7 --subsampling 444 --export /tmp/chart-pq.avif "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart-xyz.dng --profile-ev 0.25 "$src/dng/DSC_9435.dng"

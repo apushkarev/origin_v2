@@ -16,11 +16,12 @@ public:
     QPushButton *save;
 signals:
     void spaceChanged(int target);
+    void fitChanged(int edge);
 private:
     int displaySpace;
     int pendingDepth[2]; // SDR and PQ segment indices during this dialog
     bool tiffAces;
-    QComboBox *format;
+    QComboBox *format,*fit;
     Segments *color,*depth,*compression,*sampling,*mode,*processor,*jxlDepth,*avifSampling;
     QSlider *quality,*effort,*distance,*avifQuality,*avifSpeed;
     QCheckBox *progressive;

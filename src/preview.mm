@@ -1,6 +1,8 @@
 #include "metal_support.h"
 #include "preview.h"
 #include "output.h"
+#include "fit.h"
+#include "publish.h"
 #include "preview_kernel.h"
 #include "camera_kernel.h"
 #include "display.h"
@@ -20,7 +22,7 @@ static_assert(sizeof(int)==4 && sizeof(float)==4 && sizeof(QRgb)==4);
 
 namespace {
 id<MTLLibrary> previewLibrary() {
-    static auto lib=metal::shaders({":/src/hdr_kernel.h",":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h"});
+    static auto lib=metal::shaders({":/src/hdr_kernel.h",":/src/drt_kernel.h",":/src/skin_kernel.h",":/src/curve_kernel.h",":/src/preview_kernel.h",":/src/fit_kernel.h",":/src/publish_kernel.h"});
     return lib;
 }
 
@@ -302,7 +304,8 @@ MetalPixels gradeFilmInput(const std::shared_ptr<MetalInput> &input,size_t count
 }
 
 bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pass,
-                 const ExportOptions &options,uchar *dst,qint64 &outOfRange) {
+                 const ExportOptions &options,uchar *dst,qint64 &outOfRange,
+                 const FitPlan *fit,const FitBand &band,bool floating) {
     @autoreleasepool {
         static auto lib=previewLibrary();
         static auto rgb=metal::kernel(lib,@"exportRGB");
@@ -310,18 +313,75 @@ bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pas
         PreviewUniforms p{};
         std::vector<PreviewSegment> segments;
         configure(pass,p,segments);
-        p.bits=options.bits();
+        p.bits=floating?0:options.bits();
         p.acesCct=options.acesCct();
-        size_t count=size_t(p.width)*p.height,bytes=count*3*options.channelBytes();
+        const size_t count=size_t(p.width)*p.height;
+        const size_t bytes=size_t(band.width)*band.rows*(band.xyz || floating?sizeof(ScenePixel):3*options.channelBytes());
         auto blank=metal::allocate(64);
         auto curves=segments.empty()?blank:metal::copy(segments.data(),segments.size()*sizeof(PreviewSegment));
         auto output=metal::allocate(bytes,true),stats=metal::allocate(2*sizeof(unsigned),true);
         metal::Batch batch(@"Origin · native export");
         batch.clear(stats);
-        batch.pass(rgb,p,count,{cache->rgb,pass.gpuGains?pass.gpuGains->rgb:blank,curves,output,stats});
+        auto gains=pass.gpuGains?pass.gpuGains->rgb:blank;
+        if(!fit) {
+            batch.pass(rgb,p,count,{cache->rgb,gains,curves,output,stats});
+        } else {
+            static auto light=metal::kernel(lib,@"fitLight");
+            static auto horizontal=metal::kernel(lib,@"fitHorizontal");
+            static auto vertical=metal::kernel(lib,@"fitVertical");
+            struct FitPass {FitBand area;int sourceWidth,offset,bits,target,aces;};
+            static_assert(sizeof(FitPass)==44 && sizeof(FitTaps)==12);
+            const FitPass params{band,p.width,band.xyz?p.offset:0,p.bits,p.target,p.acesCct};
+            auto buffer=[](const auto &values){
+                return metal::copy(values.data(),values.size()*sizeof(values[0]));
+            };
+            const size_t middle=size_t(band.width)*band.sourceRows;
+            auto linear=band.xyz?cache->rgb:metal::allocate(count*sizeof(ScenePixel));
+            auto temp=metal::allocate(middle*sizeof(ScenePixel));
+            if(!band.xyz)batch.pass(light,p,count,{cache->rgb,gains,curves,linear,stats});
+            batch.pass(horizontal,params,middle,{linear,buffer(fit->x.taps),buffer(fit->x.weights),temp});
+            batch.pass(vertical,params,size_t(band.width)*band.rows,
+                       {temp,buffer(fit->y.taps),buffer(fit->y.weights),output,stats});
+        }
         if(!batch.finish() || static_cast<unsigned *>(stats.contents)[0])return false;
         outOfRange+=static_cast<unsigned *>(stats.contents)[1];
         std::memcpy(dst,output.contents,bytes);
+        return true;
+    }
+}
+
+bool publishMetal(const PublishSource &src,const PublishParams &p,Frame *frame,QByteArray *bytes) {
+    @autoreleasepool {
+        if(!src.gpu)return false;
+        static auto edges=metal::kernel(previewLibrary(),@"publishEdges");
+        static auto finish=metal::kernel(previewLibrary(),@"publishFinish");
+        const auto n=src.signal.size();
+        auto blank=metal::allocate(64);
+        auto mask=p.global?metal::allocate(n*sizeof(float)):blank;
+        auto output=metal::allocate(frame?n*4:bytes->size(),true);
+        auto edr=frame && p.target==hdr::Target?metal::allocate(n*8,true):blank;
+        auto skin=p.monitor?metal::allocate(n*4,true):blank;
+        auto trace=src.scene.scopeValues();
+        auto input=blank;
+        if(frame)input=src.scene.scope && src.scene.scope->buffer?
+            src.scene.scope->buffer->rgb:metal::copy(trace.data(),trace.size_bytes());
+        auto samples=frame?metal::allocate(trace.size_bytes(),true):blank;
+        metal::Batch batch(@"Origin · Publish");
+        if(p.global)batch.pass(edges,p,n,{src.gpu->rgb,mask});
+        batch.pass(finish,p,n,{src.gpu->rgb,mask,output,edr,input,samples,skin});
+        if(!batch.finish())return false;
+        if(!frame) {
+            std::memcpy(bytes->data(),output.contents,bytes->size());
+            return true;
+        }
+        std::memcpy(frame->pixels.bits(),output.contents,n*4);
+        if(p.target==hdr::Target)std::memcpy(frame->edr.bits(),edr.contents,n*8);
+        if(p.monitor)std::memcpy(frame->skin.bits(),skin.contents,n*4);
+        auto scope=std::make_shared<ScopeStorage>();
+        scope->buffer=std::make_shared<MetalInput>();
+        scope->buffer->rgb=samples;
+        scope->values={static_cast<const Sample *>(samples.contents),trace.size()};
+        frame->scope=std::move(scope);
         return true;
     }
 }

@@ -7,12 +7,13 @@ using namespace origin;
 
 // Small uncompressed RGB LinearRaw input. No image assets or external decoder
 // are required to exercise import, export and sidecar behavior in every build.
-static bool makeDng(const QString &path,quint16 red=6500,bool rgbPreview=false) {
+static bool makeDng(const QString &path,quint16 red=6500,bool rgbPreview=false,
+                    int w=160,int h=100) {
     QFile file(path);
     if(!file.open(QIODevice::WriteOnly))return false;
     QDataStream out(&file);
     out.setByteOrder(QDataStream::LittleEndian);
-    constexpr int tags=20,w=160,h=100;
+    constexpr int tags=20;
     constexpr quint32 bits=8+2+12*tags+4,make=bits+6,model=make+6,unique=model+8;
     constexpr quint32 matrix=unique+12,neutral=matrix+72,strip=neutral+24;
     out<<quint16(0x4949)<<quint16(42)<<quint32(8)<<quint16(tags);
@@ -31,8 +32,8 @@ static bool makeDng(const QString &path,quint16 red=6500,bool rgbPreview=false) 
     for(int i=0;i<w*h;++i)out<<red<<quint16(5500)<<quint16(5000);
     if(rgbPreview) {
         // Append a reduced RGB IFD, as used for the M9's packed bitmap.
-        constexpr quint32 thumb=strip+w*h*6,entries=11,tw=64,th=40;
-        constexpr quint32 depth=thumb+2+entries*12+4,pixels=depth+6;
+        const quint32 thumb=strip+w*h*6,entries=11,tw=64,th=40;
+        const quint32 depth=thumb+2+entries*12+4,pixels=depth+6;
         if(!file.seek(bits-4))return false;
         out<<thumb;
         if(!file.seek(thumb))return false;
@@ -846,6 +847,192 @@ private slots:
         w.reset();
     }
 
+    void repeatedOpenAndBatchFit() {
+        if(QGuiApplication::platformName()=="cocoa")QSKIP("Uses the Qt file dialog");
+        QTemporaryDir a,b,out;
+        QVERIFY(makeDng(a.filePath("first.dng")));
+        QVERIFY(makeDng(b.filePath("large.dng"),6500,false,256,2048));
+        QVERIFY(makeDng(b.filePath("small.dng")));
+        w=std::make_unique<Window>();w->show();
+        auto choose=[&](QString path) {
+            bool handled=false,overlap=false;
+            QTimer closePicker;
+            closePicker.setSingleShot(true);
+            connect(&closePicker,&QTimer::timeout,[&]{
+                auto *picker=qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+                if(!picker)return;
+                // Try to re-enter Open. Close any extra picker so a regression
+                // fails this assertion instead of hanging the test runner.
+                QTimer::singleShot(0,picker,[&,picker]{
+                    auto *extra=qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+                    if(extra && extra!=picker) {overlap=true;extra->reject();}
+                });
+                btn("open")->click();
+                if(path.isEmpty()) {handled=true;picker->reject();return;}
+                picker->setDirectory(path);
+                for(auto *button:picker->findChildren<QPushButton *>())
+                    if(button->text()=="Open current folder") {
+                        handled=true;button->click();return;
+                    }
+                picker->reject();
+            });
+            closePicker.start(0);
+            btn("open")->click();
+            QVERIFY(handled && !overlap);
+        };
+        choose(a.path());QTRY_VERIFY(w->ready());
+        QCOMPARE(item<QLabel>("filename")->text(),"first.dng");
+        choose({});QVERIFY(btn("open")->isEnabled());
+        choose(b.path());QTRY_VERIFY(w->ready());
+        QCOMPARE(item<QLabel>("filename")->text(),"large.dng");
+        QCOMPARE(item<QLabel>("count")->text(),"01 / 2");
+        QTest::mouseClick(btn("thumb1"),Qt::LeftButton,Qt::ControlModifier);
+        QTRY_VERIFY(w->ready());
+        ExportOptions options;
+        options.format=FileFormat::Png;options.longEdge=1920;
+        QCOMPARE(w->exportSelection(out.path(),options,0),QString());
+        QCOMPARE(QImage(out.filePath("large-origin.png")).size(),QSize(240,1920));
+        QCOMPARE(QImage(out.filePath("small-origin.png")).size(),QSize(160,100));
+        w.reset();
+    }
+
+    void publishControls() {
+        QSettings prefs;
+        prefs.remove("export");prefs.remove("outputSpace");
+        w=std::make_unique<Window>(true);
+        w->resize(1440,950);w->show();
+        QTRY_VERIFY(w->ready());
+        auto *view=w->findChild<ImageView *>();
+        auto *inspector=w->findChild<Inspector *>();
+        auto current=[&]() -> const Frame & {return inspector->displayedFrame();};
+        auto *size=item<QComboBox>("publishSize");
+        auto regular=current().pixels;
+        btn("publishTab")->click();
+        QTRY_VERIFY(w->ready());
+        QVERIFY(btn("publishOn")->isChecked() && size->isVisible());
+        QCOMPARE(size->count(),3);
+        QCOMPARE(size->currentData().toInt(),2560);
+        QCOMPARE(view->pixelScale(),1.);
+        QCOMPARE(current().pixels.size(),regular.size()); // never enlarge
+        for(auto key:{"pubHigh","pubLight","pubDark","pubTexture","pubGlobal"}) {
+            QVERIFY(num(key)->isVisible() && num(key)->isEnabled());
+            QCOMPARE(num(key)->value(),QString(key)=="pubGlobal"?50.:100.);
+        }
+        snapshot("publish");
+        auto sharpened=current().pixels;
+        QTest::mousePress(btn("compare"),Qt::LeftButton);
+        auto plain=current().pixels;
+        QVERIFY(sharpened!=plain);
+        QTest::mouseRelease(btn("compare"),Qt::LeftButton);
+        QCOMPARE(current().pixels,sharpened);
+        btn("fit")->click();QVERIFY(view->fit());
+        num("pubTexture")->setValue(12);
+        btn("publishOn")->click();
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(current().pixels,plain);
+        QCOMPARE(num("pubTexture")->value(),12.);
+        QVERIFY(view->fit() && size->isEnabled());
+        btn("reset-publish")->click();
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(current().pixels,sharpened);
+        btn("adjust")->click();
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(current().pixels,regular);
+        QVERIFY(view->fit());
+
+        QTemporaryDir dir;
+        const auto file=dir.filePath("vertical.dng");
+        QVERIFY(makeDng(file,6500,false,256,3072));
+        w=std::make_unique<Window>();w->resize(1000,700);w->show();w->openFiles({file});
+        QTRY_VERIFY(w->ready());
+        inspector=w->findChild<Inspector *>();
+        view=w->findChild<ImageView *>();
+        size=item<QComboBox>("publishSize");
+        btn("publishTab")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(current().pixels.size(),QSize(213,2560));
+        QCOMPARE(view->pixelScale(),1.);
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(current().metal);
+        snapshot("publishCompact");
+        view->zoom(.5);
+        for(int edge:{3840,1920})size->setCurrentIndex(size->findData(edge));
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(current().pixels.size(),QSize(160,1920));
+        QCOMPARE(view->pixelScale(),.5);
+        QCOMPARE(item<QLabel>("publishPixels")->text(),"160 × 1920 px");
+        btn("export")->click();
+        auto *dialog=item<ExportDialog>("exportDialog");
+        QCOMPARE(dialog->options().longEdge,1920);
+        auto *exportSize=item<QComboBox>("exportFit");
+        exportSize->setCurrentIndex(exportSize->findData(3840));
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(current().pixels.size(),QSize(256,3072));
+        dialog->reject();
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(current().pixels.size(),QSize(160,1920));
+        num("pubTexture")->setValue(29);
+        btn("publishOn")->click();
+        btn("filmTab")->click();
+        QTRY_VERIFY(w->ready());
+        QVERIFY(view->fit());
+        w.reset();
+        const auto saved=readSidecar(file)["settings"].toObject();
+        QCOMPARE(saved["pubTexture"].toInt(),29);
+        QCOMPARE(saved["publishOn"].toBool(true),false);
+        w=std::make_unique<Window>();w->show();w->openFiles({file});
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(num("pubTexture")->value(),29.);
+        QVERIFY(!btn("publishOn")->isChecked());
+        w.reset();
+    }
+
+    void publishPhoto() {
+        auto folder=qEnvironmentVariable("ORIGIN_TEST_FOLDER");
+        if(folder.isEmpty())QSKIP("Set ORIGIN_TEST_FOLDER for the Publish photo test.");
+        QTemporaryDir dir;
+        const auto file=dir.filePath("DSC_5630.NEF");
+        QVERIFY(QFile::link(folder+"/DSC_5630.NEF",file));
+        QSettings prefs;
+        prefs.remove("export");prefs.remove("outputSpace");
+        w=std::make_unique<Window>();w->resize(1440,950);w->show();w->openFiles({file});
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),30000);
+        auto *inspector=w->findChild<Inspector *>();
+        auto *view=w->findChild<ImageView *>();
+        btn("publishTab")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),30000);
+        QCOMPARE(view->pixelScale(),1.);
+        QCOMPARE(inspector->displayedFrame().pixels.size(),QSize(2560,1707));
+        snapshot("publishNikon");
+        auto initial=inspector->displayedFrame().pixels;
+        num("pubTexture")->setValue(30);
+        num("pubGlobal")->setValue(70);
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),10000);
+        auto preview=inspector->displayedFrame().pixels;
+        QVERIFY(initial!=preview);
+        auto path=dir.filePath("output.png");
+        ExportOptions options;
+        options.longEdge=inspector->publishEdge();options.format=FileFormat::Png;
+        auto error=w->exportSelection(path,options,0);
+        QVERIFY2(error.isEmpty(),qPrintable(error));
+        auto disk=QImage(path).convertToFormat(QImage::Format_ARGB32);
+        QCOMPARE(disk.size(),preview.size());
+        int peak=0;
+        auto *a=preview.constBits(),*b=disk.constBits();
+        for(qsizetype i=0;i<preview.sizeInBytes();++i)peak=std::max(peak,std::abs(a[i]-b[i]));
+        qInfo()<<"Publish preview vs PNG peak"<<peak;
+        QVERIFY(peak<=1);
+        item<QComboBox>("output")->setCurrentIndex(2);
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),30000);
+        QCOMPARE(inspector->displayedFrame().edr.size(),preview.size());
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(inspector->displayedFrame().metal);
+        btn("adjust")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QVERIFY(view->fit());
+        QVERIFY(inspector->displayedFrame().edr.size()==view->fitPixels());
+        w.reset();
+        prefs.remove("outputSpace");
+    }
+
     void hdrOutput() {
         if(!ExportOptions::hasJxl())QSKIP("JPEG XL unavailable");
         QSettings prefs;
@@ -879,6 +1066,11 @@ private slots:
         auto *type=item<QComboBox>("exportType");
         QCOMPARE(type->currentText(),"JPEG XL");
         QCOMPARE(dialog->options().bits(),12);
+        auto *fit=item<QComboBox>("exportFit");
+        QCOMPARE(fit->count(),4);
+        QCOMPARE(dialog->options().longEdge,0);
+        fit->setCurrentIndex(fit->findData(2560));
+        QCOMPARE(dialog->options().longEdge,2560);
         QVERIFY(btn("exportColor3")->isChecked());
         QCOMPARE(dialog->target(),3);
         btn("jxlDepth0")->click();
@@ -901,6 +1093,7 @@ private slots:
         btn("jxlDepth0")->click();
         ExportDialog::remember(dialog->options(),dir.path(),2);
         QCOMPARE(ExportDialog::lastUsed(2).jxlBits,10);
+        QCOMPARE(ExportDialog::lastUsed(0).longEdge,2560);
         QCOMPARE(ExportDialog::lastUsed(0).jxlBits,16);
         const auto shots=qEnvironmentVariable("ORIGIN_TEST_SHOTS");
         if(!shots.isEmpty())QVERIFY(dialog->grab().save(shots+"/hdr-jxl.png"));

@@ -1,4 +1,6 @@
 #include "raw.h"
+#include "fit.h"
+#include "publish.h"
 #include "preview_kernel.h"
 #include "hdr_kernel.h"
 #include <QCoreApplication>
@@ -62,20 +64,12 @@ void verifyAvif(const QByteArray &data,QSize size,int sampling) {
           image->matrixCoefficients==AVIF_MATRIX_COEFFICIENTS_BT2020_NCL,"AVIF PQ signal");
 }
 #endif
-void verify() {
-    check(std::abs(acesCctEncode(-.001)-.062365296454181)<1.e-12 &&
-          std::abs(acesCctEncode(0)-.0729055341958355)<1.e-12 &&
-          std::abs(acesCctEncode(.0078125)-.155251141552511)<1.e-12 &&
-          std::abs(acesCctEncode(.18)-.4135884024924423)<1.e-12 &&
-          std::abs(acesCctEncode(1)-.5547945205479452)<1.e-12,"ACEScct reference values");
-    Catalog c;
-    QTemporaryDir temp;
-    RawPhoto raw;
+void synthetic(RawPhoto &raw,const QTemporaryDir &temp,QSize crop,int orientation) {
     raw.profile=std::make_shared<Profile>(Profile::installed(dataRoot()));
     raw.linear=true;
-    raw.sensorSize={541,1049};
-    raw.crop={2,4,535,1039};
-    raw.orientation=3;
+    raw.sensorSize=crop+QSize(6,10);
+    raw.crop=QRect(QPoint(2,4),crop);
+    raw.orientation=orientation;
     raw.black={256,256,256,0};
     raw.limit={16000,16000,16000,0};
     raw.scale=1.6;
@@ -90,6 +84,172 @@ void verify() {
         raw.pixels.push_back(156+(x*11+y*8)%12500);
         raw.flags.push_back(0);
     }
+}
+
+void verifySharpening(const Catalog &c) {
+    // A fine, low-contrast checker next to a strong edge and a constant area.
+    PublishSource source;
+    source.allocate({32,16},0,false);
+    for(int y=0;y<16;++y)for(int x=0;x<32;++x) {
+        double v=x<12?.45+.035*((x+y)%2):x<22?.12:.88;
+        source.signal[32*y+x]=ScenePixel({v,v,v});
+    }
+    auto render=[&](const Edit &edit) {
+        QByteArray result(32*16*3,Qt::Uninitialized);
+        check(source.pack(edit,8,result),"Publish packing");
+        return result;
+    };
+    auto sample=[](const QByteArray &pixels,int x){return int(uchar(pixels[3*(32*8+x)]));};
+    auto off=c.defaults;
+    off.values["pubGlobal"]=0;
+    auto plain=render(off);
+    auto bypass=c.defaults;
+    bypass.bypassed.insert("publish");
+    check(render(bypass)==plain,"Global zero must bypass all sharpening");
+    auto solo=c.defaults;
+    solo.values["pubGlobal"]=100;
+    const QStringList effects{"pubHigh","pubDark","pubLight","pubTexture"};
+    for(const auto &key:effects)solo.values[key]=0;
+    check(render(solo)==plain,"Zero strengths must be neutral");
+    for(const auto &key:effects) {
+        solo.values[key]=100;
+        auto detail=render(solo);
+        check(sample(detail,5)-sample(detail,4)>sample(plain,5)-sample(plain,4),"Missing texture enhancement");
+        if(key=="pubDark")check(sample(detail,5)==sample(plain,5),"Darken lifted brighter detail");
+        if(key=="pubLight")check(sample(detail,4)==sample(plain,4),"Lighten reduced darker detail");
+        solo.values[key]=0;
+    }
+    auto full=c.defaults;
+    full.values["pubGlobal"]=100;
+    auto strong=render(full),half=render(c.defaults);
+    for(int x=0;x<32;++x) {
+        check(std::abs(2*sample(half,x)-sample(plain,x)-sample(strong,x))<=2,"Global blend");
+        if(x>=14)check(std::abs(sample(strong,x)-sample(plain,x))<=1,"Flat field or strong edge halo");
+    }
+}
+
+void verifyFit(const Catalog &c,const Edit &grade) {
+    verifySharpening(c);
+    ExportOptions o;
+    const QSize landscape(6000,4000);
+    check(o.fittedSize(landscape)==landscape,"Fit must be opt-in");
+    o.longEdge=2560;
+    check(o.fittedSize(landscape)==QSize(2560,1707) &&
+          o.fittedSize(landscape.transposed())==QSize(1707,2560),"Long-edge rounding");
+    o.longEdge=3840;
+    check(o.fittedSize(landscape)==QSize(3840,2560) && o.fittedSize({800,600})==QSize(800,600),
+          "Fit upscaled a small input");
+    o.longEdge=1234;
+    bool rejected=false;
+    try {o.validate();}catch(const std::exception &){rejected=true;}
+    check(rejected,"Unknown size accepted");
+    // A black/white pattern must average to half the light. A constant
+    // channel must stay constant even where the filter meets image edges.
+    FitPlan plan({128,1},{32,1});
+    ScenePixel input[128],output[32];
+    for(int i=0;i<128;++i)input[i]=ScenePixel({double(i%2),.42,0});
+    plan.horizontal(input,output);
+    for(int i=0;i<32;++i) {
+        check(std::abs(output[i].g-.42)<1.e-6,"Fit edge darkening");
+        if(i>=2 && i<30)
+            check(std::abs(displaySignal(output[i].rgb(),0).x-.735357)<1.e-5,"Aliasing or gamma averaging");
+    }
+
+    QTemporaryDir temp;
+    RawPhoto raw;
+    synthetic(raw,temp,{3000,250},6);
+    const QSize expected(160,1920);
+    o.longEdge=1920;o.zip=false;
+    auto run=[&](QString name,int target) {
+        const auto path=temp.filePath(name);
+        const auto report=raw.exportImage(path,grade,c,target,o);
+        if(o.gpu && qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL"))
+            check(report["renderer"]=="Metal","Fit fell back to CPU");
+        check(report["nativeWidth"]==250 && report["nativeHeight"]==3000 &&
+              report["width"]==expected.width() && report["height"]==expected.height(),
+              "Fit used sensor dimensions instead of oriented crop");
+        return read(path);
+    };
+    // A rotated crop spans several export strips. Include local edits and
+    // film, and compare the entire image including the overlap regions.
+    const int bytes=expected.width()*expected.height()*6;
+    for(bool scene:{false,true}) {
+        o.tiffAces=scene;
+        o.gpu=false;
+        auto cpu=run("fit-cpu.tif",1).right(bytes);
+        o.gpu=true;
+        auto gpu=run("fit.tif",1).right(bytes);
+        double error=0;
+        for(int i=0;i<bytes;i+=2)
+            error+=std::abs(int(qFromLittleEndian<quint16>(cpu.constData()+i))-
+                            int(qFromLittleEndian<quint16>(gpu.constData()+i)));
+        check(error/(bytes/2)<1,"Fit CPU and GPU mismatch");
+    }
+    o.tiffAces=false;
+    // Inspect output at 1:1 in the selected space. A fitted 8-bit display
+    // export must use the same processed output pixels, even around seams.
+    PublishSource base;
+    base.grade=grade;
+    raw.preparePublish(base,c,1,o.longEdge);
+    const auto before=base.preview(grade,SkinView::Off,true);
+    const auto after=base.preview(grade,SkinView::Off);
+    check(after.pixels.size()==expected && after.pixels!=before.pixels,"Publish preview extent or missing effect");
+    if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))
+        check(after.metal && base.accelerated,"Publish preview fell back to CPU");
+    check(before.scopeValues().size()==after.scopeValues().size() && !after.scopeValues().empty(),"Publish scopes");
+    o.tiffBits=8;
+    o.gpu=base.accelerated;
+    auto published=run("publish.tif",1).right(bytes/2);
+    auto disabled=grade;
+    disabled.bypassed.insert("publish");
+    auto path=temp.filePath("bypass.tif");
+    auto record=raw.exportImage(path,disabled,c,1,o);
+    check(!record["publishApplied"].toBool(true),"Bypassed sharpening was applied");
+    auto clean=read(path).right(bytes/2);
+    check(clean!=published,"Fit failed to sharpen");
+    auto compare=[&](const Frame &preview,const QByteArray &file) {
+        auto rgb=preview.pixels.convertToFormat(QImage::Format_RGB888);
+        for(int i=0;i<file.size();++i)
+            check(std::abs(int(rgb.constBits()[i])-int(uchar(file[i])))<=1,"Publish preview disagrees with TIFF");
+    };
+    compare(after,published);
+    compare(before,clean);
+    o.tiffBits=16;
+    o.gpu=true;
+#ifdef ORIGIN_HAS_JXL
+    o.format=FileFormat::Jxl;o.jxlBits=12;o.effort=2;
+    const auto codes=decodePQ(run("fit.jxl",hdr::Target),expected,12);
+    auto peak=*std::max_element(codes.begin(),codes.end());
+    check(peak>0 && peak<=std::round(hdr::peakCode()*4095),"Fit HDR range");
+#endif
+#ifdef ORIGIN_HAS_AVIF
+    o.format=FileFormat::Avif;
+    verifyAvif(run("fit.avif",hdr::Target),expected,0);
+#endif
+    o.format=FileFormat::Dng;
+    run("fit.dng",1);
+    auto dng=RawPhoto::open(temp.filePath("fit.dng"));
+    check(dng->matrixOnly() && dng->size()==expected,"Fitted DNG layout");
+    o.gpu=false;
+    auto plain=raw.defaults(c);plain.values["place"]=grade.values["place"];
+    raw.exportImage(temp.filePath("plain.dng"),plain,c,0,o);
+    auto ref=RawPhoto::open(temp.filePath("plain.dng"));
+    for(int y=0;y<expected.height();++y)for(int x=0;x<expected.width();x+=17) {
+        auto a=dng->camera(x,y)*dng->scale,b=ref->camera(x,y)*ref->scale;
+        for(int k=0;k<3;++k)check(std::abs(a[k]-b[k])<.0003,"Fitted DNG changed XYZ or applied grade");
+    }
+}
+
+void verify() {
+    check(std::abs(acesCctEncode(-.001)-.062365296454181)<1.e-12 &&
+          std::abs(acesCctEncode(0)-.0729055341958355)<1.e-12 &&
+          std::abs(acesCctEncode(.0078125)-.155251141552511)<1.e-12 &&
+          std::abs(acesCctEncode(.18)-.4135884024924423)<1.e-12 &&
+          std::abs(acesCctEncode(1)-.5547945205479452)<1.e-12,"ACEScct reference values");
+    Catalog c;
+    QTemporaryDir temp;
+    RawPhoto raw;
+    synthetic(raw,temp,{535,1039},3);
     const auto size=raw.size();
     auto e=raw.defaults(c);
     e.values["ev"]=.5;e.values["temp"]=5200;e.values["tint"]=9;
@@ -218,6 +378,21 @@ void verify() {
     // A scene master includes the film, CAT and spatial grade, independent
     // of display target, Auto Curves and the display-referred curve.
     const auto filmGrade=e;
+    verifyFit(c,filmGrade);
+    // Original and scene outputs are independent of the publication recipe.
+    ExportOptions skip;
+    skip.zip=false;
+    auto quiet=filmGrade;
+    quiet.values["pubGlobal"]=0;
+    for(bool scene:{false,true}) {
+        skip.tiffAces=scene;
+        skip.longEdge=scene?1920:0;
+        auto a=temp.filePath(scene?"scene-pub.tif":"native-pub.tif");
+        auto b=temp.filePath(scene?"scene-off.tif":"native-off.tif");
+        raw.exportImage(a,filmGrade,c,1,skip);
+        raw.exportImage(b,quiet,c,1,skip);
+        check(read(a).right(bytes)==read(b).right(bytes),"Sharpened an original or scene export");
+    }
     o.tiffAces=true;
     o.tiffBits=8;
     const auto aces=run("scene.tif");

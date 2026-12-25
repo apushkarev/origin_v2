@@ -1,4 +1,5 @@
 #include "inspector.h"
+#include "output.h"
 #include <algorithm>
 
 namespace origin {
@@ -42,12 +43,14 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     root->addWidget(scopes);
     auto *tabs=panel("tabs");
     tabs->setFixedHeight(46);
-    auto *h=row(tabs,12,6);
+    auto *h=row(tabs,8,2);
     auto *pages=new QStackedWidget;
     auto *group=new QButtonGroup(this);
-    for (int i=0;i<3;++i) {
-        auto *tab=button(i==0?"adjust":i==1?"filmTab":"info",i==0?"Adjust":i==1?"Film":"Info",
-                         i==0?"sliders":i==1?"film":"info");
+    const QStringList ids{"adjust","filmTab","publishTab","info"};
+    const QStringList labels{"Adjust","Film","Publish","Info"};
+    const QStringList icons{"sliders","film","export","info"};
+    for(int i=0;i<ids.size();++i) {
+        auto *tab=button(ids[i],labels[i],icons[i]);
         tab->setProperty("tab",true);
         tab->setFixedHeight(44);tab->setCheckable(true);tab->setChecked(i==0);
         group->addButton(tab,i);h->addWidget(tab);
@@ -66,7 +69,10 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     auto *fields=column(metadata);
     pixel=paragraph({});pixel->setObjectName("pixel");pixel->setWordWrap(true);pixel->setMargin(15);
     fields->addWidget(pixel);fields->addWidget(info);fields->addStretch();
+    auto *publishPage=new QWidget;
+    pages->addWidget(scrollPane(publishPage));
     pages->addWidget(scrollPane(metadata));
+    connect(pages,&QStackedWidget::currentChanged,this,[this](int page){emit publishChanged(page==1);});
     auto *resetAll=panel("resetAll");
     resetAll->setFixedHeight(42);
     auto *revert=button("revert","Reset all adjustments","reset","Restore the defaults for this photo");
@@ -89,8 +95,8 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     filmAndCat->addWidget(catBlock);
     filmBlock->hide();
     connect(group,&QButtonGroup::idClicked,this,[=,scroll=std::array<int,2>{},active=0](int i) mutable {
-        pages->setCurrentIndex(i==2?1:0);
-        if(i==2 || i==active)return;
+        pages->setCurrentIndex(i<2?0:i-1);
+        if(i>=2 || i==active)return;
         scroll[active]=area->verticalScrollBar()->value();
         active=i;
         filmAndCat->setDirection(i==0?QBoxLayout::TopToBottom:QBoxLayout::BottomToTop);
@@ -118,7 +124,31 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     curves();
     autoCurves();
     stack->addStretch();
+    stack=column(publishPage);
+    auto *sizeControls=column(nullptr,5);
+    sizeControls->setContentsMargins(18,16,18,13);
+    publishSize=combo("publishSize",{});
+    for(int edge:ExportOptions::fitEdges)publishSize->addItem(QString("%1 px").arg(edge),edge);
+    publishSize->setAccessibleName("Fit image by long edge");
+    setting(sizeControls,"publishSize","Long edge",publishSize);
+    publishPixels=new QLabel;
+    publishPixels->setObjectName("publishPixels");
+    publishPixels->setAlignment(Qt::AlignRight);
+    sizeControls->addWidget(publishPixels);
+    stack->addLayout(sizeControls);
+    connect(publishSize,&QComboBox::currentIndexChanged,this,[this]{emit publishSizeChanged(publishEdge());});
+    addSliders(section("publish"),"publish");
+    stack->addStretch();
     setEdit(catalog.defaults);
+}
+
+int Inspector::publishEdge() const {return publishSize->currentData().toInt();}
+void Inspector::setPublishEdge(int edge) {
+    const int i=publishSize->findData(edge);
+    if(i>=0)publishSize->setCurrentIndex(i);
+}
+void Inspector::setPublishDimensions(QSize size) {
+    publishPixels->setText(QString("%1 × %2 px").arg(size.width()).arg(size.height()));
 }
 
 void Inspector::resizeEvent(QResizeEvent *) {scopes->setFixedHeight(qRound(.85*width()));}
@@ -196,7 +226,7 @@ QVBoxLayout *Inspector::section(QString key,bool open) {
     h->addWidget(expand);h->addWidget(help);h->addStretch();h->addWidget(clear);
     if (key!="conversion") {
         const auto id=key=="adaptation"?QString("cat"):key;
-        Q_ASSERT(gradingSections.contains(id) || filmSections.contains(id));
+        Q_ASSERT(switchableSections.contains(id));
         auto *toggle=new Switch(id,title);
         switches.insert(id,toggle);
         bodies.insert(id,body);
@@ -477,7 +507,7 @@ void Inspector::setEdit(const Edit &e) {
     paper->setCurrentIndex(catalog.papers.indexOf(e.film.paper));
     filmMode->setCurrentIndex(e.film.mode);
     for(auto *box:{stock,paper})box->setToolTip(box->currentText());
-    for(const auto &id:gradingSections+filmSections) {
+    for(const auto &id:switchableSections) {
         const bool on=!e.bypassed.contains(id);
         switches[id]->setChecked(on);
         bodies[id]->setEnabled(on);

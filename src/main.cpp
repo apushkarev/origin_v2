@@ -24,6 +24,11 @@ int develop(const QCommandLineParser &parser) {
             else if(ext!="tif" && ext!="tiff")origin::fail("Unknown output extension.");
         }
         o.gpu=!parser.isSet("cpu-export");
+        if(parser.isSet("fit")) {
+            bool ok=false;
+            o.longEdge=parser.value("fit").toInt(&ok);
+            if(!ok || o.longEdge==0)origin::fail("Use --fit with 1920, 2560 or 3840.");
+        }
         o.tiffBits=parser.value("bits").toInt();
         const bool pq=parser.isSet("hdr");
         if(pq && (parser.isSet("p3") || (o.format!=F::Avif && o.format!=F::Jxl)))
@@ -94,6 +99,7 @@ int main(int argc,char **argv) {
     parser.addOption({"tiff","Develop one RAW to TIFF and print JSON diagnostics.","file"});
     parser.addOption({"export","Export one RAW as TIFF, JPEG, JXL, AVIF, PNG or conversion-only DNG.","file"});
     parser.addOption({"cpu-export","Force CPU export."});
+    parser.addOption({"fit","Limit the long edge to 1920, 2560 or 3840 px with Bicubic Smoother.","pixels"});
     parser.addOption({"bits","Depth for TIFF (8 or 16), JPEG XL (10, 12 or 16), AVIF (10).","depth","16"});
     parser.addOption({"zip","Use TIFF ZIP compression (default)."});
     parser.addOption({"no-zip","Use uncompressed TIFF."});

@@ -1,5 +1,12 @@
 {
   "sliders": {
+    "publish": [
+      ["pubHigh", "High Pass", 0, 100, 1, 100, "", "%"],
+      ["pubLight", "Lighten", 0, 100, 1, 100, "", "%"],
+      ["pubDark", "Darken", 0, 100, 1, 100, "", "%"],
+      ["pubTexture", "Texture", 0, 100, 1, 100, "", "%"],
+      ["pubGlobal", "Global", 0, 100, 1, 50, "", "%"]
+    ],
     "planck": [
       [
         "cct",
@@ -396,6 +403,36 @@
     ]
   },
   "help": {
+    "publishSize": {
+      "title": "Fit image",
+      "text": "Set the maximum long edge in output pixels. Smaller images keep their original size. Export starts with this selection.",
+      "note": "100% shows one output pixel per screen pixel. Zoom and pan freely without changing the exported size."
+    },
+    "publish": {
+      "title": "Web sharpening",
+      "text": "Enhance fine texture after resizing. Hold Compare to see the same grade without sharpening. The switch bypasses all four filters and keeps their settings.",
+      "note": "Sharpening applies to fitted display exports. Original size, linear DNG and ACEScct TIFF skip this step."
+    },
+    "pubHigh": {
+      "title": "High Pass",
+      "text": "Bring out fine detail with a 1 px High Pass blended in Overlay mode. At 100% this uses the action’s 50% overlay opacity."
+    },
+    "pubLight": {
+      "title": "Lighten",
+      "text": "Strengthen the light side of fine detail at 0.3 px. A green-channel edge mask and a gradual falloff near white protect bright boundaries."
+    },
+    "pubDark": {
+      "title": "Darken",
+      "text": "Strengthen the dark side of fine detail at 0.4 px. The effect fades toward black and along strong edges."
+    },
+    "pubTexture": {
+      "title": "Texture",
+      "text": "Extract texture with a 1 px edge-preserving Surface Blur approximation at threshold 32. An asymmetric curve favors dark details and restrains bright fringes."
+    },
+    "pubGlobal": {
+      "title": "Global",
+      "text": "Blend the four effects with the resized image. At 0% you get the clean resize, at 50% the two have equal weight, and at 100% you see the full effect."
+    },
     "conversion": {
       "title": "Conversion Settings",
       "text": "Scene light selects a profile transform. Choose white balance separately. Press W and click an evenly lit, unclipped gray patch to sample RGB gains.",

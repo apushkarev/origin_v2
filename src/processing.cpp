@@ -147,7 +147,7 @@ bool Edit::setNeutral(double r,double g,double b) {
 QJsonObject Edit::json() const {
     QJsonObject result{{"profile", camera}, {"lamp", lamp}, {"recovery", recovery}, {"locked", locked},
                        {"wbMode", wb=="Follow source" ? "source" : wb=="Sampled" ? "sampled" : "shot"}};
-    for(const auto &id:gradingSections+filmSections)result[id+"On"]=!bypassed.contains(id);
+    for(const auto &id:switchableSections)result[id+"On"]=!bypassed.contains(id);
     result["filmOn"]=film.enabled;
     result["filmStock"]=film.stock;
     result["filmPrint"]=film.paper;
