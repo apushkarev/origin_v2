@@ -239,7 +239,10 @@ private slots:
         QCOMPARE(scope->height(),qRound(.85*scope->width()));
         QVERIFY(btn("spectrum")->isVisible());
         snapshot("compact");
-        for(auto *tab:{btn("adjust"),btn("filmTab"),btn("publishTab"),geometry}) {
+        int previousRight=-1;
+        for(auto *tab:{btn("adjust"),btn("filmTab"),geometry,btn("publishTab")}) {
+            QVERIFY(tab->x()>previousRight);
+            previousRight=tab->geometry().right();
             QVERIFY(tab->parentWidget()->rect().contains(tab->geometry()));
             QVERIFY(tab->width()>=tab->sizeHint().width());
         }

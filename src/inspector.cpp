@@ -16,6 +16,26 @@ QScrollArea *scrollPane(QWidget *w) {
     s->setWidget(w);
     return s;
 }
+// QPushButton uses a style-defined gap. Keep the glyph at its original
+// size and give its icon slot a little extra room on the label side.
+QPushButton *toolTab(const QString &id,const QString &label,const QString &icon) {
+    auto *tab=button(id,label,icon);
+    auto slot=tab->iconSize();
+    slot.rwidth()+=3;
+    QIcon padded;
+    for(auto state:{QIcon::Off,QIcon::On}) {
+        const auto image=tab->icon().pixmap({96,96},1.,QIcon::Normal,state).toImage();
+        const int width=qRound(double(image.height())*slot.width()/slot.height());
+        padded.addPixmap(QPixmap::fromImage(image.copy(0,0,width,image.height())),QIcon::Normal,state);
+    }
+    tab->setIcon(padded);
+    tab->setIconSize(slot);
+    tab->setProperty("tab",true);
+    tab->setFixedHeight(44);
+    tab->setCheckable(true);
+    return tab;
+}
+
 class Switch : public QPushButton {
 public:
     Switch(const QString &id,const QString &title) {
@@ -46,15 +66,15 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     auto *h=row(tabs,8,2);
     auto *pages=new QStackedWidget;
     auto *group=new QButtonGroup(this);
-    const QStringList ids{"adjust","filmTab","publishTab","geometryTab"};
-    const QStringList labels{"Adjust","Film","Publish","Geometry"};
-    const QStringList icons{"sliders","film","export","grid"};
-    for(int i=0;i<ids.size();++i) {
-        auto *tab=button(ids[i],labels[i],icons[i]);
-        tab->setProperty("tab",true);
-        tab->setFixedHeight(44);tab->setCheckable(true);tab->setChecked(i==0);
-        group->addButton(tab,i);h->addWidget(tab);
-    }
+    auto addTab=[&](const QString &id,const QString &label,const QString &icon) {
+        auto *tab=toolTab(id,label,icon);
+        group->addButton(tab,h->count());h->addWidget(tab);
+    };
+    addTab("adjust","Adjust","sliders");
+    addTab("filmTab","Film","film");
+    addTab("geometryTab","Geometry","grid");
+    addTab("publishTab","Publish","export");
+    group->button(0)->setChecked(true);
     h->addStretch();
     root->addWidget(tabs);root->addWidget(pages,1);
     auto *adjust=new QWidget;
@@ -62,12 +82,15 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     auto *area=scrollPane(adjust);
     area->setObjectName("controls");
     pages->addWidget(area);
-    auto *publishPage=new QWidget;
-    pages->addWidget(scrollPane(publishPage));
     auto *geometryPage=new QWidget;
     geometryPage->setObjectName("geometryPage");
     pages->addWidget(geometryPage);
-    connect(pages,&QStackedWidget::currentChanged,this,[this](int page){emit publishChanged(page==1);});
+    auto *publishPage=new QWidget;
+    auto *publishArea=scrollPane(publishPage);
+    pages->addWidget(publishArea);
+    connect(pages,&QStackedWidget::currentChanged,this,[this,pages,publishArea]{
+        emit publishChanged(pages->currentWidget()==publishArea);
+    });
     auto *resetAll=panel("resetAll");
     resetAll->setFixedHeight(42);
     auto *revert=button("revert","Reset all adjustments","reset","Restore the defaults for this photo");
