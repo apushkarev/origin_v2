@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.20.4 LANGUAGES CXX)
+project(Origin VERSION 0.21.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,7 +14,7 @@ add_library(origin_ui STATIC
     src/output.cpp src/output.h src/edits.cpp src/edits.h src/autocurve.cpp src/autocurve.h
     src/scene.cpp src/scene.h src/localtone.cpp src/localtone.h
     src/display.cpp src/display.h src/drt_kernel.h src/preview.h src/raw.cpp src/raw.h src/recovery_kernel.h src/develop.cpp
-    src/profile.cpp src/profile.h
+    src/profile.cpp src/profile.h src/profiling.cpp src/profiling.h
     src/processing.cpp src/processing.h
     src/widgets.cpp src/widgets.h
     src/scopes.cpp src/scopes.h
@@ -26,6 +26,8 @@ include(cmake/Trichromate.cmake)
 target_include_directories(origin_ui PUBLIC src)
 target_link_libraries(origin_ui PUBLIC Qt6::Widgets Qt6::Concurrent PRIVATE origin_libraw)
 if(APPLE)
+    set_source_files_properties(src/profiling.cpp PROPERTIES COMPILE_OPTIONS "-fblocks;-fno-math-errno")
+    target_link_libraries(origin_ui PRIVATE "-framework Accelerate")
     enable_language(OBJCXX)
     target_sources(origin_ui PRIVATE src/edr.mm src/waveform.mm src/preview.mm src/spatial.mm src/sensor.mm src/openpanel.mm)
     set_source_files_properties(src/edr.mm src/waveform.mm src/preview.mm src/spatial.mm src/sensor.mm src/openpanel.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -34,12 +36,18 @@ if(APPLE)
     qt_add_resources(origin_ui shaders PREFIX "/" BASE . FILES src/hdr_kernel.h src/monitor.metal src/wave_kernel.h src/skin_kernel.h)
     qt_add_resources(origin_ui preview_shaders PREFIX "/" BASE . FILES src/film_kernel.h src/curve_kernel.h src/preview_kernel.h src/fit_kernel.h src/publish_kernel.h src/drt_kernel.h src/camera_kernel.h
         src/spatial_kernel.h src/recovery_kernel.h src/sensor_kernel.h src/analysis_kernel.h src/scope_kernel.h)
+else()
+    set(BLA_SIZEOF_INTEGER 4)
+    find_package(LAPACK REQUIRED)
+    find_path(CBLAS_INCLUDE_DIR cblas.h PATH_SUFFIXES openblas REQUIRED)
+    target_include_directories(origin_ui PRIVATE "${CBLAS_INCLUDE_DIR}")
+    target_link_libraries(origin_ui PRIVATE LAPACK::LAPACK)
 endif()
 file(GLOB samples CONFIGURE_DEPENDS assets/previews/*.jpg)
 file(GLOB_RECURSE notices CONFIGURE_DEPENDS licenses/*)
 qt_add_resources(origin_ui notices PREFIX "/" BASE . FILES ${notices})
 qt_add_resources(origin_ui studio PREFIX "/" BASE assets
-    FILES assets/Origin.png assets/lights.json assets/settings.json assets/photos.json
+    FILES assets/Origin.png assets/lights.json assets/surfaces.f64 assets/surfaces.json assets/settings.json assets/photos.json
           assets/icons.png assets/icons.json assets/style.qss ${samples})
 
 add_executable(origin WIN32 MACOSX_BUNDLE src/main.cpp)
@@ -67,12 +75,13 @@ if(APPLE)
 else()
     set(runtime_data "$<TARGET_FILE_DIR:origin>/resources/config/data")
 endif()
-file(GLOB_RECURSE camera_files CONFIGURE_DEPENDS config/data/cameras/* config/data/capture/*)
+file(GLOB_RECURSE camera_files CONFIGURE_DEPENDS config/data/cameras/*)
 set_property(TARGET origin APPEND PROPERTY LINK_DEPENDS
     ${camera_files} "${CMAKE_CURRENT_SOURCE_DIR}/config/data/d3500-reference.json" "${generated}/trichromate/manifest.json")
 add_custom_command(TARGET origin POST_BUILD
+    # Retire stale precomputed camera packages on incremental builds, too.
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${runtime_data}/capture" "${runtime_data}/cameras"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/config/data/cameras" "${runtime_data}/cameras"
-    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/config/data/capture" "${runtime_data}/capture"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/config/data/d3500-reference.json" "${runtime_data}"
     COMMAND "${CMAKE_COMMAND}" -E copy_directory "${generated}/trichromate" "${runtime_data}/trichromate"
     VERBATIM)
@@ -93,6 +102,10 @@ if(BUILD_TESTING)
     endif()
     add_executable(tone_study EXCLUDE_FROM_ALL research/shadows/study.cpp)
     target_link_libraries(tone_study PRIVATE origin_ui)
+    add_executable(profiling_tests tests/test_profiling.cpp)
+    target_link_libraries(profiling_tests PRIVATE origin_ui)
+    target_compile_definitions(profiling_tests PRIVATE TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    add_test(NAME spectral_profiling COMMAND profiling_tests)
     add_executable(raw_tests tests/test_raw.cpp)
     target_link_libraries(raw_tests PRIVATE origin_ui)
     target_compile_definitions(raw_tests PRIVATE TEST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")

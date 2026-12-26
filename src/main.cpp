@@ -63,7 +63,7 @@ int develop(const QCommandLineParser &parser) {
         auto e=raw->defaults(catalog);
         if(parser.isSet("lamp")) {
             e.lamp=parser.value("lamp");
-            if(catalog.groups["Planckian"].contains(e.lamp))e.values["cct"]=raw->profile->at(e.lamp).cct;
+            if(int t=origin::planckTemperature(e.lamp))e.values["cct"]=t;
         }
         const auto wb=parser.value("wb");
         if(wb!="shot" && wb!="source")origin::fail("Choose shot or source for --wb.");
@@ -109,7 +109,7 @@ int main(int argc,char **argv) {
     parser.addOption({"effort","JPEG XL effort, 1 to 9.","effort","7"});
     parser.addOption({"distance","Enable lossy JPEG XL, distance 0.1 to 10.","distance"});
     parser.addOption({"wb","Camera white balance for export (shot or source).","mode","shot"});
-    parser.addOption({"lamp","Use a discrete SSF Works illuminant for export.","id"});
+    parser.addOption({"lamp","Select a scene light for export, e.g. D50, Sun-50, P4570 or Custom.","id"});
     parser.addOption({"profile-ev","Pre-profile exposure for export.","stops","0"});
     parser.addOption({"exposure","Scene exposure for export.","stops","0"});
     parser.addOption({"hdr","Rec.2100 PQ, 1000 nits, P3-D65 limited. JPEG XL defaults to 12-bit."});

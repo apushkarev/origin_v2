@@ -17,19 +17,6 @@ constexpr Matrix identity{{1,0,0},{0,1,0},{0,0,1}};
 constexpr Matrix shift{{1.02,-.02,0},{-.005,1.01,-.005},{.01,.01,.98}};
 constexpr Vec one{1,1,1};
 
-QJsonObject probes(const QString &directory,const QString &camera,const QString &revision) {
-    QJsonObject result;
-    if(revision.isEmpty())return result;
-    QFile file(dataRoot()+"/"+directory+"/"+camera+"/"+revision+"/manifest.json");
-    if(!file.open(QIODevice::ReadOnly))fail("Missing profile manifest");
-    const auto list=QJsonDocument::fromJson(file.readAll()).object()["anchors"].toArray();
-    for(auto lamp:list) {
-        auto a=lamp.toObject();
-        result.insert(a["id"].toString(),a["probes"].toObject()["balanced_rgb"]);
-    }
-    return result;
-}
-
 double peak(Vec v) {return std::max({std::abs(v.x),std::abs(v.y),std::abs(v.z)});}
 
 struct Errors {
@@ -120,19 +107,15 @@ void sensorCases() {
 
 void verify(const QString &camera) {
     auto p=Profile::installed(dataRoot(),camera);
-    auto samples=probes("cameras",camera,p.revision);
-    auto extra=probes("capture",camera,p.captureRevision);
     Errors errors;
-    for(const auto &anchor:p.anchors) {
-        auto reference=samples.value(anchor->id).toArray();
-        if(reference.empty())reference=extra.value(anchor->id).toArray();
-        if(reference.empty())fail("Missing balanced RGB probes");
+    auto ids=p.lights.keys();
+    ids<<"P4570";
+    for(const auto &id:ids) {
+        auto anchor=p.resolve(id);
         std::vector<Vec> rgb{{0,0,0},{-.01,.001,.2},{1,0,0},{0,2,0},{0,0,3},{.6,.599,.6},
                              {.1,.1025,.1025},{.001,.4,.3},{.009,.008,.011},{3,2,1}};
-        for(auto row:reference) {
-            auto v=row.toArray();
-            rgb.push_back({v[0].toDouble(),v[1].toDouble(),v[2].toDouble()});
-        }
+        rgb.insert(rgb.end(),{{0,0,0},{-.01,.002,.001},{.18,.18,.18},{.5,.23,.08},
+                              {.85,.96,.76},{.04,.05,.7},{1.6,1.1,.4},{3.2,2.2,.8},{4,4,4}});
         std::mt19937 rng(2026);
         auto channel=[&]{return double(rng())/rng.max();};
         for(int i=0;i<768;++i)rgb.push_back({channel(),channel(),channel()});
@@ -143,7 +126,7 @@ void verify(const QString &camera) {
         errors.compare(anchor,input,{1.53,1.1,2.02},shift);
     }
     std::printf("%s  %lld lights  %zu samples  mean %.8g  max %.8g %s (%g %g %g)  extension delta %zu\n",
-        qPrintable(camera),static_cast<long long>(p.anchors.size()),errors.samples,errors.sum/errors.samples,
+        qPrintable(camera),static_cast<long long>(ids.size()),errors.samples,errors.sum/errors.samples,
         errors.worst,qPrintable(errors.light),errors.value.x,errors.value.y,errors.value.z,errors.flagErrors);
     // The single-cell edge blend has a slope of up to 48. Bound both this
     // worst case and the mean relative to full scale (peak AP1 for HDR).
@@ -165,6 +148,6 @@ int main(int argc,char **argv) {
         double fraction=0;
         input.pixels[1].r=std::numeric_limits<float>::infinity();
         if(cameraToLinear(input,{},one,identity,fraction).buffer)fail("Published invalid AP1");
-        for(auto key:{"canon-eos-r5-mark-ii","canon-eos-r6-mark-ii","nikon-d3500","nikon-z-f","olympus-stylus-1","olympus-xz-2"})verify(key);
+        for(auto key:{"canon-eos-r5-mark-ii","canon-eos-r6-mark-ii","leica-m9","nikon-d3500","nikon-z-f","olympus-stylus-1","olympus-xz-2"})verify(key);
     } catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 }

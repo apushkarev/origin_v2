@@ -196,7 +196,7 @@ void Inspector::source(const Edit &base,bool sensor) {
     lock->setVisible(!embedded);spectrum->setVisible(!embedded);
     recovery->setToolTip(raw?"Estimate clipped channels before conversion. J shows the original clipping.":"");
     family->clear();family->addItems(embedded?QStringList{base.lamp}:catalog.families);
-    controls["cct"]->setToolTip(raw?"Snaps to the nearest installed Planckian anchor.":"");
+    controls["cct"]->setToolTip(raw?"Fit camera color at the selected Planckian temperature.":"");
 }
 void Inspector::display(const Frame &f,int t) {
     if (t!=target) {target=t;setEdit(current);}
@@ -277,15 +277,7 @@ void Inspector::addSliders(QVBoxLayout *v,QString section) {
         connect(w,&SliderRow::changed,this,[this,key,s](double n){
             auto e=current;
             e.values[key]=std::clamp(qRound(n/s.step)*s.step,s.low,s.high);
-            if(raw && key=="cct") {
-                const double requested=e.values[key];
-                double best=1e9;
-                for(const auto &id:catalog.groups.value("Planckian")) {
-                    double k=catalog.lights.value(id).cct;
-                    if(std::abs(k-requested)<best) {best=std::abs(k-requested);e.lamp=id;e.values[key]=k;}
-                }
-                if(e==current) {setEdit(e);return;}
-            }
+            if(raw && key=="cct")e.lamp="P"+QString::number(qRound(e.values[key]));
             emit edited(e);
         });
         v->addWidget(w);
@@ -297,7 +289,7 @@ void Inspector::conversion() {
     family=combo("family",catalog.families);
     setting(v,"family","Scene light",family);
     connect(family,&QComboBox::textActivated,this,[this](QString f){
-        if (f==catalog.lights.value(current.lamp).group) return;
+        if (f==catalog.light(current).group) return;
         static const QMap<QString,QString> defaults={{"Planckian","P5500"},{"Fluorescent","FL11"},
             {"Measured daylight","Sun-50"},{"Blue Bump LED","LED-B4"}};
         const auto ids=catalog.groups.value(f);
@@ -512,7 +504,7 @@ void Inspector::setEdit(const Edit &e) {
     swatches->refresh(lamp.group,lamp.id,target,e.locked);
     refreshWhiteBalance();
     lock->setChecked(e.locked);lock->setIcon(glyph(e.locked?"lock":"unlock"));
-    spectrum->setText(lamp.id=="Honeycomb-4690"?"4690 K  ·  SPD":
+    spectrum->setText(lamp.id=="Custom"?"Measured SPD":lamp.id=="Honeycomb-4690"?"4690 K  ·  SPD":
         QString("%1 K  ·  %2%3").arg(qRound(lamp.cct)).arg(lamp.duv>=0?"+":"").arg(lamp.duv,0,'f',4));
     recovery->setCurrentText(e.recovery);
     filmOn->setChecked(e.film.enabled);
@@ -570,12 +562,12 @@ void Inspector::showHelp(QString key) {
         if(key=="family") {
             auto options=content["options"].toObject();
             options["Honeycomb 4690 K"]="Capture spectrum assumed for the DSC_9435 chart session.";
-            options["Planckian"]="CCT snaps to the closest installed camera transform. Tint acts before the profile.";
+            options["Planckian"]="Origin fits camera color to the spectrum at the selected temperature. Tint acts before the profile.";
             for(const auto &group:catalog.families)if(!options.contains(group))
                 options[group]="Use the "+group+" profile transform.";
             content["options"]=options;
         }
-        if(key=="cct")content["note"]="This profile is discrete. The CCT slider snaps to the nearest installed anchor.";
+        if(key=="cct")content["note"]="The selected temperature determines the Planckian spectrum used for camera profiling.";
         if(key=="conversion") {
             auto options=content["options"].toObject();
             options["As shot"]="Use the green-normalized camera metadata gains.";
@@ -591,10 +583,10 @@ void Inspector::showHelp(QString key) {
         }
         if(defaults.matrixOnly() && (key=="family" || key=="conversion")) {
             const auto reason=defaults.lamp=="Embedded DNG"?
-                "Origin uses the DNG color matrix when no matching profile is installed or the file indicates that WB may already be applied.":
-                "No SSF Works profile is installed for this Olympus camera. Origin is using LibRaw’s camera matrix.";
+                "Origin uses the DNG color matrix when no matching sensor measurements are installed or the file indicates that WB may already be applied.":
+                "No SSF measurements are installed for this Olympus camera. Origin is using LibRaw’s camera matrix.";
             content={{"title",content["title"]},{"text",reason},
-                     {"note","Scene light choices require a matching camera profile and unbalanced RGB. As shot uses the recorded neutral. Press W to sample a new one. Creative CAT stays independent."}};
+                     {"note","Scene light choices require matching camera measurements and unbalanced RGB. As shot uses the recorded neutral. Press W to sample a new one. Creative CAT stays independent."}};
         }
     }
     const QMap<QString,QString> names={{"family","Scene light"},{"recovery","Recovery"}};

@@ -51,7 +51,7 @@ void cameraBenchmark(const QString &path) {
     Viewport zoom{native,QRect((native.width()-width)/2,(native.height()-height)/2,width,height)};
     auto pan=zoom;
     pan.area.translate(171,67);
-    if(!raw->profile->anchors.contains("Sun-50") || !raw->profile->anchors.contains("D50"))
+    if(!raw->profile->lights.contains("Sun-50") || !raw->profile->lights.contains("D50"))
         fail("Camera benchmark requires Sun and D50");
     std::printf("Fit %dx%d  native detail %dx%d\n",fit.width(),fit.height(),width,height);
     const char *names[]={"First Fit","Profile EV","Scene light","White balance (Off)","Scene EV",

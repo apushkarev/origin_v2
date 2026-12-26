@@ -1,50 +1,50 @@
 {
   "cameras": {
     "canon-eos-r5-mark-ii": {
-      "manifest": "canon-eos-r5-mark-ii/4fbbfdca8a590ccf/manifest.json",
-      "revision": "4fbbfdca8a590ccf",
-      "sha256": "f7a23fb690ecdbb30aee36da647c0db6c70829ce209decca95872b7224b81a8b"
+      "measurement": "canon-eos-r5-mark-ii/0cbfd29feeb6b6f6.ssf-camera.json",
+      "revision": "0cbfd29feeb6b6f6",
+      "sha256": "0cbfd29feeb6b6f6121744d550885b504243a57e6e88b1dc0d35c3484c9c5b34"
     },
     "canon-eos-r6-mark-ii": {
-      "manifest": "canon-eos-r6-mark-ii/bf45b863870dfb63/manifest.json",
-      "revision": "bf45b863870dfb63",
-      "sha256": "1c44cbfa46a05927c71e8070b1711616c6ca95f53a0e44640779d639a8be5e6d"
+      "measurement": "canon-eos-r6-mark-ii/a9efde8a70c3fb5f.ssf-camera.json",
+      "revision": "a9efde8a70c3fb5f",
+      "sha256": "a9efde8a70c3fb5fab772047c47a460c403cefcd5fb2790b74cccadc4340d755"
     },
     "leica-m9": {
-      "manifest": "leica-m9/5ae30165daac6b54/manifest.json",
-      "revision": "5ae30165daac6b54",
-      "sha256": "492dc762a7673b83778d1f3f897cb62784478148bd5b4a531bae87336d422109"
-    },
-    "nikon-d3500": {
-      "manifest": "nikon-d3500/1fed4842324c8452/manifest.json",
-      "revision": "1fed4842324c8452",
-      "sha256": "f79d058b4e284fb053c9ac0b0c12a5e76db0423183522a62764f796b6735faaf"
+      "measurement": "leica-m9/115552ea453c6f21.ssf-camera.json",
+      "revision": "115552ea453c6f21",
+      "sha256": "115552ea453c6f2190f6a7b5aacef062be3fa897ae1edbab91cfff6e714d3392"
     },
     "nikon-d3400": {
-      "manifest": "nikon-d3400/13a2b1c967581427/manifest.json",
-      "revision": "13a2b1c967581427",
-      "sha256": "5309194f4d7580e5c5feb51e6c71f7e59f102f213fdb19928661d5a32028e44f"
+      "measurement": "nikon-d3400/bf64ac5588ce8661.ssf-camera.json",
+      "revision": "bf64ac5588ce8661",
+      "sha256": "bf64ac5588ce8661a6a0d9c7414823f7c0f32471c3d8ed3dd11282eed118e676"
     },
-    "nikon-z-f": {
-      "manifest": "nikon-z-f/5159306385348085/manifest.json",
-      "revision": "5159306385348085",
-      "sha256": "69d8aac21e13e14c7e21c8fce16fa5fb2e3ff522806d1da7e954a84e2257357b"
-    },
-    "olympus-stylus-1": {
-      "manifest": "olympus-stylus-1/dd8ee0cb33b2dc5f/manifest.json",
-      "revision": "dd8ee0cb33b2dc5f",
-      "sha256": "b84f53920b2f80ea837b6aba59b5df42a8d972d032acebc3fa839e5c645556e6"
-    },
-    "olympus-xz-2": {
-      "manifest": "olympus-xz-2/def0517e8c649888/manifest.json",
-      "revision": "def0517e8c649888",
-      "sha256": "83bd707aee6558ad0c65cd0978d2b1cb395bfec721ef5148a5f8b1f858c5fbe2"
+    "nikon-d3500": {
+      "measurement": "nikon-d3500/071a9708462b481a.ssf-camera.json",
+      "revision": "071a9708462b481a",
+      "sha256": "071a9708462b481abfe6feecbed5f87bec389d7acf52aeda417a0a7d63fc9f66"
     },
     "nikon-d5600": {
-      "manifest": "nikon-d5600/a8fe1beb60738999/manifest.json",
-      "revision": "a8fe1beb60738999",
-      "sha256": "78481ba33513b64fbf32d106cf253b6300cd2941a621e88bb4d458658b770ff3"
+      "measurement": "nikon-d5600/1385f8a1b93be06d.ssf-camera.json",
+      "revision": "1385f8a1b93be06d",
+      "sha256": "1385f8a1b93be06d140827f7a387b9425294af4fe6025206dca89f5d25542640"
+    },
+    "nikon-z-f": {
+      "measurement": "nikon-z-f/04622feb23ae8a67.ssf-camera.json",
+      "revision": "04622feb23ae8a67",
+      "sha256": "04622feb23ae8a67a2e4229474c96cd856b0df307ed349bdd77e534750eaa713"
+    },
+    "olympus-stylus-1": {
+      "measurement": "olympus-stylus-1/5ee0d51e48e42dcc.ssf-camera.json",
+      "revision": "5ee0d51e48e42dcc",
+      "sha256": "5ee0d51e48e42dcca143bd35e81614b5a9a0d6885596372193f8450129cfc26b"
+    },
+    "olympus-xz-2": {
+      "measurement": "olympus-xz-2/3858f01e3693d98e.ssf-camera.json",
+      "revision": "3858f01e3693d98e",
+      "sha256": "3858f01e3693d98e03a84109af3dd067b96561825044e5422aedcfc25763506d"
     }
   },
-  "schema": "ssf-works.library/1"
+  "schema": "ssf-works.measurements/1"
 }

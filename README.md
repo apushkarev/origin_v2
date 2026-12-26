@@ -4,13 +4,13 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Canon EOS R5 Mark I
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.20.4) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.21.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Origin skips subfolders and loads matching edit sidecars. One progress dialog covers the batch. The first readable photo opens in the viewer. Origin loads the other previews in parallel and preserves file order. Embedded JPEG and RGB previews, including Leica M9 thumbnails, appear while Origin develops the visible edits. Processing and export always use the original RAW.
 
-If some RAWs are unsupported or unreadable, hover over the **Skipped** count in the top bar for filenames and reasons. If none can open, the current filmstrip and last folder stay unchanged. Origin matches camera profiles automatically. The camera model appears beside the filename. Click the filename to check the profile revision in **Photo info**.
+If some RAWs are unsupported or unreadable, hover over the **Skipped** count in the top bar for filenames and reasons. If none can open, the current filmstrip and last folder stay unchanged. Origin matches camera measurements automatically. The camera model appears beside the filename. Click the filename to check the measurement revision in **Photo info**.
 
-1. **Conversion Settings** starts with **As shot** white balance and **Measured daylight → Sun** for cameras with the supplied SSF profiles. Changing Scene light selects the color transform. As shot keeps the camera’s green-normalized gains. **Follow source** explicitly links the gains to the chosen illuminant. To reproduce DSC_9435, choose **Honeycomb 4690 K** with **Follow source**. Planckian CCT snaps to the available anchors. Click the Kelvin readout for the spectrum.
+1. **Conversion Settings** starts with **As shot** white balance and **Measured daylight → Sun** for cameras with the supplied SSFs. Changing Scene light selects the color transform. As shot keeps the camera’s green-normalized gains. **Follow source** explicitly links the gains to the chosen illuminant. To reproduce DSC_9435, choose **Honeycomb 4690 K** with **Follow source**. Planckian CCT fits the selected temperature from 2200 to 10000 K in 10 K steps. Click the Kelvin readout for the spectrum.
 2. **Profile EV** scales balanced input before the camera profile. Its effect stays visible. **Scene tone → Exposure** changes brightness independently after conversion, before film and both creative CAT stages. For a capture one stop low, try Profile EV +1 with Exposure at 0. Click a setting name for help, drag it to adjust, type values or double-click a slider to reset.
 3. **Fit** renders in linear light at the physical size of the photo in the viewer, including Retina scaling, up to the camera resolution. Zooming develops the visible region with a small margin. **100%** maps one source pixel to one physical display pixel. **50%** maps two source pixels across each display pixel. Pan to reuse the overlap. Click the filename in the second toolbar to open **Photo info**. Move over the image to inspect camera RGB before white balance and exposure. The Scene and Display scope switches are independent of the curve editor.
 4. **[Publish](#publish)** previews sharpening on a resized image. Choose the long edge and inspect texture at 100%. Hold **Compare** to check the unsharpened resize.
@@ -37,17 +37,17 @@ The active thumbnail follows the edited whole image even while zoomed or holding
 
 Use Ctrl in place of Command on Windows. Drag the black point right on the bottom edge and the white point left on the top edge to increase contrast. Drag either endpoint vertically along its side to set the output level. Right-click an interior curve point to remove it. Positive **Blacks** deepens the darkest tones. Negative values lift them.
 
-## Canon Mark II profiles
+## Canon Mark II measurements
 
-The EOS R5 Mark II and EOS R6 Mark II use separate SSF Works profiles. Open the original **CR3** or a matching DxO **Linear DNG** and check **Photo info** for the camera and revision. Origin only selects these profiles for the Mark II models.
+The EOS R5 Mark II and EOS R6 Mark II use separate SSF Works measurements. Open the original **CR3** or a matching DxO **Linear DNG** and check **Photo info** for the camera and revision. Origin only selects these sensors for the Mark II models.
 
-Each profile uses the supplied RAW-to-ACES sensitivities from wetadigital, sampled at 5 nm from 380 to 695 nm. SSF Works fits NN-B and a 33³ JzAzBz LUT for each of 56 illuminants using 864 CMP patches and 100 NIST skin spectra. The manifest records the SSF filename, checksum and simulated validation results. See the [data notice](licenses/RAW-to-ACES-data.txt).
+Each camera uses the RAW-to-ACES sensitivities from wetadigital, sampled at 5 nm from 380 to 695 nm. The measurement records the SSF filename and checksums. See the [data notice](licenses/RAW-to-ACES-data.txt).
 
 There is no Canon M13 exposure measurement in these files. Origin uses the usual provisional scale of 2. Adjust **Profile EV** to change placement before conversion. A DxO file may already include lens corrections, noise reduction and different signal scaling, so the two renderings can differ even with the same profile and white balance.
 
 ## Olympus profiles
 
-The supplied Stylus 1 profile covers the camera’s `STYLUS1,1s` identifier in ORF, Adobe DNG and camera RGB DxO Linear DNG files. Check **Photo info** for the active profile. The XZ-2 has a separate 56-light profile. Its December 17 studio ORF and Adobe Bayer DNG both open at 3968 × 2976 with a crop origin of (8, 10). Origin retains the sensor geometry and flags the optional post-demosaic lens warp as pending. The two formats carry different white levels, so exposure can differ by about 0.07 EV.
+The supplied Stylus 1 profile covers the camera’s `STYLUS1,1s` identifier in ORF, Adobe DNG and camera RGB DxO Linear DNG files. Check **Photo info** for the active profile. The XZ-2 has its own measured SSF. Its December 17 studio ORF and Adobe Bayer DNG both open at 3968 × 2976 with a crop origin of (8, 10). Origin retains the sensor geometry and flags the optional post-demosaic lens warp as pending. The two formats carry different white levels, so exposure can differ by about 0.07 EV.
 
 Other three-channel Olympus Bayer ORFs with usable LibRaw color data can open with **LibRaw matrix** when there is no installed SSF. Matrix conversion supports As shot and Sampled WB and creative CAT. The spectral Scene light choices require a matching SSF.
 
@@ -271,9 +271,9 @@ Choose **Vectorscope → Skin** to check the photo against the skin-tone guide. 
 
 ## Nikon D3400 and D5600 test profiles
 
-The temporary D3400 and D5600 profiles borrow the Nikon D3500 matrices and LUTs for highlight recovery experiments. **Photo info** names the donor camera. RGB export records include `testProfileSource`. Color accuracy is unverified on both bodies. Each NEF supplies its own black and saturation levels and as-shot white balance. The DSC_9435 chart calibration applies only to the original D3500 files.
+The temporary D3400 and D5600 entries borrow the Nikon D3500 SSF for highlight recovery experiments. **Photo info** names the donor camera. RGB export records include `testProfileSource`. Color accuracy is unverified on both bodies. Each NEF supplies its own black and saturation levels and as-shot white balance. The DSC_9435 chart calibration applies only to the original D3500 files.
 
-Each copy has a separate [camera index entry](config/data/cameras/index.json), camera ID, revision and manifest checksum. Removing the two entries disables these profiles. Origin requires a matching installed package for each Nikon NEF. The D3400 capture and reference copies are inactive.
+Each has a separate [camera index entry](config/data/cameras/index.json) and measurement checksum. They retain a snapshot of the D3500 sensitivity curves. Installing a new D3500 estimate leaves both test sensors unchanged.
 
 ## D3500 processing and calibration
 
@@ -286,17 +286,23 @@ Each copy has a separate [camera index entry](config/data/cameras/index.json), c
 
 [Calibration records](config/data/d3500-reference.json) are keyed by file SHA-256. The sensor digest and levels must also match. Other D3500 shots start with a provisional scale of 2, Sun and As shot. Adjust the source and Profile EV manually. A renamed file with the same bytes keeps its original calibration.
 
-## Camera profiles
+## On-demand camera profiling
 
-The [camera library](config/data/cameras/index.json) contains the supplied 56-light `Nikon D3500.ssf-profile` unchanged. It excludes the chart lamp. The separate [capture package](config/data/capture/index.json) adds Honeycomb-4690. It was generated by SSF Works from `sessions/D3500.ssf-session.json` using Adaptive PCA 4/5/4, the same 100 skin samples, held-out rows and hierarchical RBF settings. The normalized sensitivities match the supplied hash. A repeated D50 fit matched every matrix, bound and cube value. Only the supplemental lamp is added to the active library. Honeycomb is the assumed session light.
+Origin 0.21 reads [camera measurements](config/data/cameras/index.json) exported by SSF Works 2.1. Each revision contains 64 RGB sensitivity samples on a 380–695 nm grid, source information and any additional measured lights. Origin supplies the 56 standard SPDs and the [shared spectral reference](assets/surfaces.json). The D3500 measurement also carries the Honeycomb-4690 spectrum used for DSC_9435.
 
-[profile.cpp](src/profile.cpp) verifies the package and cube hashes, transform schema and embedded reference values. It applies NN-B, the normalized 33³ JzAzBz cube with replicated-edge Catmull–Rom interpolation, the signed range extension and D50 XYZ to AP1 transform. [develop.cpp](src/develop.cpp) caches clean float AP1 and applies Exposure, RGB and Y contrast, end trims and local luminance gains, saturation, optional Pre-simulation CAT and film, scene curves, Post-conversion CAT, [OpenDRT 1.1.0 Standard](src/display.cpp), the target transfer, display curves and Auto Curves. A preview change after conversion reuses the clean AP1 buffer. The viewer uses an sRGB presentation copy. A tagged P3 export retains the selected P3 output. The display transform follows the local Trichromate port of Jed Smith's OpenDRT. See [third-party notices](licenses/).
+[profile.cpp](src/profile.cpp) verifies identifiers, spectral grids and file and sample checksums. [profiling.cpp](src/profiling.cpp) integrates the selected spectrum against the SSF and 864 CMP patches plus 100 NIST skin spectra. It computes neutral gains and M13 normalization, solves the 19-term NN-B matrix and signed linear fallback, then models the remaining color error in normalized JzAzBz with a C² polyharmonic spline. The cubic kernel uses an affine tail, a 0.0001 ridge and distance damping beyond 0.35. The Planckian family shares a domain derived from 14 reference lights. The selected temperature determines the actual SPD.
+
+The multithreaded CPU solver uses Accelerate, Grand Central Dispatch and double-precision SIMD on Apple Silicon. It samples a 33³ float grid for the current light. CPU and Metal rendering share this grid, Catmull–Rom interpolation, the signed range extension and the D50 XYZ to AP1 transform. No camera LUTs or fitted matrices are written to disk. White balance can be calculated directly from the spectra without waiting for a fit.
+
+Origin keeps the 12 most recent fits per sensor revision in memory and retains four recently opened camera revisions. Concurrent exports of the same combination share one solve. An active render keeps its own reference through cache eviction. Changes to WB mode, tint, Profile EV, framing, output space and subsequent grading reuse the fit. [develop.cpp](src/develop.cpp) also caches the clean linear AP1 image for downstream edits.
+
+**Earlier edits.** Camera names, lamp IDs and edit controls carry forward. Photos reopen using the active measurements and current solver. Colors can change from the earlier HRBF rendering. RGB export diagnostics include the solver, measurement revision, SSF hash and selected SPD. Keep a rendered master if you need the exact earlier appearance.
 
 ## Updating cameras and film simulations
 
 The two libraries can be updated independently without compiling Origin.
 
-- **Camera profiles** live in [config/data/cameras](config/data/cameras/). Use **Install in Origin…** or **File → Install existing profile in Origin…** in SSF Works and choose this project. Reopen the photo folder to use the new profiles. Keep the index, revision directories and cube files together. The separate capture calibration remains in `config/data/capture` and `config/data/d3500-reference.json`.
+- **Camera measurements** live in [config/data/cameras](config/data/cameras/). In SSF Works 2.1 choose **Export camera measurements… → Install in Origin…**, or **File → Install camera measurements in Origin…** for a saved `.ssf-camera.json`. Select this project and reopen the photo folder in Origin. The installer keeps earlier measurement revisions. For a manual copy, keep the index and referenced files together. The two D3500 laboratory captures also need [d3500-reference.json](config/data/d3500-reference.json) and the matching SSF and Honeycomb spectrum. See the [exchange format](../ssf_works_v2/PROFILE_FORMAT.md).
 - **Film simulations** live in `config/data/trichromate`. After baking looks in the adjacent Trichromate v2 project, double-click [Update Trichromate.command](<Update Trichromate.command>) and restart Origin. It checks the catalog format, stages the complete update and backs up the previous folder under `build/trichromate-backup-*` when the contents change. On a fresh checkout, the command creates the folder. To use an already packed library, replace the folder with its `manifest.json` and all referenced `.bin` files together. Only the data changes. A new processing algorithm or incompatible schema still requires a new app build.
 
 Origin reads each library from `config/data` beside the app, then from the project, then from the bundled defaults. A standalone copy works on its own. Keep updates outside the signed app. The active film catalog is checked at startup and stays fixed until restart. If an update fails validation, move the external Trichromate folder aside to use the bundled copy or restore a backup.
@@ -307,9 +313,9 @@ Origin reads each library from `config/data` beside the app, then from the proje
 
 The **Nikon Z f** profile was checked with `can-1.NEF`. The companion `can-1.dng` requires unsupported RAW image opcodes and stops before camera conversion.
 
-The installed **Olympus XZ-2** profile `def0517e8c649888` uses PC170023 / PC170024, Adaptive PCA 4/5/4 and the 4690 K Honeycomb capture spectrum assumption. See the [measurement notes](../ssf_works_v2/results/XZ-2/README.md). As with the Stylus 1, the absolute input scale remains provisional.
+The installed **Olympus XZ-2** measurement uses PC170023 / PC170024, Adaptive PCA 4/5/4 and the 4690 K Honeycomb capture spectrum assumption. See the [measurement notes](../ssf_works_v2/results/XZ-2/README.md). As with the Stylus 1, the absolute input scale remains provisional.
 
-The installed **Olympus Stylus 1** package includes 56 lights. The Session 4 ORF, Adobe Bayer DNG and DxO Linear DNG share the STYLUS1,1s identifier and open at 3968 × 2976. The DNG labels differ between 1 and 1s. Check the selected profile in **Photo info**. Origin keeps the Adobe file in its original sensor geometry and reports the unapplied rectilinear lens warp. The DxO file retains its baked geometry. These files use a provisional input scale of 2 pending a measured M13 calibration.
+The installed **Olympus Stylus 1** SSF uses the shared light library. The Session 4 ORF, Adobe Bayer DNG and DxO Linear DNG share the STYLUS1,1s identifier and open at 3968 × 2976. The DNG labels differ between 1 and 1s. Check the selected profile in **Photo info**. Origin keeps the Adobe file in its original sensor geometry and reports the unapplied rectilinear lens warp. The DxO file retains its baked geometry. These files use a provisional input scale of 2 pending a measured M13 calibration.
 
 ## Command line and verification
 
@@ -331,7 +337,7 @@ src="$HOME/Documents/_profile_works/2026.12.17 ND3500 REV 1/src"
 "$app" --snapshot /tmp/origin-window.png"
 ```
 
-CLI export requires a new output path. Use `--no-zip` for uncompressed TIFF, omit `--distance` for lossless JPEG XL, and add `--cpu-export` for the CPU renderer. WB defaults to `--wb shot` even with `--lamp`. Use `--wb source` to follow the selected light. Use `--crop camera|full|3:2|4:3` and `--recovery Off|Conservative|Guided`. The optional [Python verification](tests/verify_tiff.py) runs with the existing SSF Works environment. Neither Python nor the profile solver is needed at runtime.
+CLI export requires a new output path. Use `--no-zip` for uncompressed TIFF, omit `--distance` for lossless JPEG XL, and add `--cpu-export` for the CPU renderer. WB defaults to `--wb shot` even with `--lamp`. Use `--wb source` to follow the selected light. Use `--crop camera|full|3:2|4:3` and `--recovery Off|Conservative|Guided`. The optional [Python verification](tests/verify_tiff.py) runs with the existing SSF Works environment. The native solver is built into Origin. Use `--lamp P4570` for a 4570 K Planckian light, or `--lamp Custom` for an SPD included in the installed camera measurement.
 
 ```sh
 ../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart.tif
@@ -339,9 +345,11 @@ CLI export requires a new output path. Use `--no-zip` for uncompressed TIFF, omi
 ../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart-aces.tif --acescct
 ```
 
-All three outputs matched the independent decoder, SSF Works and Trichromate reference calculations within one 16-bit code at the 864 sampled sites per image. [reference.py](tests/reference.py) regenerates the committed CSV fixtures and calibration record from the adjacent projects and the original captures. It first checks that the supplemental D50 matches the installed package. These checks establish numerical parity. Physical color accuracy depends on the capture light, chart and calibration.
+All three outputs matched the independent decoder, SSF Works and Trichromate reference calculations within one 16-bit code at the 864 sampled sites per image. [reference.py](tests/reference.py) regenerates the committed CSV fixtures and calibration record from the adjacent projects and the original captures. It checks the measured Honeycomb spectrum and uses an independent SciPy cubic spline. [phs_reference.py](tests/phs_reference.py) regenerates separate probes for all seven sensors at the 56 standard lights and 4570 K. These checks establish numerical parity. Physical color accuracy depends on the capture light, chart and calibration.
 
 ## Build on macOS
+
+The camera solver links against Accelerate on macOS. Other development platforms require LP64 LAPACK and CBLAS. Ordinary builds use the checked-in reference data. To refresh it explicitly from the sibling SSF Works v2 project, run `../ssf_works_v2/venv/bin/python cmake/profiling_data.py`. See the [spectral data credits](licenses/Spectral-reference.txt).
 
 CMake reads the adjacent Trichromate v2 checkout and its Python environment. Set `TRICHROMATE_ROOT` and `TRICHROMATE_PYTHON` to override those paths. The build packages the default Oklab looks as ordinary data files and compiles the OFX renderer into Origin. Use the [library updater](#updating-cameras-and-film-simulations) for subsequent look changes. The finished app needs neither Python nor an installed OFX plugin.
 
@@ -364,4 +372,4 @@ open "build/dev/Origin 2.app"
 
 ## Scope of this build
 
-Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, continuous profile interpolation, and floating-point linear AP1 exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.
+Bilinear demosaicing is the CPU baseline. Floating-point Linear DNG, arbitrary DNG opcodes, additional camera-specific profiles, calibrated exposure for other files, mixed scene illuminants, and floating-point linear AP1 exports remain planned. The built-in example gallery is an interaction demo capped at 1440 pixels. AP1/ACEScct TIFFs from Trichromate require a future scene input path.

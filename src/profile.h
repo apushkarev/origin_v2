@@ -23,17 +23,25 @@ struct Matrix {
     Matrix inverse() const;
 };
 namespace jz {
+Vec encode(Vec xyz65);
 double pq(double v);
 double unpq(double v);
 inline constexpr Matrix lms{{.41478972,.579999,.014648},{-.20151,1.120649,.0531008},{-.0166008,.2648,.6684799}};
 inline constexpr Matrix opponent{{.5,.5,0},{3.524,-4.066708,.542708},{.199076,1.096799,-1.295875}};
 inline const Matrix inverseLms=lms.inverse(),inverseOpponent=opponent.inverse();
 }
-struct Anchor {
+inline constexpr auto honeycombHash="01154e363b1e7ced098925cd640974bc92bb192f970b71923c5599babb9d69e5";
+struct Illuminant {
     QString id;
     double cct=0,duv=0;
-    bool measuredDuv=false;
-    std::vector<float> spd;
+    std::array<double,81> power{};
+};
+int planckTemperature(const QString &id);
+Illuminant planckian(int kelvin);
+bool supportsLight(const QStringList &lights,const QString &id);
+
+struct Anchor {
+    QString id;
     Vec wb,low,span;
     Matrix linear,to65,to50,toAP1;
     std::array<std::array<double,19>,3> coefficients;
@@ -41,17 +49,22 @@ struct Anchor {
     Vec xyz(Vec balanced,bool *extended=nullptr) const;
     Vec ap1(Vec balanced,bool *extended=nullptr) const {return toAP1*xyz(balanced,extended);}
 };
+struct CameraFit;
 struct Profile {
     QString camera,id,revision,digest,ssfHash;
-    QString captureRevision,captureDigest;
     QString testSource; // Donor camera for a temporary test profile, otherwise empty.
-    QMap<QString,std::shared_ptr<const Anchor>> anchors;
+    QMap<QString,Illuminant> lights;
     static QString cameraName(const QString &key);
     static Profile read(const QString &cameraRoot,const QString &key="nikon-d3500");
     static Profile installed(const QString &root,const QString &key="nikon-d3500");
     QString defaultLight() const;
-    const Anchor &at(const QString &light) const;
+    Illuminant light(const QString &id) const;
+    Vec whiteBalance(const QString &id) const;
+    std::shared_ptr<const Anchor> resolve(const QString &id) const;
+private:
+    std::shared_ptr<CameraFit> fit;
 };
+QString measurementKey(QString name);
 QString dataRoot();
 QString filmRoot();
 QString sha256(const QByteArray &bytes);

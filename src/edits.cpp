@@ -75,7 +75,7 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
         for(const auto &v:gains)check(v.isDouble() && v.toDouble()>0 && v.toDouble()<=1024.);
         next.sampled=std::array{gains[0].toDouble(),1.,gains[2].toDouble()};
     }
-    if(raw)check(lights.contains(next.lamp) && (!(next.matrixOnly() || upgraded) || wb!="source"));
+    if(raw)check(supportsLight(lights,next.lamp) && (!(next.matrixOnly() || upgraded) || wb!="source"));
     else check(catalog.lights.contains(next.lamp) && next.lamp!="Honeycomb-4690");
     next.recovery=obj["recovery"].toString();
     check(next.recovery=="Off" || next.recovery=="Conservative" || next.recovery=="Guided");
@@ -117,6 +117,9 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
         double n=value.toDouble();
         check(value.isDouble() && std::isfinite(n) && n>=i->low && n<=i->high);
         next.values[i.key()]=n;
+    }
+    if(raw && !next.matrixOnly()) {
+        if(int t=planckTemperature(next.lamp))next.values["cct"]=t;
     }
     if(obj.contains("toneFilter")) {
         const auto filter=obj.value("toneFilter").toString();

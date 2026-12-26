@@ -1,5 +1,5 @@
 // Camera RGB after reconstruction and any highlight recovery. Row-major
-// matrices and packed RGB triples match the validated SSF package layout.
+// matrices and packed RGB triples match the CPU-generated fit.
 #ifndef __METAL_VERSION__
 #pragma once
 namespace origin {
@@ -26,7 +26,8 @@ using namespace metal;
 
 inline float3 triple(constant const float *v) {return float3(v[0],v[1],v[2]);}
 inline float3 apply3(constant const float *m,float3 v) {
-    return float3(dot(triple(m),v),dot(triple(m+3),v),dot(triple(m+6),v));
+    float3 r(m[0],m[3],m[6]),g(m[1],m[4],m[7]),b(m[2],m[5],m[8]);
+    return fma(r,v.rrr,fma(g,v.ggg,b*v.b));
 }
 
 inline float signedPow(float x,float y) {return copysign(pow(abs(x),y),x);}
@@ -36,7 +37,7 @@ inline float pq(float v,device const CameraTransfer &lut) {
         // give its exact fractional position, including octave boundaries.
         uint bits=as_type<uint>(v)-as_type<uint>(1.f/1024);
         uint i=bits>>12;
-        return mix(lut.forward[i],lut.forward[i+1],float(bits&4095)/4096.f);
+        return fma(lut.forward[i+1]-lut.forward[i],float(bits&4095)/4096.f,lut.forward[i]);
     }
     float a=signedPow(.1f*v,.1593017578125f);
     return signedPow((.8359375f+18.8515625f*a)/(1.f+18.6875f*a),134.034375f)-.5f;
@@ -46,7 +47,7 @@ inline float unpq(float v,device const CameraTransfer &lut) {
     if(v<.5f) {
         float x=v*kInverseIntervals;
         int i=int(floor(x))+kInverseIntervals/2;
-        return mix(lut.inverse[i],lut.inverse[i+1],fract(x));
+        return fma(lut.inverse[i+1]-lut.inverse[i],fract(x),lut.inverse[i]);
     }
     float a=pow(v+.5f,1.f/134.034375f);
     return 10.f*signedPow(max(0.f,a-.8359375f)/(18.8515625f-18.6875f*a),1.f/.1593017578125f);
@@ -69,7 +70,7 @@ inline float3 decodeJz(float3 jab,constant const CameraUniforms &p,device const 
 inline float3 cubic(float3 a,float3 b,float3 c,float3 d,float t) {
     return b+.5f*t*((c-a)+t*((2*(a-b)+4*(c-b)+(b-d))+t*((b-a)+3*(b-c)+(d-b))));
 }
-inline float3 lookup(device const packed_float3 *table,float3 q) {
+inline float3 lookup(device const packed_float3 *table,float3 q,float3 low,float3 span) {
     float3 position=q*32.f;
     int3 cell=int3(position);
     float3 t=position-float3(cell);
@@ -77,16 +78,20 @@ inline float3 lookup(device const packed_float3 *table,float3 q) {
     int4 ix=clamp(cell.x+offsets,0,32);
     int4 iy=clamp(cell.y+offsets,0,32);
     int4 iz=clamp(cell.z+offsets,0,32);
+    // Keep all three interpolation passes relative to one stored node.
+    // Adding the base at each pass loses low bits on saturated colors.
+    float3 base=table[(cell.x*33+cell.y)*33+cell.z];
     float3 planes[4];
     for(int i=0;i<4;i++) {
         float3 lines[4];
         for(int j=0;j<4;j++) {
             device const packed_float3 *line=table+(ix[i]*33+iy[j])*33;
-            lines[j]=cubic(float3(line[iz.x]),float3(line[iz.y]),float3(line[iz.z]),float3(line[iz.w]),t.z);
+            lines[j]=cubic(float3(line[iz.x])-base,float3(line[iz.y])-base,float3(line[iz.z])-base,float3(line[iz.w])-base,t.z);
         }
         planes[i]=cubic(lines[0],lines[1],lines[2],lines[3],t.y);
     }
-    return saturate(cubic(planes[0],planes[1],planes[2],planes[3],t.x));
+    float3 offset=cubic(planes[0],planes[1],planes[2],planes[3],t.x);
+    return fma(span,clamp(offset,-base,1.f-base),fma(span,base,low));
 }
 
 inline float3 profileLinear(float3 x,device const packed_float3 *table,
@@ -116,7 +121,7 @@ inline float3 profileLinear(float3 x,device const packed_float3 *table,
     w*=smoothstep(0.f,1.f/32,distance);
     extended=gain>1.f || lo<.002f || hi<.020f || hi-lo<.002f || distance<1.f/32;
     if(w==0.f)return linear;
-    float3 mapped=low+span*lookup(table,q);
+    float3 mapped=lookup(table,q,low,span);
     return decodeJz(mapped,p,lut)*(gain*w)+linear*(1.f-w);
 }
 

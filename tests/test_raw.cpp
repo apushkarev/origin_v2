@@ -180,7 +180,8 @@ void checkBalance(RawPhoto &patch,const Profile &profile,const Catalog &data) {
     require(edit.wb=="Sampled" && edit.lamp=="Shade-clear-111" && edit.values["temp"]==4700 &&
         edit.values["tint"]==15 && std::abs(gains.x-1.5)<1.e-10 && gains.y==1 &&
         std::abs(gains.z-.5)<1.e-10,"Picker must use unbalanced linear camera RGB");
-    for(auto &lamp:profile.anchors) {
+    for(auto &source:profile.lights) {
+        auto lamp=profile.resolve(source.id);
         edit.lamp=lamp->id;
         auto balanced=patch.camera(5,5)*patch.gains(edit);
         require(std::abs(balanced.x-balanced.y)+std::abs(balanced.y-balanced.z)<1.e-10,"Lamp changed sample");
@@ -199,11 +200,11 @@ void checkBalance(RawPhoto &patch,const Profile &profile,const Catalog &data) {
     edit.curves[1][2]={{.2,0},{.4,.6},{.91,1}};
     edit.values["rgbContrast"]=18;edit.values["contrast"]=-20;edit.values["eq055"]=44;
     auto record=edit.json();
-    restoreSettings({{"settings",record}},data,restored,profile.anchors.keys());
+    restoreSettings({{"settings",record}},data,restored,profile.lights.keys());
     require(restored==edit,"Sampled WB did not round-trip");
     record["sampledGains"]=QJsonArray{1,0,1};
     bool rejected=false;
-    try {restoreSettings({{"settings",record}},data,restored,profile.anchors.keys());}
+    try {restoreSettings({{"settings",record}},data,restored,profile.lights.keys());}
     catch(const std::exception &) {rejected=true;}
     require(rejected && restored==edit,"Bad sampled WB accepted");
     auto old=data.defaults.json();
@@ -290,8 +291,9 @@ int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     try {
         auto p=Profile::installed(dataRoot());
-        const auto &a=p.at("Honeycomb-4690");
-        require(p.anchors.size()==57,"Expected 56 camera anchors and one capture anchor");
+        auto capture=p.resolve("Honeycomb-4690");
+        const auto &a=*capture;
+        require(p.lights.size()==57,"Expected 56 camera anchors and one capture anchor");
         Error xyz,ap1,srgb,p3;
         int count=rows("patches",[&](auto,auto v){
             auto value=a.xyz(v(0));
@@ -338,7 +340,7 @@ int main(int argc,char **argv) {
                     auto edit=raw->defaults(data);
                     require(raw->format=="NEF" && !raw->matrixOnly() && edit.camera==name &&
                             data.cameras.contains(name) && edit.wb=="As shot","Nikon profile selection");
-                    require(!raw->calibrated && raw->profile->captureRevision.isEmpty(),"Inherited chart calibration");
+                    require(!raw->calibrated && !raw->profile->lights.contains("Honeycomb-4690"),"Inherited chart calibration");
                     if(!raw->profile->testSource.isEmpty()) {
                         require(raw->metadata(edit)["testProfileSource"]==p.camera && raw->profile->ssfHash==p.ssfHash &&
                                 raw->profile->digest!=p.digest,"Test profile provenance");
@@ -347,7 +349,7 @@ int main(int argc,char **argv) {
                     QStringList lights;
                     QString matrix;
                     if(!RawPhoto::thumbnail(path,thumb,lights,matrix).isNull())
-                        require(thumb==edit && lights==raw->profile->anchors.keys(),"Nikon thumbnail profile");
+                        require(thumb==edit && lights==raw->profile->lights.keys(),"Nikon thumbnail profile");
                     for(auto mode:{"Off","Conservative","Guided"}) {
                         edit.recovery=mode;
                         auto frame=raw->render(edit,data,0,false,RenderMode::Preview);
@@ -382,7 +384,7 @@ int main(int argc,char **argv) {
                     for(const auto &raw:{original,linear}) {
                         const auto edit=raw->defaults(data);
                         require(edit.camera==name && data.cameras.contains(name) && edit.wb=="As shot" &&
-                                edit.lamp=="Sun-50" && raw->profile->anchors.size()==56,"Canon defaults");
+                                edit.lamp=="Sun-50" && raw->profile->lights.size()==56,"Canon defaults");
                         const auto frame=raw->render(edit,data,0,false,RenderMode::Preview);
                         require(!frame.pixels.isNull() && frame.pixels.size()==raw->size()/4,"Canon preview");
                         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"))
@@ -415,7 +417,7 @@ int main(int argc,char **argv) {
                 for(int i=0;i<3;++i)delta=std::max(delta,std::abs(orf->asShot[i]-dng->asShot[i]));
                 auto e=dng->defaults(data);
                 auto old=readSidecar(path);
-                migrated+=restoreSettings(old,data,e,dng->profile->anchors.keys(),dng->matrixCamera);
+                migrated+=restoreSettings(old,data,e,dng->profile->lights.keys(),dng->matrixCamera);
                 require(!e.matrixOnly() && e.camera==orf->profile->camera,"Matrix fallback persisted");
                 if(!old.isEmpty()) {
                     auto prior=old["settings"].toObject();
@@ -437,7 +439,7 @@ int main(int argc,char **argv) {
             require(empty.isValid() && QDir().mkpath(empty.filePath("cameras")),"Temporary library");
             QFile index(empty.filePath("cameras/index.json"));
             require(index.open(QIODevice::WriteOnly),"Temporary index");
-            index.write(R"({"schema":"ssf-works.library/1","cameras":{}})");index.close();
+            index.write(R"({"schema":"ssf-works.measurements/1","cameras":{}})");index.close();
             const auto orf=folder.filePath("orf/PC170023.ORF");
             auto fallback=RawPhoto::open(orf,empty.path());
             require(fallback->matrixOnly() && fallback->defaults(data).lamp=="LibRaw matrix","ORF fallback lost");
@@ -445,8 +447,8 @@ int main(int argc,char **argv) {
                 auto raw=RawPhoto::open(folder.filePath(file));
                 auto e=raw->defaults(data);
                 printf("%s %s %s %dx%d %lld lights\n",file,qPrintable(e.camera),qPrintable(raw->profile->revision),
-                    raw->size().width(),raw->size().height(),(long long)raw->profile->anchors.size());
-                require(e.camera=="Olympus XZ-2" && !raw->matrixOnly() && raw->profile->anchors.size()==56 &&
+                    raw->size().width(),raw->size().height(),(long long)raw->profile->lights.size());
+                require(e.camera=="Olympus XZ-2" && !raw->matrixOnly() && raw->profile->lights.size()==56 &&
                     e.lamp=="Sun-50" && e.wb=="As shot","XZ-2 profile or WB");
                 require(raw->crop==QRect(8,10,3968,2976),"Unexpected XZ-2 framing");
                 require(!raw->render(e,data,0,false).pixels.isNull(),"Missing XZ-2 preview");
@@ -460,8 +462,8 @@ int main(int argc,char **argv) {
                 auto e=raw->defaults(data);
                 printf("%s %s %s %dx%d %lld lights, gains %.5g 1 %.5g\n",file,qPrintable(e.camera),
                     qPrintable(raw->profile->revision),raw->size().width(),raw->size().height(),
-                    (long long)raw->profile->anchors.size(),raw->asShot.x,raw->asShot.z);
-                require(e.camera=="Olympus Stylus 1" && !raw->matrixOnly() && raw->profile->anchors.size()==56 &&
+                    (long long)raw->profile->lights.size(),raw->asShot.x,raw->asShot.z);
+                require(e.camera=="Olympus Stylus 1" && !raw->matrixOnly() && raw->profile->lights.size()==56 &&
                     e.lamp=="Sun-50" && e.wb=="As shot","Stylus profile or WB");
                 require(raw->size()==QSize(3968,2976),"Unexpected Stylus crop");
                 require(!raw->render(e,data,0,false).pixels.isNull(),"Missing Stylus preview");

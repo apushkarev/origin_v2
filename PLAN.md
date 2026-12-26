@@ -1,8 +1,8 @@
 # Origin v2 · RAW converter plan
 
-**Goal** — develop Canon EOS R5 Mark II, Canon EOS R6 Mark II, Nikon D3500, Nikon Z f, Leica M9, Olympus Stylus 1 and Olympus XZ-2 RAW files on macOS with camera-specific SSF Works profiles. Choose the illuminant, recover clipped channels where evidence remains, edit in linear light, and export a faithful scene master or the same OpenDRT rendering shown in the preview. Retain a path to Windows from the first GPU experiment.
+**Goal** — develop Canon EOS R5 Mark II, Canon EOS R6 Mark II, Nikon D3500, Nikon Z f, Leica M9, Olympus Stylus 1 and Olympus XZ-2 RAW files on macOS with measured SSFs and on-demand camera profiling. Choose the illuminant, recover clipped channels where evidence remains, edit in linear light, and export a faithful scene master or the same OpenDRT rendering shown in the preview. Retain a path to Windows from the first GPU experiment.
 
-[Joint roadmap](../ssf_works/docs/raw_pipeline/plan.md) · [Profile generator](../ssf_works_v2/PROFILE_PLAN.md) · [Draft interchange format](../ssf_works_v2/PROFILE_FORMAT.md) · [Research and A/B viewer](../ssf_works/docs/raw_pipeline/research.html)
+[Joint roadmap](../ssf_works/docs/raw_pipeline/plan.md) · [Camera measurements](../ssf_works_v2/PROFILE_PLAN.md) · [Measurement format](../ssf_works_v2/PROFILE_FORMAT.md) · [Research and A/B viewer](../ssf_works/docs/raw_pipeline/research.html)
 
 ## Current build and reference
 
@@ -10,12 +10,12 @@ The [interactive mockup](mockup.html) is the reference for layout, default expan
 
 **Available now.** The native developer opens Canon EOS R5 Mark II and R6 Mark II CR3 and DNG, Nikon D3500 NEF and DNG, Nikon Z f NEF, Leica M9 DNG, Olympus Stylus 1 and XZ-2 ORF and DNG, and three-channel integer Linear DNG. Cameras with an installed SSF profile start at As shot and Measured daylight → Sun. Choose Honeycomb 4690 K with Follow source to reproduce the DSC_9435 baseline. Other compatible Linear DNGs use the embedded matrix and as-shot neutral. The app provides individual and folder import, automatic source sidecars, RGB export records, batch paste, Guarded Guided shadows and highlights, two saturation controls, a six-band frequency equalizer, device-pixel Fit, incremental zoom rendering, two Auto Curves modes, input and display clipping, highlight recovery, camera RGB white balance sampling, a Metal preview and waveform, and original-size or reduced batch export to TIFF, JPEG, JPEG XL, AVIF, PNG and conversion-only Linear DNG. See [current controls and limits](README.md).
 
-**Next milestone.** Validate the broader decoder set and characterize exposure scale beyond the two measured files. Float DNG, more camera profiles, recovery validation, interpolation between anchors, standalone recipe import and floating-point linear AP1 export are pending. Keep CPU rendering as the numeric reference for Metal and future backends.
+**Next milestone.** Validate the broader decoder set and characterize exposure scale beyond the two measured files. Float DNG, more camera profiles, recovery validation, mixed spectra, standalone recipe import and floating-point linear AP1 export are pending. Keep CPU rendering as the numeric reference for Metal and future backends.
 
 ## Decisions and first RAW deliverable
 
 - **Display** — use [OpenDRT 1.1.0](https://github.com/jedypod/open-display-transform/releases/tag/v1.1.0) for preview and SDR delivery, following the visual A/B. Keep the alternative rendering experiments in the research project. Record the exact OpenDRT source, settings and notices. The [upstream implementation](https://github.com/jedypod/open-display-transform/blob/v1.1.0/display-transforms/opendrt/OpenDRT.dctl) and [local NumPy port](../trichromate_dev_v2/src/trichromate/gui/opendrt.py) identify GPLv3. Review distribution and dependency terms before sharing binaries.
-- **Camera color** — load a self-contained NN-B + JzAzBz profile from SSF Works. Keep all fitting, ALGLIB, spectral training data and model selection in the generator. Require no Python runtime in the proposed native converter.
+- **Camera color** — read a measured SSF, select the scene SPD and fit NN-B plus a JzAzBz C² PHS correction on the CPU. Share the resulting in-memory grid between preview and export. Origin includes the spectral references and requires no Python runtime.
 - **First RAW build** — open D3500 DSC_9435 with the matching profile for the assumed 4690 K honeycomb lamp. Show a correctly oriented, zoomable OpenDRT sRGB preview, exposure control, sensor clipping overlay, numeric pixel inspector and a 16-bit sRGB TIFF export. Compare the same saved pixels in an independent color-managed application. Use the matching flat and patch geometry for laboratory comparisons only. The chart image and exported mean patch vectors are two different tests.
 
 ## O0 · Native window and processing boundary
@@ -52,7 +52,7 @@ Use the mockup's charcoal surfaces, amber active state, muted uppercase collapsi
 
 ### DSC_9435 · verified first RAW build
 
-- Installed the unchanged 56-light Nikon D3500 package `1fed4842324c8452` in [the camera library](config/data/cameras/index.json). The [capture package](config/data/capture/index.json) adds Honeycomb-4690 for this chart. SSF Works regenerated the same Adaptive 4/5/4 sensitivity hash from the saved session. The D50 coefficients, domain, linear fallback and cube matched exactly. The loader keeps the main D50 and checks the SSF hash before adding the extra lamp.
+- The D3500 [measurement](config/data/cameras/index.json) includes the original Adaptive PCA 4/5/4 SSF and Honeycomb-4690 spectrum. Both matched the former camera and capture packages sample for sample.
 - Both unpacked 6016 × 4016 mosaics matched rawpy byte for byte. The default crop starts at (8,8) and produces 6000 × 4000. Both have zero saturated sites. [Calibration](config/data/d3500-reference.json) uses 398 uncorrected M13 cell samples per file and the capture gains. The flat field is used for estimating the SSF. The image itself keeps the original illumination falloff.
 - Native XYZ and AP1 agreed with Python within 1e−8 on 1,742 patch and range vectors. Both tagged TIFFs agreed with the independent calculation to one 16-bit code at each of 864 sampled sites. These tests check implementation parity. They do not establish physical accuracy for an unknown lamp, validate reconstruction or measure absolute scene brightness.
 - See the [verification guide](README.md) for the fixtures, assumptions and remaining limitations. The following stages describe the full converter target.
@@ -62,14 +62,14 @@ Use the mockup's charcoal surfaces, amber active state, muted uppercase collapsi
 1. Read camera identity, dimensions, orientation, sensor crop, CFA layout, channel black/white, available black deltas, linearization, bad pixels, as-shot WB and any prior corrections. Support Bayer and three-plane LinearRaw DNG as distinct paths. Identify which decoding steps have already run. Report unsupported layouts or required opcodes explicitly.
 2. Preserve unpacked source samples and compute per-site saturation and validity in the corresponding sensor coordinates before any WB, lens gain or exposure. Linearize, subtract calibrated black, normalize to a documented common float scale and preserve signed noise and values above 1. Keep separate sensor, input-file and display clipping indicators. Avoid bounded integer development as an intermediate.
 3. Propagate validity through defect correction and demosaicing. Establish a CPU baseline using a matched Bayer path with no reconstruction. For an already linear DNG, skip demosaicing and distinguish recorded limits from inferred sensor clipping. Preserve metadata WB state. Unknown camera coordinates require a warning or an explicit compatible profile.
-4. Validate the profile hash, camera ID and supported input state. Load D50 test vectors first, then the 4690 K package. Characterize reconstructed samples using the [shared evaluation order](../ssf_works_v2/PROFILE_FORMAT.md). Compare intermediate values before display rendering. Log the fraction of pixels invoking the range extension. Reject incompatible profiles instead of borrowing another camera's matrix.
+4. Validate the measurement and SSF hashes, camera ID and supported input state. Check D50, Honeycomb and intermediate-temperature vectors against the independent SciPy reference.
 5. Convert D50 XYZ to linear [ACEScg](https://docs.acescentral.com/encodings/acescg/) at ACES white. Keep this signed, unbounded buffer available for edits. Provide a 1:1 inspection mode with full-resolution reconstruction.
 
 **Exit test** — reproduce the [decoder experiment](../ssf_works/docs/raw_pipeline/recovery.md) on the [12 Bayer and two linear DNG fixtures](../ssf_works_v2/data/test_images/highlight%20restoration/). The older WB/scaling path produced **835,660** newly white trusted sites. Require zero newly clipped trusted sites through the equivalent scaling stage. Check midtone scale, compare every channel of both LinearRaw inputs to the stored samples and verify unchanged sensor flags while moving WB and exposure. Recheck this independently of profile quality.
 
-## O1a · Install and recognize camera profiles
+## O1a · Install and recognize camera measurements
 
-Use the [studio capture list](../ssf_works_v2/PROFILE_PLAN.md) to build one multi-illuminant package per camera. Read `config/data/cameras/index.json` and resolve `config/data/cameras/<camera-id>/<revision>/manifest.json` using the [shared format](../ssf_works_v2/PROFILE_FORMAT.md). Include this data tree in packaged builds. Test offline startup with no SSF Works checkout or calibration files present.
+Use SSF Works to install one measurement per camera. Resolve each entry in `config/data/cameras/index.json` to `<camera-id>/<revision>.ssf-camera.json` using the [shared format](../ssf_works_v2/PROFILE_FORMAT.md). Package this data tree for standalone startup.
 
 | Camera | Stable ID | Matching and round-trip fixtures |
 |---|---|---|
@@ -78,10 +78,10 @@ Use the [studio capture list](../ssf_works_v2/PROFILE_PLAN.md) to build one mult
 | Nikon D3500 | `nikon-d3500` | `NIKON D3500` NEF and Nikon D3500 DNG, starting with DSC_9435. |
 | Nikon Z f | `nikon-z-f` | `NIKON Z f` NEF and Nikon Z f DNG from Session 5. |
 | Leica M9 | `leica-m9` | `Leica Camera AG` with `M9 Digital Camera` in the native DNG. |
-| Olympus Stylus 1 | `olympus-stylus-1` | The installed 56-light profile matches the shared Session 4 `STYLUS1,1s` identifier. The ORF and the Adobe and DxO DNGs open at 3968 × 2976. Confirm identity for other 1s bodies. |
-| Olympus XZ-2 | `olympus-xz-2` | Installed 56-light revision `def0517e8c649888` from PC170023 and PC170024. Verified the seven studio pairs, matched the 3968 × 2976 camera crop and tested P8221257.ORF. |
+| Olympus Stylus 1 | `olympus-stylus-1` | The installed SSF matches the shared Session 4 `STYLUS1,1s` identifier. The ORF and the Adobe and DxO DNGs open at 3968 × 2976. Confirm identity for other 1s bodies. |
+| Olympus XZ-2 | `olympus-xz-2` | Installed SSF from PC170023 and PC170024. Verified the seven studio pairs, matched the 3968 × 2976 camera crop and tested P8221257.ORF. |
 
-Read make, model and DNG UniqueCameraModel from the source. Normalize case and whitespace, then check approved aliases, sensor variant and input coordinates. Show the resolved camera, package revision and available lights. Allow a library refresh after installation. Keep existing edits pinned to their saved package. Match profiles automatically. Show the detected model in the toolbar and the profile revision in Info. Where no supported profile or matrix path exists, skip the file and report the reason.
+Read make, model and DNG UniqueCameraModel from the source. Normalize case and whitespace, then check approved aliases, sensor variant and input coordinates. Show the resolved camera, measurement revision and available lights. Allow a library refresh after installation. Keep loaded photos on their in-memory revision. Resolve the active measurement on reopen. Show the detected model in the toolbar and the profile revision in Info. Where no supported profile or matrix path exists, skip the file and report the reason.
 
 **Exit test** — open one matching studio chart per camera and test every available native/DNG pairing. Compare black subtraction, white levels, scale and WB before comparing the developed patches. Initial SSF Works measurements show different RAW and DNG signal scales for the same exposures. Derive normalization from the decoder and calibration metadata. Avoid hard-coded file ratios. Check the two Olympus cameras cannot select each other's packages. Reopen saved edits after installing a newer revision and after relocating the data directory.
 
@@ -91,7 +91,7 @@ Use two independently resettable sections. **Conversion Settings** groups Scene 
 
 ### Scene light · six source groups
 
-Show one group selector and the controls for the active group. Populate it from the verified camera profile. Counts below describe the current SSF Works defaults. Place the source lock and CCT/Duv readout below the swatches or Planckian controls. Follow with a single row of white balance buttons for **As shot**, **Follow source** and **Pick**. After a pick, **Sampled** recalls the saved gains. Put **Profile EV** and **Recovery** underneath.
+Show one group selector and the controls for the active group. Populate it from the shared illuminants and the selected camera’s additional spectra. Place the source lock and CCT/Duv readout below the swatches or Planckian controls. Follow with a single row of white balance buttons for **As shot**, **Follow source** and **Pick**. After a pick, **Sampled** recalls the saved gains. Put **Profile EV** and **Recovery** underneath.
 
 | Group | Lights | Control |
 |---|---:|---|
@@ -102,7 +102,7 @@ Show one group selector and the controls for the active group. Populate it from 
 | D50 | 1 | Select the Daylight D50 profile directly. Keep it distinct from Planckian P5000. |
 | Measured daylight | 5 | The same selector for Zenith-04, Sun-50, Shade-clear-111, Shade-cloud-285 and **Blue sky** (`Blue-sky-D12000`). Label the fifth square as a proxy. |
 
-The six groups cover all **56 default lights**. Group Blue sky with Measured daylight in the UI while preserving its `Sky proxy` family and ID in the profile and sidecar. Show **More lights…** in the panel menu only for additional installed anchors such as a shade proxy, extra daylight, capture lamp or custom SPD. A custom SPD requires a profile built in SSF Works. Flag missing saved IDs explicitly.
+The six groups cover all **56 default lights**. Group Blue sky with Measured daylight in the UI and preserve its ID. Show Honeycomb and Custom separately when available. SSF Works can include a measured SPD with the camera.
 
 **Display-referred squares.** Integrate each packaged SPD against the CIE 1931 2° observer on its full wavelength grid. Start at Y = 0.40 relative to display white and convert XYZ directly to the active sRGB or Display P3 target. All 41 squares fit both gamuts at that luminance in the current library. For future out-of-gamut colors reduce chroma toward display white at constant Y. Apply the target transfer and monitor conversion once each. Keep the squares independent of image WB, both CAT controls, scene edits and OpenDRT.
 
@@ -110,8 +110,8 @@ Put a short ID under every square. At Y = 0.40, FL4 and FL3.1 both round to `#DD
 
 ### Camera conversion
 
-1. **Choose the source.** Offer an as-shot suggestion with uncertainty. A gray sample can match several lamps. A neutral pick leaves the selected illuminant and profile fixed. For Planckian CCT, interpolate compatible matrices and corresponding LUT nodes in reciprocal temperature using the [profile rules](../ssf_works_v2/PROFILE_FORMAT.md). Cache the result. Clamp at installed endpoints with a visible indication. Preview profiles declare discrete lights, so snap to labeled anchors until the intervals pass validation. Keep every other group discrete.
-2. **Balance once.** Start with green-normalized metadata gains. In **Follow source** mode, update the gains with the chosen lamp or interpolated Planckian white. **As shot** is the default. A pick uses unclipped, unbalanced 5 × 5 linear RGB means and sets **Sampled** to `[G/R, 1, G/B]`. Both modes keep their gains when changing lights. Preserve sampled gains in sidecars, undo and same-camera paste. Keep the creative CAT settings and bypass state independent. Account for WB already baked into LinearRaw. Apply Planckian tint to recovered, balanced camera RGB before NN-B and the JzAzBz LUT. Zero tint is identity. Tint leaves the CCT, illuminant SPD and interpolation weights unchanged.
+1. **Choose the source.** Use the selected SPD to fit the matrix and residual. Calculate Planckian spectra directly from 2200 to 10000 K. Preserve the exact requested temperature in the lamp ID and CCT control. Keep a bounded, per-revision cache of fitted transforms.
+2. **Balance once.** Start with green-normalized metadata gains. In **Follow source** mode, update the gains with the chosen lamp or generated Planckian spectrum. **As shot** is the default. A pick uses unclipped, unbalanced 5 × 5 linear RGB means and sets **Sampled** to `[G/R, 1, G/B]`. Both modes keep their gains when changing lights. Preserve sampled gains in sidecars, undo and same-camera paste. Keep the creative CAT settings and bypass state independent. Account for WB already baked into LinearRaw. Apply Planckian tint to recovered, balanced camera RGB before NN-B and the JzAzBz LUT. Zero tint is identity. Tint leaves the CCT and illuminant SPD unchanged.
 3. **Validate the tint transform.** Prototype a Bradford CAT `A` in XYZ for the residual green–magenta correction around the balanced D50 white. Express it in balanced camera coordinates as `M⁻¹ A M`. Test the profile’s 3 × 3 `linear` camera-to-XYZ matrix as `M` for conditioning, neutral accuracy and continuity throughout the CCT range. Verify against chart and skin samples before adopting it. Never apply an XYZ matrix directly to sensor channels.
 4. **Profile EV** applies a visible gain to balanced, calibrated camera RGB before NN-B and the JzAzBz LUT. Keep the gain in the converted result. Start at 0 EV, with an optional reference-patch match for controlled sessions. Shutter and ISO alone cannot establish scene reflectance.
 

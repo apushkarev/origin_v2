@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
+#include <QCache>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QImageReader>
@@ -47,7 +48,13 @@ QString cameraKey(const libraw_iparams_t &id) {
     }
     if(brand.startsWith("LEICA") && (model=="M9" || model=="LEICA M9" ||
        model=="M9 DIGITAL CAMERA" || model=="LEICA M9 DIGITAL CAMERA"))return "leica-m9";
-    return {};
+    // Additional measurements can use the normalized LibRaw make and model.
+    auto make=QString::fromUtf8(id.normalized_make).simplified();
+    auto name=QString::fromUtf8(id.normalized_model).simplified();
+    if(make.isEmpty())make=brand;
+    if(name.isEmpty())name=model;
+    if(make.isEmpty() || name.isEmpty())return {};
+    return measurementKey(name.startsWith(make+" ",Qt::CaseInsensitive)?name:make+" "+name);
 }
 bool linearDng(const libraw_iparams_t &id) {
     return id.dng_version && id.filters==0 && id.colors==3;
@@ -165,22 +172,22 @@ std::shared_ptr<const Profile> library(const QString &root,const libraw_data_t &
     // Equal gains in a linear file can mean another converter baked in WB.
     if(linear && mul[1]>0 && std::abs(mul[0]/mul[1]-1)<1e-5 &&
        std::abs(mul[2]/mul[1]-1)<1e-5)return {};
-    if(key.isEmpty())fail("No camera profile mapping for "+QString::fromLatin1(d.idata.model));
+    if(key.isEmpty())fail("No sensor mapping for "+QString::fromLatin1(d.idata.model));
     QFile index(root+"/cameras/index.json");
     if(!index.open(QIODevice::ReadOnly) || index.size()>1024*1024)fail("Cannot open camera library.");
     const auto bytes=index.readAll();
     const auto document=QJsonDocument::fromJson(bytes).object();
-    if(document["schema"]!="ssf-works.library/1" || !document["cameras"].isObject())fail("Invalid camera library.");
+    if(document["schema"]!="ssf-works.measurements/1" || !document["cameras"].isObject())fail("Install an SSF Works measurement library for Origin 2.");
     if(canUseMatrix && !document["cameras"].toObject().contains(key))return {};
-    // A changed index invalidates the cache on the next open. Already open
-    // RAWs retain their own immutable package.
+    // Keep a few recently used sensors alive between photos. A new revision
+    // gets a fresh fit cache. Already open photos retain their original one.
     static QMutex lock;
-    static QMap<QString,std::weak_ptr<const Profile>> cache;
+    static QCache<QString,std::shared_ptr<const Profile>> cache(4);
     const auto id=root+"/"+key+"/"+sha256(bytes);
     QMutexLocker guard(&lock);
-    if(auto active=cache.value(id).lock())return active;
+    if(auto active=cache.object(id))return *active;
     auto profile=std::make_shared<Profile>(Profile::installed(root,key));
-    cache[id]=profile;
+    cache.insert(id,new std::shared_ptr<const Profile>(profile));
     return profile;
 }
 
@@ -258,8 +265,8 @@ void sourceDefaults(Edit &edit,const Profile &profile) {
     edit.camera=profile.camera;
     edit.lamp=profile.defaultLight();
     edit.wb="As shot";
-    if(edit.lamp.startsWith("P") && profile.anchors.contains(edit.lamp))
-        edit.values["cct"]=profile.at(edit.lamp).cct;
+    if(edit.lamp.startsWith("P") && profile.lights.contains(edit.lamp))
+        edit.values["cct"]=profile.light(edit.lamp).cct;
 }
 }
 
@@ -292,7 +299,7 @@ QImage RawPhoto::thumbnail(const QString &path,Edit &base,QStringList &lights,QS
     matrixCamera=matrixName(d.idata);
     if(auto profile=library(dataRoot(),d)) {
         sourceDefaults(base,*profile);
-        lights=profile->anchors.keys();
+        lights=profile->lights.keys();
     } else {
         fallbackMatrix(d); // Validate matrix-only files before adding them to the strip.
         base.camera=matrixCamera;
@@ -482,20 +489,24 @@ std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Fram
         return result;
     }
     r.scale=2;
-    if(!referenceCamera || !r.profile->anchors.contains("Honeycomb-4690"))return result;
+    if(!referenceCamera || !r.profile->lights.contains("Honeycomb-4690"))return result;
     QFile calibration(root+"/d3500-reference.json");
-    if(!calibration.open(QIODevice::ReadOnly))fail("Missing D3500 calibration.");
+    // Standalone measurement libraries can omit the two laboratory captures.
+    if(!calibration.exists())return result;
+    if(!calibration.open(QIODevice::ReadOnly))fail("Cannot read D3500 calibration.");
     auto ref=QJsonDocument::fromJson(calibration.readAll()).object();
+    if(ref["anchor"]!="Honeycomb-4690" || ref["spd_sha256"]!=honeycombHash ||
+       ref["ssf_sha256"]!=r.profile->ssfHash)return result;
     auto entry=ref["captures"].toObject()[r.digest].toObject();
     if(!entry.isEmpty()) {
         if(purpose==DecodeFor::Filmstrip)r.sensorDigest=sensorHash();
         if(entry["sensor_sha256"]!=r.sensorDigest || entry["black"].toArray()!=four(r.black)
            || entry["white"].toInt()!=r.white || entry["clipped"].toInt()!=r.clipped)
             fail("Decoder output differs from the calibrated reference. Check LibRaw and the input scale.");
-        const auto &capture=r.profile->at("Honeycomb-4690");
+        const auto wb=r.profile->whiteBalance("Honeycomb-4690");
         auto m=entry["m13"].toArray();
         if(m.size()!=3)fail("Missing M13 reference.");
-        r.scale=3/capture.wb.dot({m[0].toDouble(),m[1].toDouble(),m[2].toDouble()});
+        r.scale=3/wb.dot({m[0].toDouble(),m[1].toDouble(),m[2].toDouble()});
         r.calibrated=true;
     } else {
         // A conventional diffuse white at half the available range. Never infer
@@ -538,7 +549,7 @@ Vec RawPhoto::gains(const Edit &e) const {
         return {g[0],g[1],g[2]};
     }
     if(e.wb=="As shot")return asShot;
-    return profile->at(e.lamp).wb;
+    return profile->whiteBalance(e.lamp);
 }
 
 Vec RawPhoto::camera(int x,int y,bool *clamped,quint8 *mask) const {
@@ -595,14 +606,19 @@ Vec RawPhoto::recover(int x,int y,Vec sensor,quint8 mask,Vec wb,Recovery mode) c
 }
 QJsonObject RawPhoto::metadata(const Edit &e) const {
     QJsonObject report{{"camera",profile->camera},{"profile",profile->id},{"revision",profile->revision},
-        {"profileSha256",profile->digest},{"captureRevision",profile->captureRevision},
-        {"captureSha256",profile->captureDigest},{"sourceSha256",digest},{"format",format},
+        {"measurementSha256",profile->digest},{"ssfSha256",profile->ssfHash},{"sourceSha256",digest},{"format",format},
         {"sensorSha256",sensorDigest},{"sensorSize",QJsonArray{sensorSize.width(),sensorSize.height()}},
         {"cropSource",cropSource},{"crop",QJsonArray{crop.x(),crop.y(),crop.width(),crop.height()}},{"orientation",orientation},
         {"cfa",cfa()},{"geometryWarpPending",warpPending},{"clippingSource",linear?"file":"sensor"},{"black",four(black)},{"white",white},{"saturationLimits",four(limit)},
         {"asShot",triple(asShot)},{"gains",triple(gains(e))},{"illuminant",e.lamp},
         {"profileEvMode","visible-pre-profile"},{"scale",scale},{"m13Calibrated",calibrated},
         {linear?"fileClipped":"sensorClipped",clipped},{"belowBlack",underBlack},{"libraw",decoder},{"iso",iso},{"shutter",shutter},{"aperture",aperture}};
+    if(!matrixOnly()) {
+        report["profiling"]="NN-B + C² PHS v1";
+        QJsonArray spectrum;
+        for(double v:profile->light(e.lamp).power)spectrum.append(v);
+        report["spd380to780step5"]=spectrum;
+    }
     if(!profile->testSource.isEmpty())report["testProfileSource"]=profile->testSource;
     return report;
 }

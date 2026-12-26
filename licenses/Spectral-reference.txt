@@ -1,0 +1,20 @@
+Spectral reference data for camera profiling
+
+The CMP DT-SE 1015 chart contributes 864 interior patch measurements.
+SSF Works resampled the reflectances at 5 nm and paired each patch with
+its D50 XYZ measurement. The chart data and Honeycomb 4690 K spectrum
+come from the local chart calibration project.
+
+NIST Reference Data Set of Human Skin Reflectance
+https://www.nist.gov/publications/reference-data-set-human-skin-reflectance
+100 forearm reflectances resampled to the camera wavelength grid.
+D50 targets use the CIE 1931 2° observer.
+
+Outdoor illuminant measurements by Takuma Morimoto, Cong Zhang,
+Kazuho Fukuda and Keiji Uchikawa
+https://doi.org/10.5281/zenodo.5217752
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+Four selections were averaged into 5 nm bands and normalized by peak
+power. The remaining reference lights include CIE illuminants and
+Planckian spectra.

@@ -19,7 +19,7 @@ struct RawPhoto {
     static QImage thumbnail(const QString &path,Edit &base,QStringList &lights,QString &matrixCamera);
     static QImage filmstripPreview(const QString &path,Framing framing,const Edit &base,
                                    const Edit &grade,const Catalog &catalog,int target);
-    bool matrixOnly() const {return profile->anchors.isEmpty();}
+    bool matrixOnly() const {return profile->lights.isEmpty();}
     // Exact name written by the matrix fallback, for reading its earlier edits.
     QString matrixCamera;
     static std::shared_ptr<RawPhoto> open(const QString &path,const QString &root=dataRoot(),Framing framing=Framing::Camera);

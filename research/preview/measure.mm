@@ -85,13 +85,13 @@ void run(const QString &path) {
     e.values["shadowAmount"]=.8;
     e.values["highlightAmount"]=-.8;
     const auto wb=raw->gains(e)*raw->scale;
-    const auto &lamp=raw->profile->at(e.lamp);
+    const auto lamp=raw->profile->resolve(e.lamp);
     const Vec y{.2722287168,.6740817658,.0536895174};
     constexpr int w=1500,h=1000;
     Device gpu(w*h);
     Plane ev(w*h),cpu,metal;
     for(int v=0;v<h;++v)for(int u=0;u<w;++u) {
-        auto ap1=lamp.ap1(raw->camera(4*u+2,4*v+2)*wb);
+        auto ap1=lamp->ap1(raw->camera(4*u+2,4*v+2)*wb);
         ev[v*w+u]=float(std::log2(std::max(y.dot(ap1)/.18,0x1p-20)));
     }
     for(double pct:{.5,1.,2.,4.}){

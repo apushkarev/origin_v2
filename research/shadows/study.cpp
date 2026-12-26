@@ -121,7 +121,7 @@ QJsonObject photo(QString path,const Catalog &cat) {
     auto raw=RawPhoto::open(path);
     if(raw->matrixOnly() || raw->linear)fail("Choose a profiled Bayer RAW");
     auto edit=raw->defaults(cat);
-    const auto &lamp=raw->profile->at("Sun-50");
+    const auto lamp=raw->profile->resolve("Sun-50");
     auto mul=raw->asShot*raw->scale;
     int w=raw->size().width()/4,h=raw->size().height()/4;
     if(w*4!=raw->size().width() || h*4!=raw->size().height())fail("Use dimensions divisible by four");
@@ -141,7 +141,7 @@ QJsonObject photo(QString path,const Catalog &cat) {
                 v[ch]+=(double(raw->pixels[j*raw->sensorSize.width()+i])-raw->black[site])/(ch==1?8.:4.)/raw->normalizer;
             }
             const int k=y*w+u;
-            clean[k]=lamp.ap1(v*mul);
+            clean[k]=lamp->ap1(v*mul);
             x[k]=std::log2(std::max(Y.dot(clean[k])/pivot,0x1p-20));
         }
     });

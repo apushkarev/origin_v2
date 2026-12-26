@@ -451,10 +451,10 @@ void verify() {
     check(dng->linear && dng->size()==size && dng->matrixOnly(),"DNG layout or re-profiling");
     check(dng->scale>1 && dng->underBlack>0,"DNG lost highlight or signed shadow range");
     const auto wb=raw.gains(e)*(raw.scale*std::exp2(e.values["place"]));
-    const auto &lamp=raw.profile->at(e.lamp);
+    const auto lamp=raw.profile->resolve(e.lamp);
     double error=0.;
     for(int y=0;y<size.height();y+=5)for(int x=0;x<size.width();x+=5) {
-        const auto xyz=lamp.xyz(raw.camera(x,y)*wb);
+        const auto xyz=lamp->xyz(raw.camera(x,y)*wb);
         const auto actual=dng->camera(x,y)*dng->scale;
         for(int k=0;k<3;k++)error=std::max(error,std::abs(xyz[k]-actual[k]));
     }

@@ -1,8 +1,8 @@
-Canon EOS R5 Mark II and EOS R6 Mark II profiles
+Canon EOS R5 Mark II and EOS R6 Mark II sensitivities
 Source measurements by wetadigital, from RAW-to-ACES data.
 Canon_EOS_R5m2_380_780_5.json and Canon_EOS_R6m2_380_780_5.json
-SSF Works sampled the published sensitivities at 380–695 nm and fitted
-camera transforms and lookup tables for 56 illuminants.
+SSF Works sampled the published sensitivities at 380–695 nm.
+Origin fits a camera transform for each selected light.
 
                                  Apache License
                            Version 2.0, January 2004

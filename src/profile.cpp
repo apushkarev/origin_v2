@@ -1,4 +1,4 @@
-#include "profile.h"
+#include "profiling.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -69,9 +69,6 @@ double unpq(double v) {
     double a=spow(v,1/m2);
     return 10*spow(std::max(0.,a-c1)/(c2-c3*a),1/m1);
 }
-} // namespace jz
-namespace {
-using namespace jz;
 Vec encode(Vec xyz65) {
     auto [x,y,z]=xyz65;
     auto [l,m,s]=lms*Vec{1.15*x-.15*z,.66*y+.34*x,z};
@@ -85,6 +82,8 @@ Vec decode(Vec jab) {
     double x=(p.x+.15*p.z)/1.15;
     return {x,(p.y-.34*x)/.66,p.z};
 }
+} // namespace jz
+namespace {
 struct Taps {
     int index[4];
     double weight[4];
@@ -130,7 +129,7 @@ Vec Anchor::xyz(Vec x,bool *extended) const {
         for(int k=0;k<19;++k)nn[i]+=coefficients[i][k]*basis[k];
         nn[i]=std::max(nn[i],1/84.97);
     }
-    Vec q=encode(to65*nn)-low;
+    Vec q=jz::encode(to65*nn)-low;
     double edge=1;
     for(int i=0;i<3;++i) {
         q[i]=std::clamp(q[i]/span[i],0.,1.);
@@ -140,12 +139,12 @@ Vec Anchor::xyz(Vec x,bool *extended) const {
     if(extended)*extended=(w<1 || gain>1);
     if(w==0)return linear*x;
     auto mapped=low+span*lookup(cube.data(),q);
-    return (to50*decode(mapped))*(gain*w)+(linear*x)*(1-w);
+    return (to50*jz::decode(mapped))*(gain*w)+(linear*x)*(1-w);
 }
 
 namespace {
-void check(bool ok,QString detail="Invalid profile data") {
-    if(!ok)fail("Camera profile · "+detail);
+void check(bool ok,QString detail="Invalid measurement data") {
+    if(!ok)fail("Camera measurements · "+detail);
 }
 QByteArray readBytes(QString fileName,qint64 max) {
     QFile file(fileName);
@@ -169,14 +168,92 @@ Matrix matrix(QJsonValue v) {
     auto a=list(v,3);
     return {triple(a[0]),triple(a[1]),triple(a[2])};
 }
-bool close(Vec a,Vec b,double epsilon=1e-8) {
-    const auto d=a-b;
-    return std::max({std::abs(d.x),std::abs(d.y),std::abs(d.z)})<=epsilon;
+void power(Illuminant &lamp,QJsonValue values) {
+    auto a=list(values,81);
+    double peak=0;
+    for(int i=0;i<81;++i) {
+        double v=number(a[i]);
+        check(v>=0,"Negative light power");
+        lamp.power[i]=v;
+        peak=std::max(peak,v);
+    }
+    check(peak>0,"Empty light spectrum");
+}
+void appendDouble(QByteArray &bytes,double v) {
+    auto value=qToLittleEndian(std::bit_cast<quint64>(v));
+    bytes.append(reinterpret_cast<const char *>(&value),sizeof(value));
 }
 }
-const Anchor &Profile::at(const QString &light) const {
-    if(!anchors.contains(light))fail(camera+" has no transform for "+light);
-    return *anchors.value(light);
+namespace profiling {
+Surfaces::Surfaces() {
+    const auto data=QJsonDocument::fromJson(readBytes(":/surfaces.json",65536)).object();
+    auto bytes=readBytes(":/surfaces.f64",1024*1024);
+    check(data["schema"]=="origin.surfaces/1" && data["sha256"]==sha256(bytes) &&
+          bytes.size()==N*(Bands+3)*8,"Invalid spectral reference");
+    white=data["white"].toInt(-1);
+    check(white>=0 && white<864,"Missing white reference");
+    for(auto n:data["neutrals"].toArray()) {
+        int i=n.toInt(-1);
+        check(i>=0 && i<864,"Bad neutral index");
+        neutrals.push_back(i);
+    }
+    check(!neutrals.empty(),"Missing neutrals");
+    to65=matrix(data["to65"]);to50=matrix(data["to50"]);toAP1=matrix(data["toAP1"]);
+    auto ptr=bytes.constData();
+    auto next=[&] {
+        auto v=std::bit_cast<double>(qFromLittleEndian<quint64>(ptr));
+        ptr+=8;
+        check(std::isfinite(v),"Bad surface reference");
+        return v;
+    };
+    for(auto &row:spectra)for(double &v:row)v=next();
+    for(int i=0;i<N;++i) {
+        xyz[i]={next(),next(),next()};
+        jab[i]=jz::encode(to65*xyz[i]);
+    }
+}
+const QMap<QString,Illuminant> &standardLights() {
+    static const auto lights=[] {
+        QMap<QString,Illuminant> result;
+        auto data=QJsonDocument::fromJson(readBytes(":/lights.json",1024*1024)).object();
+        for(auto row:data["lights"].toArray()) {
+            const auto a=row.toObject();
+            Illuminant light{a["id"].toString(),a["cct"].toDouble(),a["duv"].toDouble()};
+            power(light,a["power"]);
+            result.insert(light.id,light);
+        }
+        check(result.size()==56,"Incomplete illuminant library");
+        return result;
+    }();
+    return lights;
+}
+} // namespace profiling
+
+int planckTemperature(const QString &id) {
+    if(!id.startsWith('P'))return 0;
+    const int t=id.mid(1).toInt();
+    return t>=2200 && t<=10000 && id=="P"+QString::number(t)?t:0;
+}
+Illuminant planckian(int kelvin) {
+    check(kelvin>=2200 && kelvin<=10000,"Temperature outside 2200–10000 K");
+    Illuminant light{"P"+QString::number(kelvin),double(kelvin)};
+    // Planck's law, using the same second radiation constant as the named lamps.
+    for(int i=0;i<81;++i) {
+        const double nm=380.+5*i;
+        light.power[i]=1./(std::pow(nm,5)*std::expm1(14387768.77/(nm*kelvin)));
+    }
+    const double peak=*std::max_element(light.power.begin(),light.power.end());
+    for(auto &x:light.power)x/=peak;
+    return light;
+}
+bool supportsLight(const QStringList &lights,const QString &id) {
+    return lights.contains(id) || (planckTemperature(id) && lights.contains("P5500"));
+}
+Illuminant Profile::light(const QString &key) const {
+    auto i=lights.constFind(key);
+    if(i!=lights.cend())return i.value();
+    if(int k=planckTemperature(key);k && lights.contains("P5500"))return planckian(k);
+    fail(camera+" has no illuminant "+key);
 }
 
 QString Profile::cameraName(const QString &key) {
@@ -188,110 +265,88 @@ QString Profile::cameraName(const QString &key) {
     return names.value(key);
 }
 QString Profile::defaultLight() const {
-    for(auto light:{"Sun-50","D50","P5500"})if(anchors.contains(light))return light;
-    return anchors.isEmpty()?id:anchors.firstKey();
+    for(auto light:{"Sun-50","D50","P5500"})if(lights.contains(light))return light;
+    return lights.isEmpty()?id:lights.firstKey();
 }
 
+QString measurementKey(QString name) {
+    static const QRegularExpression separators("[^a-z0-9]+");
+    auto key=name.toLower().replace(separators,"-");
+    if(key.startsWith('-'))key.remove(0,1);
+    if(key.endsWith('-'))key.chop(1);
+    return key;
+}
 Profile Profile::read(const QString &root,const QString &cameraKey) {
-    const auto name=cameraName(cameraKey);
-    check(!name.isEmpty(),"Unsupported camera identifier");
+    check(!cameraKey.isEmpty() && cameraKey.size()<=80 && measurementKey(cameraKey)==cameraKey,
+          "Invalid camera identifier");
     const auto index=QJsonDocument::fromJson(readBytes(root+"/index.json",1024*1024)).object();
-    check(index["schema"]=="ssf-works.library/1","Unknown camera index");
+    check(index["schema"]=="ssf-works.measurements/1","Install a measurement library from SSF Works.");
     const auto entry=index["cameras"].toObject()[cameraKey].toObject();
-    check(!entry.isEmpty(),"No installed profile for "+name);
+    check(!entry.isEmpty(),"No installed measurements for "+cameraKey);
     Profile p;
     p.revision=entry["revision"].toString();
     check(QRegularExpression("^[0-9a-f]{16}$").match(p.revision).hasMatch(),"Invalid revision");
-    const QString package=cameraKey+"/"+p.revision+"/";
-    check(entry["manifest"]==package+"manifest.json","Bad manifest path");
-    const QString folder=root+"/"+package;
-    check(!QFileInfo(root+"/"+cameraKey).isSymLink() &&
-          !QFileInfo(root+"/"+package.chopped(1)).isSymLink() && !QFileInfo(folder+"cubes").isSymLink(),
-          "Linked camera folders are unsupported");
-    auto raw=readBytes(folder+"manifest.json",4*1024*1024);
+    const auto relative=cameraKey+"/"+p.revision+".ssf-camera.json";
+    check(entry["measurement"]==relative && !QFileInfo(root+"/"+cameraKey).isSymLink(),"Bad camera path");
+    const auto raw=readBytes(root+"/"+relative,256*1024);
     p.digest=sha256(raw);
-    check(p.digest==entry["sha256"].toString(),"Manifest checksum mismatch");
+    check(p.digest==entry["sha256"] && p.digest.left(16)==p.revision,"Measurement checksum mismatch");
     const auto m=QJsonDocument::fromJson(raw).object();
-    // SSF Works 0.1 writes sorted, indented UTF-8. Preserve the writer's float spelling.
-    const auto line=QString("  \"revision\": \"%1\",\n").arg(p.revision).toUtf8();
-    check(m["revision"]==p.revision && raw.count(line)==1 && sha256(raw.replace(line,"")).left(16)==p.revision,
-          "Manifest revision mismatch");
-    check(m["schema"]=="ssf-works.camera/0.1" && m["required_features"].toArray().isEmpty(),
-          "Unsupported schema or required features");
-    const auto camera=m["camera"].toObject(),cal=m["calibration"].toObject(),t=m["transform"].toObject();
-    p.camera=camera["name"].toString();p.id=m["profile_id"].toString();
-    p.testSource=m["test_profile"].toObject()["source_camera"].toString();
-    p.ssfHash=m["ssf"].toObject()["normalized_sha256"].toString();
-    check(camera["id"]==cameraKey && p.camera==name && camera["channels"]=="RGB" &&
-          p.id==cameraKey+".nnb-jz33" && p.ssfHash.size()==64,"Camera mismatch");
-    check(cal["reference_patch"]=="M13" && cal["wb_reference"]=="green" && cal["sensor_scale"].isNull()
-          && cal["clipping"]=="sensor-before-WB","Unsupported sensor calibration");
-    check(t["id"]=="nn-b-19-v1" && t["input"]=="balanced-M13-RGB" && t["coordinates"]=="JzAzBz" &&
-          t["reference_nits"].toDouble()==1000 && t["xyz_floor"].toDouble()==1/84.97 &&
-          t["log_offset"].toDouble()==.005 && t["interpolation"]=="catmull-rom-clamped" &&
-          t["intent"]=="surface-D50" && t["range_policy"]=="scaled-linear-preview-1" &&
-          t["mapping"]=="absolute-normalized" && t["layout"]=="Jz,Az,Bz,channel" &&
-          t["dtype"]=="<f4" && t["shape"].toArray()==QJsonArray{33,33,33,3},"Unsupported transform");
-    auto wavelengths=list(m["wavelengths_nm"],81);
-    for(int i=0;i<81;++i)check(wavelengths[i].toInt()==380+5*i,"Unexpected spectral grid");
-    const QRegularExpression validId("^[A-Za-z0-9_.-]{1,80}$");
-    for(auto item:m["anchors"].toArray()) {
-        const auto a=item.toObject(),info=a["cube"].toObject();
-        auto lamp=std::make_shared<Anchor>();
-        lamp->id=a["id"].toString();
-        const auto key=lamp->id;
-        check(validId.match(key).hasMatch() && !p.anchors.contains(key) &&
-              a["selection"]=="discrete" && info["path"]=="cubes/"+key+".f32","Invalid illuminant "+key);
-        lamp->wb=triple(a["wb"]);lamp->low=triple(list(a["bounds"],2)[0]);
-        lamp->span=triple(a["bounds"].toArray()[1])-lamp->low;
-        lamp->linear=matrix(a["linear"]);
-        lamp->to65=matrix(t["d50_to_d65"]);lamp->to50=matrix(t["d65_to_d50"]);
-        lamp->toAP1=matrix(t["d50_to_ap1"]);
-        lamp->cct=a["cct"].toDouble();lamp->measuredDuv=a["duv"].isDouble();
-        lamp->duv=a["duv"].toDouble();
-        for(auto n:list(a["spd"],81)){double v=number(n);check(v>=0);lamp->spd.push_back(float(v));}
-        check(*std::max_element(lamp->spd.begin(),lamp->spd.end())>0 &&
-              close(lamp->wb*triple(a["neutral"]),{1,1,1}) && lamp->wb.y==1,"Invalid spectrum or gains");
-        auto nn=list(a["matrix"],3);
-        for(int i=0;i<3;++i) {
-            check(lamp->span[i]>0 && lamp->wb[i]>0);
-            auto row=list(nn[i],19);
-            for(int k=0;k<19;++k)lamp->coefficients[i][k]=number(row[k]);
-        }
-        constexpr int count=33*33*33*3;
-        auto cube=readBytes(folder+info["path"].toString(),count*4);
-        check(info["bytes"].toInt()==count*4 && cube.size()==count*4 && sha256(cube)==info["sha256"].toString(),
-              key+" cube checksum or size mismatch");
-        lamp->cube.resize(count);
-        for(int i=0;i<count;++i) {
-            float v=std::bit_cast<float>(qFromLittleEndian<quint32>(cube.constData()+4*i));
-            if(!(v>=0 && v<=1))fail("Invalid cube values for "+key);
-            lamp->cube[i]=v;
-        }
-        const auto probes=a["probes"].toObject();
-        auto input=probes["balanced_rgb"].toArray();
-        check(!input.empty(),"No reference probes for "+key);
-        auto expected=list(probes["xyz_d50"],input.size()),ap1=list(probes["ap1"],input.size());
-        for(int i=0;i<input.size();++i) {
-            const Vec xyz=lamp->xyz(triple(input[i]));
-            check(close(xyz,triple(expected[i])) && close(lamp->toAP1*xyz,triple(ap1[i])),
-                  "Reference values disagree for "+key);
-        }
-        p.anchors[key]=lamp;
+    check(m["schema"]=="ssf-works.measurement/1" && m["lights"].isArray() &&
+          m["lights"].toArray().size()<=2,"Unsupported camera measurements");
+    for(const auto &key:m.keys())
+        check(key=="camera" || key=="schema" || key=="ssf" || key=="lights" || key=="test_source",
+              "Unknown measurement field "+key);
+    const auto camera=m["camera"].toObject(),ssf=m["ssf"].toObject();
+    p.camera=camera["name"].toString();p.id=cameraKey+".nnb-c2-phs-v1";
+    const auto expected=cameraName(cameraKey);
+    check(camera["id"]==cameraKey && camera["channels"]=="RGB" && p.camera.size()<=120 &&
+          measurementKey(p.camera)==cameraKey && (expected.isEmpty() || expected==p.camera),"Camera mismatch");
+    if(m.contains("test_source")) {
+        p.testSource=m["test_source"].toString();
+        check(p.testSource=="Nikon D3500" && (cameraKey=="nikon-d3400" || cameraKey=="nikon-d5600"),
+              "Unexpected test camera");
     }
-    check(!p.anchors.empty(),"No lights");
+    auto coverage=list(ssf["original_nm"],2);
+    check(ssf["grid_nm"].toArray()==QJsonArray{380,695,5} && number(coverage[0])>0 &&
+          number(coverage[0])<=400 && number(coverage[1])>=695 && !ssf["source"].toString().isEmpty() &&
+          QRegularExpression("^[0-9a-f]{64}$").match(ssf["sha256"].toString()).hasMatch(),"Invalid SSF metadata");
+    profiling::Sensor sensor;
+    auto rows=list(ssf["values"],profiling::Bands);
+    QByteArray bytes;
+    Vec peak;
+    for(int i=0;i<profiling::Bands;++i) {
+        sensor[i]=triple(rows[i]);
+        for(int k=0;k<3;++k) {
+            const auto v=sensor[i][k];
+            check(v>=0 && v<=1,"Invalid SSF");
+            peak[k]=std::max(peak[k],v);
+            appendDouble(bytes,v);
+        }
+    }
+    p.ssfHash=sha256(bytes);
+    check(ssf["normalized_sha256"]==p.ssfHash && std::min({peak.x,peak.y,peak.z})>0 &&
+          std::max({peak.x,peak.y,peak.z})==1,"Invalid SSF normalization or checksum");
+    p.lights=profiling::standardLights();
+    for(auto item:m["lights"].toArray()) {
+        auto l=item.toObject();
+        const auto key=l["id"].toString();
+        check((key=="Custom" || key=="Honeycomb-4690") && !p.lights.contains(key) &&
+              l["grid_nm"].toArray()==QJsonArray{380,780,5},"Invalid additional light");
+        Illuminant extra{key,key=="Honeycomb-4690"?4690.:0.};
+        power(extra,l["power"]);
+        bytes.clear();
+        for(double v:extra.power)appendDouble(bytes,v);
+        check(*std::max_element(extra.power.begin(),extra.power.end())==1 &&
+              l["sha256"]==sha256(bytes),"Invalid light normalization or checksum");
+        check(key!="Honeycomb-4690" || l["sha256"]==honeycombHash,"Unknown studio light");
+        p.lights.insert(key,extra);
+    }
+    p.fit=profiling::makeFit(sensor);
+    for(const auto &extra:m["lights"].toArray())p.whiteBalance(extra.toObject()["id"].toString());
     return p;
 }
-
-Profile Profile::installed(const QString &root,const QString &cameraKey) {
-    auto p=read(root+"/cameras",cameraKey);
-    if(cameraKey=="nikon-d3500" && !p.anchors.contains("Honeycomb-4690") && QFileInfo::exists(root+"/capture/index.json")) {
-        auto extra=read(root+"/capture");
-        if(p.ssfHash==extra.ssfHash && extra.anchors.contains("Honeycomb-4690")) {
-            p.captureDigest=extra.digest;p.captureRevision=extra.revision;
-            p.anchors.insert("Honeycomb-4690",extra.anchors["Honeycomb-4690"]);
-        }
-    }
-    return p;
+Profile Profile::installed(const QString &root,const QString &key) {
+    return read(root+"/cameras",key);
 }
 } // namespace origin

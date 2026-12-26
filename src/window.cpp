@@ -807,7 +807,7 @@ void Window::paste() {
             if(next.wb=="Sampled")next.wb=p.edit.wb;
         }
         next.camera=p.edit.camera;
-        if(p.rawFile?!p.lights.contains(next.lamp):!allLights.lights.contains(next.lamp)) {
+        if(p.rawFile?!supportsLight(p.lights,next.lamp):!allLights.lights.contains(next.lamp)) {
             next.lamp=p.edit.lamp;next.locked=p.edit.locked;
             if(next.wb=="Follow source") {next.wb=p.edit.wb;next.sampled=p.edit.sampled;}
             for(const auto &k:data.sections["planck"])next.values[k]=p.edit.values[k];
@@ -830,7 +830,7 @@ void Window::select(int n,bool preserve) {
         Frame fresh;
         auto error=fileJob(this,"Developing "+p.name+"…",[&,t=target,catalog=allLights]{
             if(!raw || reframed)raw=RawPhoto::open(p.paths.front(),dataRoot(),p.framing);
-            if(raw->defaults(catalog)!=p.base || (!raw->matrixOnly() && raw->profile->anchors.keys()!=p.lights))
+            if(raw->defaults(catalog)!=p.base || (!raw->matrixOnly() && raw->profile->lights.keys()!=p.lights))
                 fail("The camera or profile changed. Reopen the folder.");
             fresh=raw->render(p.base,catalog,t,false,RenderMode::Preview);
         });
@@ -868,14 +868,14 @@ void Window::select(int n,bool preserve) {
     if(p.raw && !p.raw->matrixOnly()) {
         const auto &profile=*p.raw->profile;
         for(auto &ids:data.groups)
-            ids.removeIf([&](const QString &id){return !profile.anchors.contains(id);});
+            ids.removeIf([&](const QString &id){return !profile.lights.contains(id);});
         data.families.removeIf([&](const QString &group){return data.groups.value(group).isEmpty();});
-        for(const auto &a:profile.anchors) {
-            if(data.lights.contains(a->id))continue;
+        for(const auto &a:profile.lights) {
+            if(data.lights.contains(a.id))continue;
             Light lamp;
-            lamp.id=a->id;lamp.group=a->id=="Honeycomb-4690"?"Honeycomb 4690 K":a->id;
-            lamp.cct=a->cct;lamp.duv=a->duv;
-            for(auto n:a->spd)lamp.spectrum<<n;
+            lamp.id=a.id;lamp.group=a.id=="Honeycomb-4690"?"Honeycomb 4690 K":a.id;
+            lamp.cct=a.cct;lamp.duv=a.duv;
+            for(auto n:a.power)lamp.spectrum<<n;
             data.lights[lamp.id]=lamp;data.groups[lamp.group]={lamp.id};
             data.families<<lamp.group;
         }
@@ -988,9 +988,9 @@ void Window::describeRaw() {
     }
     if(edit.film.enabled)renderer+=f.metalFilm && (!zoomed || f.detail.metalFilm)?
         "<br>Trichromate · Metal":"<br>Trichromate · CPU";
-    QString profileLabel=r.matrixOnly()?r.profile->id:"SSF Works · NN-B + JzAzBz";
+    QString profileLabel=r.matrixOnly()?r.profile->id:"SSF Works · NN-B + C² PHS";
     if(!r.profile->testSource.isEmpty())
-        profileLabel+="<br>Test profile from "+r.profile->testSource.toHtmlEscaped();
+        profileLabel+="<br>Test SSF from "+r.profile->testSource.toHtmlEscaped();
     photoInfo->metadata->setText(QString("<b>%27 &nbsp; · &nbsp; %1</b><p>%2<br>%3 &nbsp; · &nbsp; %4<br>"
         "%5 × %6 %28 → %7 × %8<br>Black %9 &nbsp; · &nbsp; White %10<br>Input limit %11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
         "<p><b>Preview renderer</b><br>%31<br>%24 × %25 preview</p>"
@@ -1428,7 +1428,7 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
                     raw=RawPhoto::open(path,dataRoot(),p.framing);
                     p.size=raw->size();p.base=raw->defaults(catalog);
                     matrixCamera=raw->matrixCamera;
-                    p.lights=raw->matrixOnly()?QStringList{p.base.lamp}:raw->profile->anchors.keys();
+                    p.lights=raw->matrixOnly()?QStringList{p.base.lamp}:raw->profile->lights.keys();
                 }
                 p.title=p.base.camera;
                 p.edit=p.base;

@@ -92,9 +92,8 @@ struct CameraTransform {
             multiplier=Vec{1,1,1}*(multiplier.y/source.y);
             return;
         }
-        lamp=raw.profile->anchors.value(e.lamp);
-        if(!lamp)fail(raw.profile->camera+" has no transform for "+e.lamp);
-        if(catalog.groups["Planckian"].contains(e.lamp) && e.values["rawTint"]!=0)
+        lamp=raw.profile->resolve(e.lamp);
+        if(planckTemperature(e.lamp) && e.values["rawTint"]!=0)
             tint=adapt(lamp->linear,white(catalog,5000,e.values["rawTint"]*.00025),white(catalog,5000,0));
     }
     Vec read(int x,int y,bool &hit) const {

@@ -1,4 +1,5 @@
 #include "processing.h"
+#include "profile.h"
 #include "hdr_kernel.h"
 #include "film.h"
 #include "display.h"
@@ -117,6 +118,12 @@ Edit Catalog::effective(const Edit &stored) const {
 
 Light Catalog::light(const Edit &edit) const {
     Light lamp = lights.value(edit.lamp);
+    if (lamp.id.isEmpty() && planckTemperature(edit.lamp)) {
+        auto spectrum=planckian(planckTemperature(edit.lamp));
+        lamp.group="Planckian";lamp.id=spectrum.id;lamp.cct=spectrum.cct;
+        for(double n:spectrum.power)lamp.spectrum<<float(n);
+        return lamp;
+    }
     if (lamp.group != "Planckian") return lamp;
     const double k = edit.values["cct"];
     Light lower = lights.value(groups.value("Planckian").value(0));

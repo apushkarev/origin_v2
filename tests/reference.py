@@ -14,6 +14,7 @@ import rawpy
 here = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("--projects", type=Path, default=here.parent)
+parser.add_argument("--data", type=Path, default=here / "config/data")
 args = parser.parse_args()
 ssf = args.projects / "ssf_works_v2"
 sys.path[:0] = [str(ssf / "src"), str(args.projects / "trichromate_dev_v2/src/trichromate/gui")]
@@ -21,29 +22,31 @@ import opendrt
 from ssf_works.capture import load_capture
 from ssf_works.chart import NAMES, CENTERS, homography, project
 from ssf_works.measure import measure
-from ssf_works.profiles.package import load_profile
+from ssf_works.profiles.measurements import load_measurement
+from ssf_works.profiles.inputs import Sensor, CAPTURE, library
+from ssf_works.profiles.training import prepare
+from phs_reference import grid
 from ssf_works.profiles.color import TO_AP1, ACES, adapt, D65
 
 def write(path, value):
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
 
-def installed(kind):
-    root = here / "config/data" / kind
-    entry = json.loads((root / "index.json").read_bytes())["cameras"]["nikon-d3500"]
-    return load_profile((root / entry["manifest"]).parent, expected_camera="Nikon D3500")
-
-main = installed("cameras")
-profile = installed("capture")
-assert profile.manifest["ssf"]["normalized_sha256"] == main.manifest["ssf"]["normalized_sha256"]
-for field in ("matrix","bounds","linear","cube"):
-    np.testing.assert_array_equal(getattr(profile.anchors["D50"],field),getattr(main.anchors["D50"],field))
+root = args.data / "cameras"
+entry = json.loads((root / "index.json").read_bytes())["cameras"]["nikon-d3500"]
+info = load_measurement(root / entry["measurement"])
+sensor = Sensor.from_curves(info["ssf"]["values"])
+lamp = library()[CAPTURE]
+capture_light = next(row for row in info["lights"] if row["id"] == CAPTURE)
+np.testing.assert_array_equal(capture_light["power"], lamp.power)
+prepared = prepare(sensor, lamp)
+profile = prepared.fit(grid)
 session = ssf / "sessions/D3500.ssf-session.json"
 layout = json.loads(session.read_text())
 dng = (session.parent / layout["chart"]).resolve()
 nef = dng.parent.parent / "nef" / "DSC_9435.NEF"
-lamp = "Honeycomb-4690"
-wb = next(a["wb"] for a in profile.manifest["anchors"] if a["id"] == lamp)
-calibration = {"profile": main.manifest["revision"], "capture": profile.manifest["revision"], "anchor": lamp, "captures": {}}
+wb = prepared.gains
+calibration = {"ssf_sha256": info["ssf"]["normalized_sha256"], "spd_sha256": capture_light["sha256"],
+               "anchor": CAPTURE, "captures": {}}
 cases = []
 for path in [dng, nef]:
     capture = load_capture(path)
@@ -67,7 +70,7 @@ for path in [dng, nef]:
     # The first 864 rows are balanced CMP patch means. The rest exercise range handling.
     values = np.vstack([patches.chart.mean * wb * scale, [[0,0,0], [-.002,.01,.012],
         [.18,.18,.18], [1.3,.6,.29], [1,.999,.998], [.0003,.004,.005], [4.,1.,.05]]])
-    xyz = profile.xyz(values, lamp, balanced=True)
+    xyz = profile.xyz(values)
     cases.append(np.column_stack([values,xyz,xyz @ TO_AP1.T]))
     if path == dng:
         # Single-site comparison against a full-resolution, bilinear development.
@@ -89,7 +92,7 @@ for path in [dng, nef]:
                 # Preserve each known site, especially green with four green diagonals.
                 rgb[:,c] = np.where(w[y,x],d[y,x]-150,numerator/denominator)/(raw.white_level-150)
             xy -= [raw.sizes.crop_left_margin,raw.sizes.crop_top_margin]
-        xyz = profile.xyz(rgb, lamp, scale=scale)
+        xyz = profile.xyz(rgb * wb * scale)
         ap1 = xyz @ TO_AP1.T
         to_d65 = adapt(ACES.whitepoint,D65) @ ACES.matrix_RGB_to_XYZ
         def display(encoding):
@@ -97,5 +100,5 @@ for path in [dng, nef]:
             return np.where(out<=.0031308,12.92*out,1.055*out**(1/2.4)-.055)
         pixels = np.column_stack([xy,rgb,ap1,display("rec1886"),display("displayp3")])
         np.savetxt(here/"tests/pixels.csv",pixels,delimiter=",",fmt="%.12g")
-write(here/"config/data/d3500-reference.json",calibration)
+write(args.data / "d3500-reference.json",calibration)
 np.savetxt(here/"tests/patches.csv",np.vstack(cases),delimiter=",",fmt="%.13g")

@@ -2386,7 +2386,7 @@ private slots:
         metadataDialog->close();
         family->textActivated("Planckian");
         num("cct")->setValue(4600);
-        QCOMPARE(num("cct")->value(),4500.);
+        QCOMPARE(num("cct")->value(),4600.);
         num("rawTint")->setValue(5);
         family->textActivated("Fluorescent");
         family->textActivated("D50");
