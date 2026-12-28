@@ -70,6 +70,16 @@ class WindowTest : public QObject {
     QDoubleSpinBox *num(QString id){return item<QDoubleSpinBox>("num-"+id);}
     QTemporaryDir scratch;
     std::unique_ptr<Window> w;
+    // Locate a source landmark in the full, corrected guide editor. The
+    // input coordinates stay in the original upright image across edits.
+    static QPoint landmark(ImageView *view,const Geometry &edit,QSize source,QPointF at) {
+        auto map=edit.map(source);
+        map.frame=QRect({},source);
+        auto p=map.toSource().inverted().map(QPointF(at.x()*source.width(),at.y()*source.height()));
+        auto r=view->bounds();
+        return (r.topLeft()+QPointF(std::clamp(p.x()/source.width(),0.,1.)*r.width(),
+                                    std::clamp(p.y()/source.height(),0.,1.)*r.height())).toPoint();
+    }
     void snapshot(QString name) {
         auto dir=qEnvironmentVariable("ORIGIN_TEST_SHOTS");
         if(!dir.isEmpty())QVERIFY(w->grab().save(dir+"/"+name+".png"));
@@ -217,20 +227,20 @@ private slots:
         btn("undo")->click();QTRY_VERIFY(w->ready());
         QVERIFY(!btn("filmOn")->isChecked());
         QVERIFY(!w->findChild<QPushButton *>("info"));
-        auto *geometry=btn("geometryTab");
-        QCOMPARE(geometry->text(),"Geometry");
-        QVERIFY(!geometry->icon().isNull());
-        geometry->click();
-        auto *page=item<QWidget>("geometryPage");
-        QVERIFY(page->isVisible() && page->findChildren<QWidget *>().isEmpty());
-        QVERIFY(!btn("conversion")->isVisible());
-        QVERIFY(!resetAll->isVisible() && !btn("filmOn")->isVisible());
+        QVERIFY(!w->findChild<QWidget *>("geometryTab"));
+        QVERIFY(!w->findChild<QWidget *>("geometryPage"));
+        QVERIFY(!w->findChild<QComboBox *>("framing"));
+        for(auto *b:{btn("crop"),btn("perspective")}) {
+            QVERIFY(!b->icon().isNull() && b->isCheckable());
+            QCOMPARE(b->parentWidget(),btn("hand")->parentWidget());
+            QVERIFY(b->x()>btn("plus")->x());
+        }
         QTest::mouseClick(btn("filename"),Qt::LeftButton);
         auto *popup=item<QDialog>("photoInfo");
         QVERIFY(popup->isVisible() && !popup->isModal());
         QVERIFY(item<QLabel>("photoMetadata")->text().contains("Bundled examples"));
         QVERIFY(!item<QLabel>("pixel")->isVisible());
-        QVERIFY(geometry->isChecked());
+        QVERIFY(btn("filmTab")->isChecked());
         QTest::keyClick(popup,Qt::Key_Escape);
         QVERIFY(!popup->isVisible());
         btn("adjust")->click();
@@ -240,7 +250,7 @@ private slots:
         QVERIFY(btn("spectrum")->isVisible());
         snapshot("compact");
         int previousRight=-1;
-        for(auto *tab:{btn("adjust"),btn("filmTab"),geometry,btn("publishTab")}) {
+        for(auto *tab:{btn("adjust"),btn("filmTab"),btn("publishTab")}) {
             QVERIFY(tab->x()>previousRight);
             previousRight=tab->geometry().right();
             QVERIFY(tab->parentWidget()->rect().contains(tab->geometry()));
@@ -832,10 +842,11 @@ private slots:
             QTest::keyClick(w.get(),Qt::Key_C,Qt::ControlModifier);
             QTest::keyClick(w.get(),Qt::Key_V,Qt::ControlModifier);
         };
-        paste(1.5);paste(-1.);
+        paste(1.5);
         auto *output=item<QComboBox>("output");
         const int previous=output->currentIndex();
         output->setCurrentIndex(1-previous);
+        paste(-1.);
         QTRY_VERIFY(w->ready());
         const auto latest=center(0);
         QVERIFY(latest!=original);
@@ -851,6 +862,7 @@ private slots:
         output->setCurrentIndex(previous);
         QTRY_VERIFY(w->ready());
         btn("thumb15")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(output->currentIndex(),1-previous);
         QCOMPARE(num("ev")->value(),-1.);
         btn("undo")->click();QTRY_VERIFY(w->ready());
         QCOMPARE(num("ev")->value(),1.5);
@@ -999,7 +1011,7 @@ private slots:
         btn("reset-publish")->click();
         QTRY_VERIFY(w->ready());
         QCOMPARE(current().pixels,sharpened);
-        btn("geometryTab")->click();
+        btn("filmTab")->click();
         QTRY_VERIFY(w->ready());
         QCOMPARE(current().pixels,regular);
         QVERIFY(view->fit());
@@ -1199,6 +1211,8 @@ private slots:
         QSettings prefs;
         prefs.setValue("outputSpace","HDR PQ · 1000 nits");
         w=std::make_unique<Window>();w->resize(1440,950);w->show();w->openFiles({file});
+        QCOMPARE(item<QComboBox>("output")->currentIndex(),0);
+        item<QComboBox>("output")->setCurrentIndex(2);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         auto current=[&]() -> const Frame & {return w->findChild<Inspector *>()->displayedFrame();};
         QVERIFY(!current().edr.isNull());
@@ -2108,16 +2122,17 @@ private slots:
         w->resize(1440,950);QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         auto *view=item<ImageView>("viewer");
         QVERIFY(std::abs(view->bounds().width()/view->bounds().height()-1.5)<.0001);
-        auto *crop=item<QComboBox>("framing");
-        crop->setCurrentIndex(1);crop->activated(1);
+        QVERIFY(!w->findChild<QComboBox *>("framing"));
+        btn("crop")->click();
+        auto *crop=item<QComboBox>("cropAspect");
+        crop->setCurrentText("1:1");
+        btn("geometryDone")->click();
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        // Different DxO exports of this frame have either a cropped or an expanded canvas.
-        const auto full=RawPhoto::open(folder+"/_ldng/DSC_5630.dng")->sensorSize;
-        QVERIFY(std::abs(view->bounds().width()/view->bounds().height()-double(full.width())/full.height())<.0001);
+        QCOMPARE(view->nativePixels().width(),view->nativePixels().height());
         btn("next")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(btn("filename")->text(),"DSC_5776.dng");
         btn("prev")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QCOMPARE(crop->currentIndex(),1);
+        QCOMPARE(crop->currentText(),"1:1");
         btn("equalizer")->click();
         num("subSat")->setValue(22);num("addSat")->setValue(-8);
         num("eq005")->setValue(28);num("eq1")->setValue(15);num("eq055")->setValue(-5);
@@ -2126,7 +2141,7 @@ private slots:
         w.reset();
         w=std::make_unique<Window>();w->show();
         w->restoreFolder();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QCOMPARE(item<QComboBox>("framing")->currentIndex(),1);
+        QCOMPARE(item<ImageView>("viewer")->nativePixels().width(),item<ImageView>("viewer")->nativePixels().height());
         QCOMPARE(num("subSat")->value(),22.);
         QCOMPARE(num("eq1")->value(),15.);
         w->openFolder(folder);QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
@@ -2416,6 +2431,505 @@ private slots:
         QTRY_VERIFY(w->ready());
         QVERIFY(!w->findChild<QComboBox *>("profile"));
         QCOMPARE(family->count(),6);
+    }
+    void geometryCursor() {
+        w=std::make_unique<Window>(true);
+        w->resize(1000,720);w->show();
+        QTRY_VERIFY(w->ready());
+        auto *view=item<ImageView>("viewer");
+        btn("perspective")->click();
+        QTRY_VERIFY(w->ready());
+        QTRY_VERIFY(w->windowHandle()->isExposed());
+        QSignalSpy edits(view,&ImageView::geometryEdited);
+        const auto source=w->findChild<Inspector *>()->displayedFrame().pixels.size();
+        const auto bounds=view->bounds();
+        auto at=[&](double x,double y) {
+            return view->mapTo(w.get(),(bounds.topLeft()+QPointF(bounds.width()*x,bounds.height()*y)).toPoint());
+        };
+        auto *win=w->windowHandle();
+        auto drag=[&](QPoint a,QPoint b) {
+            QTest::mouseMove(win,a);
+            QTest::mousePress(win,Qt::LeftButton,{},a);
+            QTest::mouseMove(win,(a+b)/2);
+            QTest::mouseMove(win,b);
+            QTest::mouseRelease(win,Qt::LeftButton,{},b);
+        };
+        // Send moves through the window, including hover events between drags.
+        // Press/release alone misses Cocoa's conversion of a bitmap cursor.
+        auto hover=[&](QPoint p) {
+            QTest::mouseMove(win,p);
+            QCoreApplication::processEvents();
+        };
+        for(bool secondVertical:{true,false}) {
+            qInfo()<<"Drawing first vertical";
+            drag(at(.28,.15),at(.22,.85));
+            qInfo()<<"Crossing first vertical";
+            hover(at(.25,.50));
+            QCOMPARE(view->cursor().shape(),Qt::OpenHandCursor);
+            hover(at(.22,.85));
+            hover(at(.48,.37));
+            QCOMPARE(view->cursor().shape(),Qt::CrossCursor);
+            qInfo()<<"Drawing second guide"<<secondVertical;
+            if(secondVertical)drag(at(.72,.15),at(.78,.85));
+            else drag(at(.12,.50),at(.88,.50));
+            QCOMPARE(item<QLabel>("geometryStatus")->text(),secondVertical?"Vertical":"Horizon  +  1 vertical pending");
+            const auto saved=edits.last().first().value<Geometry>();
+            auto over=[&](QPointF position){
+                return view->mapTo(w.get(),landmark(view,saved,source,position));
+            };
+            for(int i=0;i<12;i++) {
+                hover(at(.48,.37));
+                hover(over({.25,.50}));
+                hover(over({.75,.50}));
+                QCOMPARE(view->cursor().shape(),Qt::OpenHandCursor);
+                hover(over({.28,.15}));
+            }
+            btn("geometryPreview")->click();QTRY_VERIFY(w->ready());
+            btn("geometryPreview")->click();QTRY_VERIFY(w->ready());
+            btn("resetPerspective")->click();
+        }
+        btn("crop")->click();
+        QTRY_VERIFY(w->ready());
+        drag(at(.14,.16),at(.86,.84));
+        hover(at(.5,.5));
+        QCOMPARE(view->cursor().shape(),Qt::OpenHandCursor);
+        for(double x:{.14,.5,.86})for(double y:{.16,.5,.84}) {
+            qInfo()<<"Crop cursor"<<x<<y;
+            hover(at(x,y));
+        }
+        w.reset();
+    }
+
+    void perspectiveOnRelease() {
+        w=std::make_unique<Window>(true);
+        w->resize(1200,820);w->show();
+        QTRY_VERIFY(w->ready());
+        auto *view=item<ImageView>("viewer");
+        btn("perspective")->click();
+        QTRY_VERIFY(w->ready());
+        QTRY_VERIFY(w->windowHandle()->isExposed());
+        QCoreApplication::processEvents();
+        auto *win=w->windowHandle();
+        QSignalSpy edits(view,&ImageView::geometryEdited);
+        const auto source=w->findChild<Inspector *>()->displayedFrame().pixels.size();
+        auto at=[&](QPointF pt){return view->mapTo(w.get(),landmark(view,{},source,pt));};
+        auto start=[&](QPoint p){QTest::mousePress(win,Qt::LeftButton,{},p);};
+        auto move=[&](QPoint p){QTest::mouseMove(win,p);};
+        auto stop=[&](QPoint p){QTest::mouseRelease(win,Qt::LeftButton,{},p);};
+        // Check a patch clear of the overlay separately from the whole
+        // viewer. The guide must move immediately and the photo only on release.
+        const auto patch=QRect(landmark(view,{},source,{.44,.60}),QSize(58,45));
+        auto pixels=[&]{return view->grab(patch).toImage();};
+        const auto original=pixels();
+        start(at({.11,.22}));
+        move(at({.84,.30}));
+        const auto withGuide=view->grab().toImage();
+        QCOMPARE(pixels(),original);
+        QCOMPARE(item<QLabel>("geometryStatus")->text(),"Horizon");
+        move(at({.84,.38}));
+        QVERIFY(view->grab().toImage()!=withGuide);
+        QCOMPARE(pixels(),original);
+        QCOMPARE(edits.count(),0);
+        QTest::keyClick(w.get(),Qt::Key_Escape);
+        stop(at({.84,.38}));
+        QCOMPARE(edits.count(),0);
+        QCOMPARE(pixels(),original);
+        QVERIFY(btn("perspective")->isChecked());
+
+        start(at({.11,.22}));move(at({.84,.30}));
+        QCOMPARE(pixels(),original);
+        stop(at({.84,.30}));
+        QVERIFY(pixels()!=original);
+        QCOMPARE(edits.count(),1);
+        btn("undo")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(pixels(),original);
+        edits.clear();
+
+        start(at({.31,.19}));stop(at({.21,.81}));
+        QCOMPARE(pixels(),original);
+        start(at({.70,.19}));move(at({.76,.81}));
+        QCOMPARE(pixels(),original);
+        QCOMPARE(edits.count(),1);
+        QCOMPARE(item<QLabel>("geometryStatus")->text(),"Vertical");
+        QVERIFY(!btn("geometryPreview")->isChecked());
+        snapshot("verticalDragging");
+        stop(at({.76,.81}));
+        const auto aligned=pixels();
+        QVERIFY(aligned!=original);
+        snapshot("verticalReleased");
+        QCOMPARE(edits.count(),2);
+        auto saved=edits.last().first().value<Geometry>();
+        const auto target=[&](QPointF pt){return view->mapTo(w.get(),landmark(view,saved,source,pt));};
+        auto end=target(saved.guides[1].b);
+        auto next=end-QPoint(22,6);
+        start(end);move(next);
+        QCOMPARE(pixels(),aligned);
+        QCOMPARE(edits.count(),2);
+        QTest::keyClick(w.get(),Qt::Key_Escape);
+        stop(next);
+        QCOMPARE(pixels(),aligned);
+        QCOMPARE(edits.count(),2);
+        start(end);move(next);
+        QCOMPARE(pixels(),aligned);
+        stop(next);
+        QCOMPARE(edits.count(),3);
+        const auto adjusted=pixels();
+        QVERIFY(adjusted!=aligned);
+        saved=edits.last().first().value<Geometry>();
+        QCOMPARE(saved.guides.size(),2);
+        auto mid=target((saved.guides[1].a+saved.guides[1].b)*.5);
+        start(mid);move(mid-QPoint(38,0));
+        QCOMPARE(pixels(),adjusted);
+        QCOMPARE(edits.count(),3);
+        stop(mid-QPoint(38,0));
+        QCOMPARE(edits.count(),4);
+        QVERIFY(pixels()!=adjusted);
+        btn("undo")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(pixels(),adjusted);
+        btn("undo")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(pixels(),aligned);
+        btn("resetPerspective")->click();
+        QCOMPARE(pixels(),original);
+        w.reset();
+    }
+
+    void geometryTools() {
+        w=std::make_unique<Window>(true);
+        w->resize(940,630);w->show();
+        QTRY_VERIFY(w->ready());
+        auto *view=item<ImageView>("viewer");
+        auto *ratio=item<QComboBox>("cropAspect");
+        auto *preview=btn("geometryPreview");
+        auto *status=item<QLabel>("geometryStatus");
+        auto frame=[&]{return w->findChild<Inspector *>()->displayedFrame().pixels;};
+        auto point=[&](double x,double y) {
+            auto r=view->bounds();
+            return (r.topLeft()+QPointF(x*r.width(),y*r.height())).toPoint();
+        };
+        auto drag=[&](QPoint a,QPoint b) {
+            QTest::mousePress(view,Qt::LeftButton,{},a);
+            QTest::mouseMove(view,b);
+            QTest::mouseRelease(view,Qt::LeftButton,{},b);
+        };
+        auto image=frame();
+        btn("crop")->click();
+        QTRY_VERIFY(ratio->isVisible() && w->ready());
+        QCOMPARE(ratio->count(),12);
+        for(int i=0;i<ratio->count();++i)QCOMPARE(ratio->itemText(i),Geometry::aspects().at(i));
+        QVERIFY(!btn("hand")->isChecked());
+        QSignalSpy edits(view,&ImageView::geometryEdited);
+        drag(point(.15,.17),point(.75,.85));
+        QCOMPARE(edits.count(),1);
+        auto crop=edits.last().first().value<Geometry>().crop;
+        QVERIFY(std::abs(crop.width()-.6)<.01);
+        drag(point(.5,.5),point(.6,.5));
+        QCOMPARE(edits.count(),2);
+        QVERIFY(edits.last().first().value<Geometry>().crop.x()>crop.x()+.09);
+        ratio->setCurrentText("3:2");
+        QTest::qWait(40);
+        snapshot("cropCompact");
+        QVERIFY(status->x()>ratio->geometry().right());
+        QVERIFY(status->width()>status->fontMetrics().horizontalAdvance(status->text()));
+        preview->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(frame().width()*2,frame().height()*3);
+        preview->click();QTRY_VERIFY(w->ready());
+        btn("resetCrop")->click();
+        QCOMPARE(ratio->currentText(),"free");
+        QCOMPARE(frame(),image);
+        ratio->setCurrentText("1:1");
+        drag(point(.5+.5*image.height()/image.width(),.5),point(.67,.5));
+        auto square=edits.last().first().value<Geometry>().pixels(image.size());
+        QCOMPARE(square.width(),square.height());
+        btn("crop")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(frame().size(),square.size());
+        btn("undo")->click();QTRY_VERIFY(w->ready());
+        QVERIFY(frame().width()>square.width());
+        btn("redo")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(frame().size(),square.size());
+
+        btn("perspective")->click();QTRY_VERIFY(w->ready());
+        QVERIFY(!ratio->isVisible());
+        QCOMPARE(frame(),image);
+        QTest::mouseMove(view,point(.45,.45));
+        QCOMPARE(view->cursor().shape(),Qt::CrossCursor);
+        drag(point(.12,.26),point(.83,.32));
+        QCOMPARE(status->text(),"Horizon");
+        preview->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(frame().size(),square.size());
+        QVERIFY(frame()!=image.copy(square));
+        preview->click();QTRY_VERIFY(w->ready());
+        auto onPhoto=[&](QPointF position) {
+            return landmark(view,edits.last().first().value<Geometry>(),image.size(),position);
+        };
+        drag(onPhoto({.12,.26}),onPhoto({.14,.2}));
+        QVERIFY(edits.last().first().value<Geometry>().guides[0].a.y()<.21);
+        drag(onPhoto({.485,.26}),onPhoto({.485,.36}));
+        auto g=edits.last().first().value<Geometry>();
+        QVERIFY(g.guides[0].a.y()>.29 && g.guides[0].b.y()>.41);
+        auto menu=[&](QPoint pos,QString text){
+            QTest::mouseClick(view,Qt::RightButton,{},pos);
+            auto *popup=qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            QVERIFY(popup);
+            for(auto *action:popup->actions())if(action->text()==text) {
+                QVERIFY(action->isEnabled());action->trigger();popup->close();return;
+            }
+            QFAIL("Guide action missing");
+        };
+        menu(onPhoto({.485,.36}),"Vertical");
+        QCOMPARE(status->text(),"Draw a second vertical guide");
+        menu(onPhoto({.485,.36}),"Horizontal");
+        QCOMPARE(status->text(),"Horizon");
+        menu(onPhoto({.485,.36}),"Delete");
+        QVERIFY(!preview->isEnabled());
+        drag(point(.26,.08),point(.18,.9));
+        QVERIFY(!preview->isEnabled());
+        drag(point(.72,.08),point(.79,.9));
+        QCOMPARE(status->text(),"Vertical");
+        drag(onPhoto({.12,.2}),onPhoto({.86,.26}));
+        QCOMPARE(status->text(),"Vertical  +  Horizon");
+        drag(onPhoto({.07,.77}),onPhoto({.92,.74}));
+        QCOMPARE(status->text(),"Vertical  +  Horizontal");
+        QTest::qWait(40);
+        snapshot("guidesCompact");
+        btn("geometryDone")->click();QTRY_VERIFY(w->ready());
+        QVERIFY(!btn("perspective")->isChecked() && btn("hand")->isChecked());
+        QCOMPARE(frame().size(),square.size());
+        w->resize(1440,950);
+        btn("perspective")->click();QTRY_VERIFY(w->ready());
+        snapshot("perspective");
+        btn("resetPerspective")->click();
+        QVERIFY(!preview->isEnabled());
+        btn("crop")->click();QTRY_VERIFY(w->ready());
+        QVERIFY(!btn("perspective")->isChecked());
+        QCOMPARE(ratio->currentText(),"1:1");
+        snapshot("crop");
+        btn("resetCrop")->click();
+        QTest::keyClick(w.get(),Qt::Key_Escape);
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(frame(),image);
+        w.reset();
+    }
+
+    void photoOutputAndRotation() {
+        QTemporaryDir dir,out;
+        const auto a=dir.filePath("first.dng"),b=dir.filePath("second.dng");
+        QVERIFY(makeDng(a) && makeDng(b,7500,true));
+        QSettings prefs;
+        prefs.setValue("outputSpace","Display P3"); // Obsolete app-wide preference.
+        auto open=[&]{
+            w=std::make_unique<Window>();w->resize(940,630);w->show();
+            w->openFiles({a,b});
+        };
+        auto output=[&]{return item<QComboBox>("output");};
+        auto size=[&]{return item<ImageView>("viewer")->nativePixels();};
+        auto color=[&]{return w->findChild<Inspector *>()->displayedFrame().pixels.colorSpace();};
+        open();QTRY_VERIFY(w->ready());
+        QCOMPARE(output()->currentIndex(),0);
+        const auto native=size();
+        QVERIFY(native.width()>native.height());
+        output()->setCurrentIndex(1);QTRY_VERIFY(w->ready());
+        QCOMPARE(color(),targetSpace(1));
+        btn("undo")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(output()->currentIndex(),0);
+        btn("redo")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(output()->currentIndex(),1);
+        auto *rotate=btn("rotateClockwise");
+        QVERIFY(rotate->isVisible() && !rotate->isCheckable() && !rotate->icon().isNull());
+        QTest::mouseClick(rotate,Qt::LeftButton);
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(size(),native.transposed());
+        snapshot("clockwise");
+        btn("undo")->click();QTRY_VERIFY(w->ready());QCOMPARE(size(),native);
+        btn("redo")->click();QTRY_VERIFY(w->ready());QCOMPARE(size(),native.transposed());
+        btn("thumb1")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(output()->currentIndex(),0);QCOMPARE(color(),targetSpace(0));
+        QCOMPARE(size(),native);
+        btn("thumb0")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(output()->currentIndex(),1);QCOMPARE(color(),targetSpace(1));
+        QCOMPARE(size(),native.transposed());
+        w.reset();
+        QVERIFY(!QFileInfo::exists(b+".origin.json"));
+        auto settings=readSidecar(a)["settings"].toObject();
+        QCOMPARE(settings["outputSpace"].toString(),"Display P3");
+        QCOMPARE(settings["geometry"].toObject()["turns"].toInt(),1);
+
+        // Older sidecars with no output space ignore the last open photo.
+        settings.remove("outputSpace");
+        Catalog catalog;
+        auto edit=RawPhoto::open(a)->defaults(catalog);
+        edit.outputSpace=1;
+        restoreSettings({{"settings",settings}},catalog,edit,{edit.lamp});
+        QCOMPARE(edit.outputSpace,0);
+        QCOMPARE(edit.geometry.turns,1);
+
+        open();QTRY_VERIFY(w->ready());
+        QCOMPARE(output()->currentIndex(),1);QCOMPARE(color(),targetSpace(1));
+        QCOMPARE(size(),native.transposed());
+        QTest::keyClick(w.get(),Qt::Key_A,Qt::ControlModifier);
+        btn("export")->click();
+        auto *dialog=item<ExportDialog>("exportDialog");
+        auto *type=item<QComboBox>("exportType");
+        type->setCurrentText("PNG");
+        auto *perPhoto=item<QCheckBox>("exportPerPhoto");
+        QTRY_VERIFY(perPhoto->isVisible() && perPhoto->isChecked());
+        QVERIFY(!dialog->exportSpace());
+        QCOMPARE(w->exportSelection(out.path(),dialog->options(),dialog->exportSpace()),QString());
+        const QImage first(out.filePath("first-origin.png")),second(out.filePath("second-origin.png"));
+        QCOMPARE(first.size(),native.transposed());QCOMPARE(first.colorSpace(),targetSpace(1));
+        QCOMPARE(second.size(),native);QCOMPARE(second.colorSpace(),targetSpace(0));
+        perPhoto->click();btn("exportColor0")->click();
+        QVERIFY(dialog->exportSpace()==0);QCOMPARE(output()->currentIndex(),1);
+        btn("cancel")->click();
+        for(int i=0;i<3;++i)btn("rotateClockwise")->click();
+        QTRY_VERIFY(w->ready());QCOMPARE(size(),native);
+        btn("revert")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(output()->currentIndex(),0);
+        w.reset();
+        QVERIFY(!readSidecar(a)["settings"].toObject().contains("geometry"));
+        prefs.remove("outputSpace");
+    }
+
+    void geometrySidecar() {
+        QTemporaryDir dir;
+        const auto source=dir.filePath("geometry.dng");
+        QVERIFY(makeDng(source));
+        w=std::make_unique<Window>();w->show();w->openFiles({source});
+        QTRY_VERIFY(w->ready());
+        auto *view=item<ImageView>("viewer");
+        const auto original=view->nativePixels();
+        btn("perspective")->click();QTRY_VERIFY(w->ready());
+        auto r=view->bounds();
+        for(double y:{.24,.71}) {
+            auto a=r.topLeft()+QPointF(r.width()*.2,r.height()*y);
+            auto b=r.topLeft()+QPointF(r.width()*.8,r.height()*(y+.04));
+            QTest::mousePress(view,Qt::LeftButton,{},a.toPoint());
+            QTest::mouseRelease(view,Qt::LeftButton,{},b.toPoint());
+        }
+        QCOMPARE(item<QLabel>("geometryStatus")->text(),"Horizontal");
+        btn("crop")->click();QTRY_VERIFY(w->ready());
+        item<QComboBox>("cropAspect")->setCurrentText("1:1");
+        const QSize square(original.height(),original.height());
+        QString error;
+        const auto file=dir.filePath("crop.png");
+        QVERIFY2(w->save(file,false,&error),qPrintable(error));
+        QCOMPARE(QImage(file).size(),square);
+        btn("publishTab")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(view->nativePixels(),square);
+        QVERIFY(!btn("crop")->isChecked());
+        btn("adjust")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(view->nativePixels(),square);
+        w.reset();
+        auto record=readSidecar(source);
+        QCOMPARE(record["framing"].toInt(-1),int(Framing::Camera));
+        const auto geometry=Geometry::read(record["settings"].toObject()["geometry"]);
+        QVERIFY(geometry && geometry->aspect=="1:1" && geometry->count(false)==2);
+        w=std::make_unique<Window>();w->show();w->openFiles({source});
+        QTRY_VERIFY(w->ready());
+        QCOMPARE(item<ImageView>("viewer")->nativePixels(),square);
+        btn("perspective")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(item<QLabel>("geometryStatus")->text(),"Horizontal");
+        btn("resetPerspective")->click();
+        btn("geometryDone")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(item<ImageView>("viewer")->nativePixels(),square);
+        btn("revert")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(item<ImageView>("viewer")->nativePixels(),original);
+        w.reset();
+
+        // Preserve the decoder framing of pre-overlay DNG edits, even on reset.
+        auto legacy=readSidecar(source);
+        QVERIFY(!legacy["settings"].toObject().contains("geometry"));
+        Catalog catalog;
+        auto base=RawPhoto::open(source)->defaults(catalog);
+        writeSidecar(source,base,Framing::ThreeTwo,legacy);
+        w=std::make_unique<Window>();w->show();w->openFiles({source});
+        QTRY_VERIFY(w->ready());
+        auto old=RawPhoto::open(source,dataRoot(),Framing::ThreeTwo)->size();
+        QCOMPARE(item<ImageView>("viewer")->nativePixels(),old);
+        btn("crop")->click();
+        item<QComboBox>("cropAspect")->setCurrentText("1:1");
+        btn("resetCrop")->click();
+        btn("geometryDone")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(item<ImageView>("viewer")->nativePixels(),old);
+        w.reset();
+        QCOMPARE(readSidecar(source)["framing"].toInt(),int(Framing::ThreeTwo));
+    }
+
+    void geometryPhotograph() {
+        const auto path=qEnvironmentVariable("ORIGIN_D3500_TEST");
+        if(path.isEmpty())QSKIP("Set ORIGIN_D3500_DIR to exercise guided RAW edits");
+        QTemporaryDir copy;
+        const auto file=copy.filePath("guided.dng");
+        QVERIFY(QFile::copy(path,file));
+        w=std::make_unique<Window>();w->resize(1440,950);w->show();
+        w->openFiles({file});QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        auto *view=item<ImageView>("viewer");
+        QCOMPARE(view->nativePixels(),QSize(6000,4000));
+        btn("perspective")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QSignalSpy edits(view,&ImageView::geometryEdited);
+        auto at=[&](double x,double y) {
+            auto g=edits.isEmpty()?Geometry{}:edits.last().first().value<Geometry>();
+            return landmark(view,g,view->nativePixels(),{x,y});
+        };
+        auto guide=[&](QPoint a,QPoint b) {
+            QTest::mousePress(view,Qt::LeftButton,{},a);
+            QTest::mouseMove(view,b);
+            if(edits.count()==1)snapshot("drawingVertical");
+            QTest::mouseRelease(view,Qt::LeftButton,{},b);
+        };
+        // Follow the four outer edges of the tilted target in DSC_9435.
+        guide(at(.180,.370),at(.110,.722));
+        guide(at(.851,.353),at(.887,.709));
+        guide(at(.243,.327),at(.800,.312));
+        guide(at(.167,.764),at(.818,.754));
+        QCOMPARE(edits.count(),4);
+        QCOMPARE(item<QLabel>("geometryStatus")->text(),"Vertical  +  Horizontal");
+        snapshot("rawGuides");
+        btn("geometryPreview")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        auto &frame=w->findChild<Inspector *>()->displayedFrame();
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"))QVERIFY(frame.metalSensor);
+        snapshot("rawCorrected");
+        btn("crop")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        item<QComboBox>("cropAspect")->setCurrentText("64:25");
+        btn("geometryDone")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(view->nativePixels(),QSize(5952,2325));
+        btn("actual")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(view->visiblePixels().raster,view->nativePixels());
+        QVERIFY(!view->visiblePixels().area.isEmpty());
+        // The inspector's scope frame intentionally omits the zoom tile.
+        btn("filename")->click();
+        auto *metadata=item<QLabel>("photoMetadata");
+        QVERIFY(metadata->text().contains("5952 × 2325"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"))
+            QVERIFY(metadata->text().contains("Reconstruction · Metal"));
+        item<QDialog>("photoInfo")->close();
+        btn("publishTab")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),30000);
+        auto *size=item<QComboBox>("publishSize");
+        size->setCurrentIndex(size->findData(1920));QTRY_VERIFY_WITH_TIMEOUT(w->ready(),30000);
+        QCOMPARE(view->nativePixels(),QSize(1920,750));
+        ExportOptions options;
+        options.format=FileFormat::Png;
+        options.longEdge=1920;
+        const auto dest=copy.filePath("framed.png");
+        const auto error=w->exportSelection(dest,options,item<QComboBox>("output")->currentIndex());
+        QVERIFY2(error.isEmpty(),qPrintable(error));
+        QCOMPARE(QImage(dest).size(),view->nativePixels());
+        btn("rotateClockwise")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),30000);
+        QCOMPARE(view->nativePixels(),QSize(750,1920));
+        QCOMPARE(item<QComboBox>("cropAspect")->currentText(),"25:64");
+        const auto turned=copy.filePath("rotated.png");
+        QCOMPARE(w->exportSelection(turned,options),QString());
+        QCOMPARE(QImage(turned).size(),view->nativePixels());
+        btn("undo")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),30000);
+        QCOMPARE(view->nativePixels(),QSize(1920,750));
+        btn("perspective")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QVERIFY(btn("adjust")->isChecked() && btn("perspective")->isChecked());
+        QCOMPARE(view->nativePixels(),QSize(6000,4000));
+        btn("geometryDone")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(view->nativePixels(),QSize(5952,2325));
+        w.reset();
     }
 };
 QTEST_MAIN(WindowTest)

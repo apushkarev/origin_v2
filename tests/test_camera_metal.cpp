@@ -74,29 +74,37 @@ void sensorCases() {
         }
         std::shared_ptr<SensorSource> source;
         for(auto mode:{Recovery::Off,Recovery::Conservative,Recovery::Guided}) {
-            auto native=raw.size();
-            for(auto size:{native,native/4,QSize(31,23)}) {
-                const auto n=size.width()*size.height();
-                auto dest=cameraInput(n);
-                QImage mask;
-                if(!sampleMetal(source,raw,size,QRect({},size),mode,wb,dest,mask))fail("No sensor dispatch");
-                auto part=QRect(2,3,size.width()-5,size.height()-7);
-                auto region=cameraInput(part.width()*part.height());
-                QImage detail;
-                if(!sampleMetal(source,raw,size,part,mode,wb,region,detail) || detail!=mask.copy(part))
-                    fail("Sensor tile overlay disagreement");
-                for(int y=0;y<size.height();y++)for(int x=0;x<size.width();x++) {
-                    auto actual=dest.pixels[y*size.width()+x].rgb();
-                    if(part.contains(x,y)) {
-                        auto sub=region.pixels[(y-3)*part.width()+x-2].rgb();
-                        if(peak(actual-sub)>0)fail("Inconsistent sensor tile");
+            for(int turn=0;turn<4;++turn)for(bool cropped:{false,true}) {
+                Geometry edit;
+                edit.turns=turn;
+                if(cropped)edit.crop={.125,.125,.75,.75};
+                const auto mapping=edit.map(raw.size());
+                const auto native=mapping.frame.size();
+                for(auto size:{native,native/4,QSize(31,23)}) {
+                    const auto n=size.width()*size.height();
+                    auto dest=cameraInput(n);
+                    QImage mask;
+                    if(!sampleMetal(source,raw,size,QRect({},size),mode,wb,dest,mask,&mapping))fail("No sensor dispatch");
+                    auto part=QRect(2,3,size.width()-5,size.height()-7);
+                    auto region=cameraInput(part.width()*part.height());
+                    QImage detail;
+                    if(!sampleMetal(source,raw,size,part,mode,wb,region,detail,&mapping) || detail!=mask.copy(part))
+                        fail("Sensor tile overlay disagreement");
+                    for(int y=0;y<size.height();y++)for(int x=0;x<size.width();x++) {
+                        auto actual=dest.pixels[y*size.width()+x].rgb();
+                        if(part.contains(x,y)) {
+                            auto sub=region.pixels[(y-3)*part.width()+x-2].rgb();
+                            if(peak(actual-sub)>0)fail("Inconsistent sensor tile");
+                        }
+                        if(size!=native)continue;
+                        quint8 bits=0;
+                        auto point=mapping.unrotate(x+mapping.frame.x(),y+mapping.frame.y());
+                        const int sx=point.x(),sy=point.y();
+                        auto v=raw.camera(sx,sy,nullptr,&bits);
+                        auto expected=raw.recover(sx,sy,v,bits,wb,mode);
+                        if(bool(mask.constScanLine(y)[x])!=bool(bits))fail("Clipping flag changed");
+                        largest=std::max(largest,peak(actual-expected));count++;
                     }
-                    if(size!=native)continue;
-                    quint8 bits=0;
-                    auto v=raw.camera(x,y,nullptr,&bits);
-                    auto expected=raw.recover(x,y,v,bits,wb,mode);
-                    if(bool(mask.constScanLine(y)[x])!=bool(bits))fail("Clipping flag changed");
-                    largest=std::max(largest,peak(actual-expected));count++;
                 }
             }
         }

@@ -72,9 +72,9 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     };
     addTab("adjust","Adjust","sliders");
     addTab("filmTab","Film","film");
-    addTab("geometryTab","Geometry","grid");
     addTab("publishTab","Publish","export");
-    group->button(0)->setChecked(true);
+    editTab=group->button(0);
+    editTab->setChecked(true);
     h->addStretch();
     root->addWidget(tabs);root->addWidget(pages,1);
     auto *adjust=new QWidget;
@@ -82,9 +82,6 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     auto *area=scrollPane(adjust);
     area->setObjectName("controls");
     pages->addWidget(area);
-    auto *geometryPage=new QWidget;
-    geometryPage->setObjectName("geometryPage");
-    pages->addWidget(geometryPage);
     auto *publishPage=new QWidget;
     auto *publishArea=scrollPane(publishPage);
     pages->addWidget(publishArea);
@@ -112,11 +109,12 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     auto *catBlock=new QWidget;
     filmAndCat->addWidget(catBlock);
     filmBlock->hide();
-    connect(group,&QButtonGroup::idClicked,this,[=,scroll=std::array<int,2>{},active=0](int i) mutable {
+    connect(group,&QButtonGroup::idClicked,this,[=,this,scroll=std::array<int,2>{},active=0](int i) mutable {
         pages->setCurrentIndex(i<2?0:i-1);
         if(i>=2 || i==active)return;
         scroll[active]=area->verticalScrollBar()->value();
         active=i;
+        editTab=group->button(i);
         filmAndCat->setDirection(i==0?QBoxLayout::TopToBottom:QBoxLayout::BottomToTop);
         cameraBlock->setVisible(i==0);
         toneBlock->setVisible(i==0);

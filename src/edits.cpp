@@ -158,6 +158,12 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
             (d==2?next.film.before:next.curves[d])[c]=curve;
         }
     }
+    const auto space=obj.value("outputSpace");
+    next.outputSpace=space.isUndefined()?0:outputSpaces.indexOf(space.toString());
+    check(next.outputSpace>=0);
+    const auto geometry=Geometry::read(obj.value("geometry"));
+    check(geometry.has_value());
+    next.geometry=*geometry;
     edit=std::move(next);
     return upgraded;
 }

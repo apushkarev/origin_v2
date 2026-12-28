@@ -1,5 +1,6 @@
 #include "raw.h"
 #include "skin_kernel.h"
+#include "sensor_kernel.h"
 #include "preview.h"
 #include "preview_kernel.h"
 #include "film.h"
@@ -201,11 +202,12 @@ struct InputKey {
     QRect area;
     Recovery recovery;
     bool cameraPass;
+    GeometryMap mapping;
     bool sameGains(const InputKey &b) const {
         return wb.x==b.wb.x && wb.y==b.wb.y && wb.z==b.wb.z;
     }
     bool sameSamples(const InputKey &b) const {
-        return raster==b.raster && area==b.area && recovery==b.recovery &&
+        return mapping==b.mapping && raster==b.raster && area==b.area && recovery==b.recovery &&
                (recovery==Recovery::Off || sameGains(b));
     }
     bool operator==(const InputKey &b) const {
@@ -350,7 +352,7 @@ struct SceneBuffer {
                 sensor=cameraInput(n);
                 if(sensor.buffer) {
                     if(!qEnvironmentVariableIsSet("ORIGIN_SENSOR_CPU"))
-                        metalSensor=sampleMetal(raw.source,raw,k.raster,k.area,k.recovery,convert.wb,sensor,mask);
+                        metalSensor=sampleMetal(raw.source,raw,k.raster,k.area,k.recovery,convert.wb,sensor,mask,&k.mapping);
                     if(!metalSensor)sample(raw,convert,sensor.pixels,true);
                 }
             }
@@ -379,40 +381,62 @@ struct SceneBuffer {
         const CameraTransform &convert;
         const InputKey &k;
         bool direct,quarter;
+        Projection projection{};
         double norm;
         std::vector<Footprint> columns;
         Sampler(const RawPhoto &r,const CameraTransform &c,const InputKey &key):raw(r),convert(c),k(key) {
-            const auto native=raw.size();
+            const auto native=k.mapping.frame.size();
             direct=k.raster==native;
             quarter=4*k.raster==native;
-            if(!direct && !quarter) {
+            if(k.mapping.warped())projection=Projection::make(k.mapping,k.raster);
+            else if(!direct && !quarter) {
                 columns.reserve(k.area.width());
                 for(int x=k.area.left();x<=k.area.right();x++)columns.emplace_back(x,native.width(),k.raster.width());
             }
             norm=(double(k.raster.width())/native.width())*(double(k.raster.height())/native.height());
         }
+        Vec read(int x,int y,bool &hit) const {
+            const auto point=k.mapping.unrotate(x,y);
+            return convert.read(point.x(),point.y(),hit);
+        }
         Vec at(int x,int gy,const Footprint &vertical,bool &hit) const {
             const int gx=x+k.area.x();
             Vec sensor;
-            if(direct)sensor=convert.read(gx,gy,hit);
+            const int ox=k.mapping.frame.x(),oy=k.mapping.frame.y();
+            if(k.mapping.warped()) {
+                const auto &m=projection;
+                for(int j=0;j<m.ny;j++)for(int i=0;i<m.nx;i++) {
+                    const auto u=projected(gx,gy,i,j,m,true),v=projected(gx,gy,i,j,m,false);
+                    for(int dy=0;dy<v.n;dy++)for(int dx=0;dx<u.n;dx++) {
+                        const double weight=u.weights[dx]*v.weights[dy];
+                        if(weight==0)continue;
+                        const int sx=std::clamp(u.from+dx,0,k.mapping.source.width()-1);
+                        const int sy=std::clamp(v.from+dy,0,k.mapping.source.height()-1);
+                        sensor=sensor+read(sx,sy,hit)*weight;
+                    }
+                }
+                return sensor*(1./(m.nx*m.ny));
+            }
+            if(direct)sensor=read(ox+gx,oy+gy,hit);
             else if(!quarter) {
                 const auto &horizontal=columns[x];
                 for(int v=vertical.first;v<=vertical.last;++v) {
                     Vec row;
                     for(int u=horizontal.first;u<=horizontal.last;++u)
-                        row=row+convert.read(u,v,hit)*horizontal.weight(u);
+                        row=row+read(ox+u,oy+v,hit)*horizontal.weight(u);
                     sensor=sensor+row*vertical.weight(v);
                 }
                 sensor=sensor*norm;
             } else if(raw.linear) {
                 for(int v=4*gy;v<4*gy+4;++v)for(int u=4*gx;u<4*gx+4;++u)
-                    sensor=sensor+convert.read(u,v,hit);
+                    sensor=sensor+read(ox+u,oy+v,hit);
                 sensor=sensor*(1./16);
             } else {
                 // Average one R, two greens and one B per CFA cell, in linear light.
                 // Sensor flag union stays independent of either gain.
                 for(int dy=0;dy<4;++dy)for(int dx=0;dx<4;++dx) {
-                    int u=4*gx+dx,v=4*gy+dy;
+                    const auto point=k.mapping.unrotate(ox+4*gx+dx,oy+4*gy+dy);
+                    int u=point.x(),v=point.y();
                     if(raw.orientation>=5)std::swap(u,v);
                     if(raw.orientation&1)u=raw.crop.width()-1-u;
                     if(raw.orientation&2)v=raw.crop.height()-1-v;
@@ -421,7 +445,7 @@ struct SceneBuffer {
                     const int c=raw.channels[site];
                     if(raw.flags[i] && k.recovery!=Recovery::Off) {
                         // Keep the same CFA footprint and trusted sites as Off.
-                        sensor[c]+=convert.read(4*gx+dx,4*gy+dy,hit)[c]*raw.normalizer;
+                        sensor[c]+=convert.read(point.x(),point.y(),hit)[c]*raw.normalizer;
                     } else {
                         hit|=raw.flags[i]!=0;
                         sensor[c]+=double(raw.pixels[i])-raw.black[site];
@@ -444,7 +468,7 @@ struct SceneBuffer {
             int tally=0;
             auto *line=start+y*pitch;
             const int gy=y+k.area.y();
-            const Footprint vertical(gy,raw.size().height(),k.raster.height());
+            const Footprint vertical(gy,k.mapping.frame.height(),k.raster.height());
             for(int x=0;x<width;++x) {
                 bool hit=false,extended;
                 Vec sensor=sampler.at(x,gy,vertical,hit);
@@ -514,7 +538,8 @@ std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const 
     const bool partial=!area.isEmpty();
     const QRect all(QPoint(),raster);
     if(!partial)area=all;
-    if(raster.isEmpty() || raster.width()>size().width() || raster.height()>size().height() || !all.contains(area))
+    const auto mapping=edit.geometry.map(size());
+    if(raster.isEmpty() || raster.width()>mapping.frame.width() || raster.height()>mapping.frame.height() || !all.contains(area))
         fail("Invalid preview dimensions.");
     bool cameraPass=false;
 #ifdef Q_OS_MACOS
@@ -522,7 +547,7 @@ std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const 
                && !qEnvironmentVariableIsSet("ORIGIN_PROFILE_CPU");
 #endif
     const InputKey key{edit.lamp,convert.wb,edit.values["place"],edit.values["rawTint"],
-                       raster,area,convert.recovery,cameraPass};
+                       raster,area,convert.recovery,cameraPass,mapping};
     QMutexLocker guard(&cacheLock);
     auto &slot=analysis?analysisCache:partial?regionCache:cache;
     if(!slot || !(slot->key==key)) {
@@ -567,8 +592,8 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
     // Analyze one fixed whole-photo grid. With film, the cached print already
     // includes its spatial grade. Otherwise spatial corrections still need
     // the reference neighborhood before we can rank the display samples.
-    auto grid=size();
-    if(std::max(grid.width(),grid.height())>2048)grid=grid/4;
+    auto grid=outputSize(edit);
+    if(std::max(grid.width(),grid.height())>2048)grid=(grid/4).expandedTo({1,1});
     const Output output(edit,catalog,target);
     auto mode=preview && !output.spatial()?RenderMode::Preview:RenderMode::Reference;
     auto clean=sceneBuffer(edit,catalog,grid,{},mode,true);
@@ -602,7 +627,7 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
             if(clean->metalCamera && !edit.film.enabled) {
                 bool hit=false,extended;
                 const int y=i/grid.width();
-                const Footprint row(y,size().height(),grid.height());
+                const Footprint row(y,clean->key.mapping.frame.height(),grid.height());
                 rgb=convert(sampler.at(i%grid.width(),y,row,hit),extended);
             }
             auto ap1=output.scene(rgb,gains.empty()?1:gains[i]);
@@ -621,7 +646,7 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
 
 // The inexpensive import thumbnail stays independent of the viewer's size.
 Frame RawPhoto::render(const Edit &edit,const Catalog &catalog,int target,bool full,RenderMode mode) const {
-    const auto native=size();
+    const auto native=outputSize(edit);
     return renderFit(edit,catalog,target,full?native:QSize((native.width()+3)/4,(native.height()+3)/4),mode);
 }
 
@@ -712,7 +737,7 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
     if(view==frame.viewport)return;
     if(view.area.isEmpty()) {frame.detail={};frame.viewport={};return;}
     const QRect all(QPoint(),view.raster);
-    if(!all.contains(view.area) || view.raster.expandedTo(size())!=size())fail("Invalid zoom region.");
+    if(!all.contains(view.area) || view.raster.expandedTo(outputSize(edit))!=outputSize(edit))fail("Invalid zoom region.");
     Output output(edit,catalog,target);
     output.levels=frame.levels;
     const int length=std::max(view.raster.width(),view.raster.height());
@@ -963,13 +988,15 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
     const bool recipe=options.format==FileFormat::Recipe;
     if(xyz && QFileInfo::exists(dest))fail("Choose a new DNG filename to protect existing RAW files.");
     if(!preview && !recipe && !xyz)checkExportRecord(dest);
-    const int w=size().width(),h=size().height(),bits=options.bits();
+    const auto mapping=edit.geometry.map(size());
+    const auto native=mapping.frame.size();
+    const int w=native.width(),h=native.height(),bits=options.bits();
     if(w<=0 || h<=0 || qint64(w)*h>std::numeric_limits<int>::max())fail("Image dimensions exceed the export limit.");
-    const QSize destSize=options.fittedSize(size());
+    const QSize destSize=options.fittedSize(native);
     const int dw=destSize.width(),dh=destSize.height();
     const qsizetype n=qsizetype(dw)*dh;
     std::optional<FitPlan> fit;
-    if(destSize!=size())fit.emplace(size(),destSize);
+    if(destSize!=native)fit.emplace(native,destSize);
     auto report=metadata(edit);
     report["width"]=dw;report["height"]=dh;
     if(fit) {
@@ -1043,7 +1070,7 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
             const QRect area(0,y0,w,std::min(h,band.sourceTop+band.sourceRows+pad)-y0);
             const QRect part(0,band.sourceTop-y0,w,band.sourceRows);
             const InputKey key{edit.lamp,convert.wb,edit.values["place"],edit.values["rawTint"],
-                               size(),area,convert.recovery,metal};
+                               native,area,convert.recovery,metal,mapping};
             // Export strips do not evict the active preview. Protect the one
             // shared sensor upload against concurrent preview work.
             auto camera=[&]{

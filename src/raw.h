@@ -41,6 +41,7 @@ struct RawPhoto {
     std::vector<quint16> pixels;
     std::vector<quint8> flags;
     QSize size() const;
+    QSize outputSize(const Edit &edit) const {return edit.geometry.pixels(size()).size();}
     Edit defaults(const Catalog &catalog) const;
     Vec gains(const Edit &edit) const;
     Vec camera(int x,int y,bool *clipped=nullptr,quint8 *mask=nullptr) const;

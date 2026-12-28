@@ -3,7 +3,8 @@
 
 namespace origin {
 QIcon glyph(const QString &key, QColor normal) {
-    if(key=="disclosure" || key=="expand") {
+    const bool geometry=key=="crop" || key=="perspective" || key=="rotateClockwise";
+    if(geometry || key=="disclosure" || key=="expand") {
         // Draw in the same 24-unit grid as the icon sheet. The disclosure
         // rotates inside a fixed canvas, independent of font baselines.
         auto draw=[&](QColor ink,bool open){
@@ -12,8 +13,18 @@ QIcon glyph(const QString &key, QColor normal) {
             QPainter p(&bitmap);
             p.scale(4,4);
             p.setRenderHint(QPainter::Antialiasing);
-            p.setPen(QPen(ink,key=="expand"?1.9:3.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-            if(key=="expand") {
+            p.setPen(QPen(geometry && open?QColor("#f3be73"):ink,key=="expand" || geometry?1.9:3.1,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            if(key=="crop") {
+                p.drawPolyline(QPolygonF{{2,6},{18,6},{18,22}});
+                p.drawPolyline(QPolygonF{{6,2},{6,18},{22,18}});
+            } else if(key=="rotateClockwise") {
+                p.drawArc(QRectF(3.5,3.5,17,17),22*16,313*16);
+                p.drawPolyline(QPolygonF{{20.5,3},{20.5,9},{14.5,9}});
+            } else if(key=="perspective") {
+                p.drawPolygon(QPolygonF{{6.5,4},{17.5,4},{21,20},{3,20}});
+                p.drawLine(12,4,12,20);
+                p.drawLine(5,11,19,11);
+            } else if(key=="expand") {
                 p.drawPolyline(QPolygonF{{4,14},{4,20},{10,20}});
                 p.drawLine(4,20,10,14);
                 p.drawPolyline(QPolygonF{{14,4},{20,4},{20,10}});
@@ -352,7 +363,14 @@ Viewport ImageView::visiblePixels() const {
     const auto fitSize=fitPixels();
     if(raster.width()<=fitSize.width() && raster.height()<=fitSize.height())return {};
     const auto r=bounds();
-    const auto piece=r.intersected(QRectF(rect())).translated(-r.topLeft());
+    auto piece=r.intersected(QRectF(rect())).translated(-r.topLeft());
+    // Request source tiles covering the rectified viewport. Retain the same
+    // tiles for the duration of a drag, then refine once on release.
+    if(!correction.isIdentity()) {
+        const auto inverse=QTransform::fromScale(1/r.width(),1/r.height())*
+                           correction.inverted()*QTransform::fromScale(r.width(),r.height());
+        piece=inverse.mapRect(piece);
+    }
     const auto x=raster.width()/r.width(),y=raster.height()/r.height();
     // Snap the requested buffer, never the gesture. Small pans see the
     // prefetched border immediately and larger pans request whole strips.
@@ -363,7 +381,7 @@ Viewport ImageView::visiblePixels() const {
                QPoint(last(piece.right()*x),last(piece.bottom()*y)));
     return {raster,area.intersected(QRect(QPoint(),raster))};
 }
-void ImageView::setPicking(bool v) {picking=v;setCursor(v?Qt::CrossCursor:Qt::OpenHandCursor);}
+void ImageView::setPicking(bool v) {picking=v;toolCursor(mapFromGlobal(QCursor::pos()));}
 void ImageView::setGrid(bool v) {grid=v;update();}
 double ImageView::ratio() const {
     if (frame.isNull()) return 1;
@@ -423,9 +441,13 @@ void ImageView::paintEvent(QPaintEvent *) {
         if(monitorLabel!=label) {monitorLabel=label;emit monitorChanged(label);}
         if(live)return;
     }
-    p.drawImage(r,frame);
-    if(!tile.isEmpty())p.drawImage(tile,detail);
-    if (grid) {
+    if(tool==GeometryTool::Perspective)paintPerspective(p,r,tile);
+    else {
+        p.drawImage(r,frame);
+        if(!tile.isEmpty())p.drawImage(tile,detail);
+    }
+    if(tool!=GeometryTool::None)paintGeometry(p);
+    else if(grid) {
         p.setPen(QColor(255,255,255,130));
         for (int i=1;i<=2;++i) {
             double x=r.left()+r.width()*i/3, y=r.top()+r.height()*i/3;
@@ -435,8 +457,14 @@ void ImageView::paintEvent(QPaintEvent *) {
     }
 }
 void ImageView::wheelEvent(QWheelEvent *e) {zoom(pixelScale()*std::exp(e->angleDelta().y()*.0015),e->position());}
-void ImageView::mouseDoubleClickEvent(QMouseEvent *e) {if (!picking) zoom(fit()?1:0,e->position());}
+void ImageView::mouseDoubleClickEvent(QMouseEvent *e) {
+    if(!picking && tool==GeometryTool::None)zoom(fit()?1:0,e->position());
+}
 void ImageView::mousePressEvent(QMouseEvent *e) {
+    if(e->button()==Qt::MiddleButton) {
+        middlePan=true;start=e->position()-pan;setCursor(Qt::ClosedHandCursor);return;
+    }
+    if(tool!=GeometryTool::None) {beginGesture(e);return;}
     if (e->button()!=Qt::LeftButton) return;
     start=e->position()-pan;
     if (picking) {
@@ -449,15 +477,24 @@ void ImageView::mousePressEvent(QMouseEvent *e) {
 void ImageView::mouseMoveEvent(QMouseEvent *e) {
     if(!nativeSize.isEmpty() && bounds().contains(e->position())) {
         auto pt=(e->position()-bounds().topLeft())/ratio();
+        if(!correction.isIdentity()) {
+            const auto source=correction.inverted().map(unitPoint(e->position()));
+            pt={source.x()*nativeSize.width(),source.y()*nativeSize.height()};
+        }
         emit hovered(QPoint(int(pt.x()),int(pt.y())));
     }
-    if (!picking && e->buttons()&Qt::LeftButton) {
+    if(tool!=GeometryTool::None && !middlePan) {moveGesture(e->position());return;}
+    if (middlePan || (!picking && e->buttons()&Qt::LeftButton)) {
         const auto before=pan;
         pan=e->position()-start;restrictPan();update();
         if(before!=pan)emit viewportChanged();
     }
 }
-void ImageView::mouseReleaseEvent(QMouseEvent *) {setPicking(picking);}
+void ImageView::mouseReleaseEvent(QMouseEvent *e) {
+    if(e->button()==Qt::MiddleButton)middlePan=false;
+    if(e->button()==Qt::LeftButton && drag!=Drag::None)endGesture(e->position());
+    toolCursor(e->position());
+}
 
 LightGrid::LightGrid(const Catalog &c):catalog(c) {
     setObjectName("swatches");

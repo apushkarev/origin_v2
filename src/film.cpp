@@ -1,4 +1,5 @@
 #include "film.h"
+#include "film_kernel.h"
 #include "profile.h"
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -115,7 +116,7 @@ Vec FilmPass::apply(Vec rgb) const {
         if(!before[i+1].isEmpty())y=evaluate(before[i+1],y);
         rgb[i]*=std::exp2((y-x)*12);
     }
-    const auto xyz=ap1ToFilm*rgb;
+    const auto xyz=ap1ToFilm*filmInputAP1(rgb);
     const auto out=renderer.linearXYZ({xyz.x,xyz.y,xyz.z});
     return filmToAP1*Vec{out.x,out.y,out.z};
 }

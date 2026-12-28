@@ -39,10 +39,11 @@ struct MetalPixels {
 MetalPixels gradeFilmInput(const std::shared_ptr<MetalInput> &input,size_t count,
                            const SceneTone &tone,Matrix preCat,const std::shared_ptr<MetalInput> &gains);
 struct SensorSource;
+struct GeometryMap;
 struct RawPhoto;
 enum class Recovery;
 bool sampleMetal(std::shared_ptr<SensorSource> &source,const RawPhoto &raw,QSize raster,QRect area,
-                 Recovery recovery,Vec wb,const MetalPixels &dest,QImage &mask);
+                 Recovery recovery,Vec wb,const MetalPixels &dest,QImage &mask,const GeometryMap *mapping=nullptr);
 MetalPixels cameraInput(size_t count);
 MetalPixels cameraToLinear(const MetalPixels &input,const std::shared_ptr<const Anchor> &anchor,
                         Vec multiplier,Matrix tint,double &extensionFraction,

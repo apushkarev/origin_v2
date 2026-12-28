@@ -86,6 +86,131 @@ void synthetic(RawPhoto &raw,const QTemporaryDir &temp,QSize crop,int orientatio
     }
 }
 
+void verifyGeometry(const Catalog &c) {
+    const Guide top{{.05,.14},{.93,.19},false},bottom{{.12,.91},{.88,.77},false};
+    const Guide left{{.29,.09},{.11,.96},true},right{{.73,.07},{.85,.84},true};
+    Geometry g;
+    for(auto size:{QSize(6000,4000),QSize(2680,3868)}) {
+        for(auto preset:Geometry::aspects()) {
+            g={};g.setAspect(preset,size);
+            const auto crop=g.pixels(size);
+            check(QRect({},size).contains(crop),"Aspect preset leaves image");
+            if(preset!="free")check(std::abs(double(crop.width())/crop.height()-g.aspectRatio())<1.e-10,
+                                    "Wrong aspect preset");
+            auto roundTrip=Geometry::read(g.json());
+            check(roundTrip && *roundTrip==g,"Crop round-trip");
+            g.rotateClockwise(size);
+            check(g.pixels(size).size()==crop.size().transposed(),"Rotated aspect ratio");
+            for(int i=0;i<3;++i)g.rotateClockwise(size);
+            check(g.pixels(size)==crop && g.aspect==preset,"Four rotations changed crop");
+        }
+        g={};g.guides={left};
+        check(!g.map(size).warped(),"Single vertical should stay pending");
+        auto pending=g;
+        pending.rotateClockwise(size);
+        check(!pending.map(size).warped(),"Rotated pending guide changed projection");
+        auto horizon=g;
+        horizon.guides={top};
+        horizon.rotateClockwise(size);
+        auto restored=Geometry::read(horizon.json());
+        check(restored && restored->map(size).warped(),"Rotated horizon lost correction");
+        auto legacy=g.json();
+        legacy.remove("turns");
+        check(Geometry::read(legacy)==g,"Legacy geometry");
+        legacy["turns"]=4;
+        check(!Geometry::read(legacy),"Invalid rotation");
+        for(QList<Guide> lines:std::initializer_list<QList<Guide>>{
+                {top},{left,right},{left,right,top},{left,right,top,bottom},{top,bottom},
+                {left,{{.79,.09},{.61,.96},true}}}) {
+            g.guides=lines;
+            auto m=g.map(size);
+            check(m.valid && m.warped(),"Missing rectification");
+            auto toSource=m.toSource();
+            auto toOutput=toSource.inverted();
+            auto xy=[&](QPointF point){return QPointF(point.x()*size.width(),point.y()*size.height());};
+            for(const auto &line:lines) {
+                auto delta=toOutput.map(xy(line.b))-toOutput.map(xy(line.a));
+                check(std::abs(line.vertical?delta.x():delta.y())<1e-6,"Guide did not become axis-aligned");
+            }
+            for(int x:{0,1})for(int y:{0,1}) {
+                const auto edge=toSource.map(xy({double(x),double(y)}));
+                check(QRectF({},size).adjusted(-1e-6,-1e-6,1e-6,1e-6).contains(edge),"Uncovered corner");
+            }
+            auto roundTrip=Geometry::read(g.json());
+            check(roundTrip && *roundTrip==g,"Guide round-trip");
+        }
+        g.guides={left,left};
+        check(!g.map(size).valid && !g.map(size).warped(),"Coincident guides");
+        g.guides={{{.2,.1},{.8,.9},true},{{.8,.1},{.2,.9},true}};
+        check(!g.map(size).valid,"Crossing guides inside photo");
+    }
+    g.guides={left,right,left};
+    check(!Geometry::read(g.json()),"Accepted too many guides");
+    g={};g.crop={-.3,0,.9,1};
+    check(!Geometry::read(g.json()),"Accepted out-of-bounds crop");
+
+    QTemporaryDir temp;
+    RawPhoto raw;
+    synthetic(raw,temp,{1040,555},6);
+    auto e=raw.defaults(c);
+    const auto full=raw.render(e,c,0,true);
+    e.geometry.crop={.08,.05,.8,.9};
+    const auto frame=e.geometry.pixels(raw.size());
+    check(raw.render(e,c,0,true).pixels==full.pixels.copy(frame),"Crop changed source samples");
+    e.geometry.crop.translate(.07,0);
+    const auto moved=e.geometry.pixels(raw.size());
+    check(raw.render(e,c,0,true).pixels==full.pixels.copy(moved),"Cached previous crop origin");
+    check(e.geometry.map(raw.size()).sourcePixel({0,0},moved.size())==moved.topLeft(),"Picker ignored crop");
+    const auto cropImage=full.pixels.copy(moved);
+    auto turn=QTransform().rotate(90);
+    auto rotated=cropImage;
+    for(int i=1;i<=4;++i) {
+        e.geometry.rotateClockwise(raw.size());
+        rotated=rotated.transformed(turn);
+        check(raw.render(e,c,0,true).pixels==rotated,"Quarter turn changed native pixels");
+        if(i==1)check(e.geometry.map(raw.size()).sourcePixel({0,0},rotated.size())==moved.bottomLeft(),
+                      "Picker ignored rotation");
+    }
+    e.geometry.guides={top,bottom,left,right};
+    const auto cpu=raw.render(e,c,0,true);
+    check(cpu.pixels!=full.pixels.copy(moved),"Cached previous geometry");
+    auto fit=raw.render(e,c,0,false,RenderMode::Preview);
+    const QRect tile(36,41,210,290);
+    raw.refine(fit,e,c,0,{moved.size(),tile});
+    auto compare=[](const QImage &a,const QImage &b) {
+        check(a.size()==b.size(),"Geometry render size mismatch");
+        int peak=0;
+        for(int y=0;y<a.height();++y)for(int x=0;x<a.width();++x) {
+            auto u=a.pixel(x,y),v=b.pixel(x,y);
+            for(int shift:{0,8,16})
+                peak=std::max(peak,std::abs(int((u>>shift)&255)-int((v>>shift)&255)));
+        }
+        check(peak<=2,"Geometry CPU and Metal color disagreement");
+    };
+    if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"))
+        check(fit.metalSensor && fit.detail.metalSensor,"Geometry fell back to CPU");
+    compare(fit.pixels,raw.render(e,c,0,false).pixels);
+    compare(fit.detail.pixels,cpu.pixels.copy(tile));
+    ExportOptions options;
+    options.format=FileFormat::Png;
+    const auto path=temp.filePath("projected.png");
+    auto report=raw.exportImage(path,e,c,0,options);
+    if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL"))
+        check(report["renderer"]=="Metal","Transformed export fell back to CPU");
+    compare(QImage(path),cpu.pixels);
+    PublishSource publish;
+    publish.grade=e;
+    raw.preparePublish(publish,c,0,1920);
+    check(publish.size==moved.size(),"Publish did not respect the crop");
+    e.geometry.rotateClockwise(raw.size());
+    auto expected=cpu.pixels.transformed(turn);
+    compare(raw.render(e,c,0,true).pixels,expected);
+    auto rotatedReport=raw.exportImage(temp.filePath("rotated.png"),e,c,0,options);
+    if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL"))
+        check(rotatedReport["renderer"]=="Metal","Rotated export fell back to CPU");
+    compare(QImage(temp.filePath("rotated.png")),expected);
+}
+
 void verifySharpening(const Catalog &c) {
     // A fine, low-contrast checker next to a strong edge and a constant area.
     PublishSource source;
@@ -247,6 +372,7 @@ void verify() {
           std::abs(acesCctEncode(.18)-.4135884024924423)<1.e-12 &&
           std::abs(acesCctEncode(1)-.5547945205479452)<1.e-12,"ACEScct reference values");
     Catalog c;
+    verifyGeometry(c);
     QTemporaryDir temp;
     RawPhoto raw;
     synthetic(raw,temp,{535,1039},3);

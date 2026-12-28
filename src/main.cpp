@@ -77,6 +77,7 @@ int develop(const QCommandLineParser &parser) {
             if(!ok || !std::isfinite(value) || value<s.low || value>s.high)origin::fail("Invalid exposure setting.");
             e.values[key]=value;
         }
+        e.outputSpace=target;
         auto report=raw->exportImage(out,e,catalog,target,o);
         puts(QJsonDocument(report).toJson().constData());return 0;
     } catch(const std::exception &ex) {

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.21.0 LANGUAGES CXX)
+project(Origin VERSION 0.23.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -16,10 +16,11 @@ add_library(origin_ui STATIC
     src/display.cpp src/display.h src/drt_kernel.h src/preview.h src/raw.cpp src/raw.h src/recovery_kernel.h src/develop.cpp
     src/profile.cpp src/profile.h src/profiling.cpp src/profiling.h
     src/processing.cpp src/processing.h
+    src/geometry.cpp src/geometry.h src/geometry_editor.cpp
     src/widgets.cpp src/widgets.h
     src/scopes.cpp src/scopes.h
     src/inspector.cpp src/inspector.h
-    src/window.cpp src/window.h src/exportdialog.cpp src/exportdialog.h
+    src/window.cpp src/window.h src/window_geometry.cpp src/exportdialog.cpp src/exportdialog.h
 )
 include(cmake/Codecs.cmake)
 include(cmake/Trichromate.cmake)

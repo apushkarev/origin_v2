@@ -211,3 +211,54 @@ The newest work is at the end. The [user guide](README.md) covers operation and 
 - Checked seven distinct active SSFs at 56 standard lamps and 4570 K against [independent SciPy probes](tests/phs_reference.py). The 399 uncached fits on the M3 Max took a median 5.4–5.6 ms and a 95th percentile of 6.2–6.6 ms in isolated Release runs. These times exclude RAW decoding and image rendering. The two calibrated captures matched the [reference](tests/reference.py) within 5 × 10⁻¹³ on 1,742 balanced test vectors.
 - Improved Metal camera precision with offsets relative to a central LUT sample and fused operations. All 15 suites passed with Metal required, including 41 native UI cases and 77 paired ORF and Linear DNG renders. Repeated profiling, camera, export and preview suites with CPU rendering forced.
 - Installed the [signed app](<build/Origin 2.app>) and backed up [0.20.4](<build/previous-0.20.4/Origin 2.app>). Verified sRGB, Display P3 and ACEScct TIFFs at 864 sites within one 16-bit code. Reinstalling the same spectrum as Custom via SSF Works produced an identical TIFF. The installed and standalone builds produced identical 4570 K PNGs. The signed app includes the existing 68 Trichromate looks.
+
+### Origin 0.22.0 · Crop and guided perspective
+
+- Moved [Crop and Perspective correction](src/window_geometry.cpp) to the right of the zoom controls. Removed the empty sidebar tab and the Linear DNG framing selector. New photos use Camera crop. Earlier framing overrides still load.
+- Added a [crop frame and guide editor](src/geometry_editor.cpp). Drag corners, edges, circles or whole guides. Right-click a guide to reclassify or delete it. Each release makes one undoable edit. The two resets are independent. Sidecars and recipes store the frame, selected aspect ratio and guides. Copying a grade preserves framing on the destination.
+- [Rectification](src/geometry.cpp) uses orientation-aware coordinates and homogeneous vanishing points. [CPU](src/develop.cpp) and [Metal](src/sensor_kernel.h) apply the inverse mapping while sampling the upright RAW. The full-resolution path uses cubic interpolation, with stratified sampling for smaller previews. Unwarped crops retain existing area sampling and direct pixel reads.
+- Checked the [compact crop controls](build/research/geometry-0.22.0/cropCompact.png), [four guides](build/research/geometry-0.22.0/rawGuides.png) and [rectified Nikon chart](build/research/geometry-0.22.0/rawCorrected.png). The 64:25 frame measured 5952 × 2325 and the 1920 px Publish and PNG outputs both measured 1920 × 750. Tested legacy DNG framing through reset and reopening.
+- Installed the [signed application](<build/Origin 2.app>) after checking the [Mac gallery](build/research/geometry-0.22.0/standalone.png). The [0.21.0 backup](<build/previous-0.21.0/Origin 2.app>) retains the previous application. Both bundles have identical camera and film data.
+- All 15 suites passed with Metal required, including [44 UI cases](build/research/geometry-0.22.0/native_ui.log) after checking the zoom renderer in Photo info. Repeated the [preview and export suites with CPU processing](build/research/geometry-0.22.0/cpu.log).
+
+### Origin 0.22.1 · Mac cursor crash on perspective guides
+
+- Reproduced both 0.22.0 crash reports on Cocoa by moving across a single vertical guide. Qt reached `QImage::toCGImage` while constructing the four-way move cursor, and CoreGraphics trapped during color space validation.
+- [Guide and crop hover](src/geometry_editor.cpp) now use the native open hand for movable targets. The crosshair still marks drawing areas and the closed hand marks dragging. The viewer changes the cursor only when its shape changes.
+- The [regression test](tests/test_window.cpp) sends hover events between drag gestures. Run `QT_QPA_PLATFORM=cocoa build/dev/origin_tests geometryCursor` on Mac to exercise native cursor creation. Checked pairs of vertical guides, one vertical plus one horizontal, both preview states, crop handles, saved edits and Nikon RAW zoom and export in the [native run](build/research/geometry-0.22.1/cocoa-suite.log).
+- Installed the signed [0.22.1 app](<build/Origin 2.app>) and retained [0.22.0](<build/previous-0.22.0/Origin 2.app>). Verified camera and film data against the previous bundle.
+
+### Origin 0.22.2 · Live perspective correction
+
+- Project the uncropped viewer image and zoom tile on every guide movement. The active handle and magnifier use the view from mouse-down. On release the guide follows the rectified edge and the next gesture maps back to source coordinates through that correction. Clean preview and Done retain the camera renderer and final crop.
+- [Checked on macOS](build/research/geometry-0.22.2/cocoa.log) with both cursor regression cases and the Nikon target. The new test samples pixels away from the guides before release, reverses the drag, cancels it, moves a handle and a whole guide, and checks both undo steps.
+- [While drawing](build/research/geometry-0.22.2/drawingVertical.png), [all four guides](build/research/geometry-0.22.2/rawGuides.png) and [clean preview](build/research/geometry-0.22.2/rawCorrected.png). Installed the [signed 0.22.2 app](<build/Origin 2.app>) and kept [0.22.1](<build/previous-0.22.1/Origin 2.app>).
+
+### Origin 0.22.3 · Apply perspective on mouse release
+
+- Kept the last accepted projection fixed while drawing and dragging. Only the guide, magnifier and guide status follow the mouse. Releasing applies the new correction in the editor. Escape cancels the drag without changing history.
+- The [native Mac tests](build/research/geometry-0.22.3/native.log) checked a horizon, paired verticals, endpoint and whole-line adjustments, cancellation and undo. They compare a patch of the photograph away from the guides [during a drag](build/research/geometry-0.22.3/verticalDragging.png) and [after release](build/research/geometry-0.22.3/verticalReleased.png).
+- Installed the signed [0.22.3 app](<build/Origin 2.app>) and retained [0.22.2](<build/previous-0.22.2/Origin 2.app>). The camera and film data match the previous installation.
+
+### Origin 0.22.4 · Saturated lights with Film enabled
+
+- Reproduced black centres, rings and speckles on the blue lights in DSC_9418.NEF. The D3500 profile can produce signed linear AP1 values that give nonpositive D50 Y. The print then sets the gain to zero. This affected both clipped and unclipped sensor samples.
+- Added a shared [CPU and Metal film input](src/film_kernel.h) after the pre-simulation curve. Negative channels roll off toward −1/256 of the peak. The signed working buffer, nonnegative channels, Film bypass, original black and Linear DNG are unchanged. [Regression tests](tests/test_film.cpp) cover black, signed ramps, exposure scaling, saturated lights and all 68 print combinations.
+- Compared full-resolution 8-bit sRGB exports with the film-off rendering. Among pixels with B ≥ 128 and B above both R and G, Gold 200 on Portra Endura went from 85,999 black pixels to zero. Endura Premier went from 85,997 to zero. CPU and Metal differed by at most one code. All 132,208 bright blue samples with a negative input channel retained blue as the strongest channel for every pair in the installed library.
+- All 15 suites passed with Metal required, including 46 UI checks. Installed the signed [0.22.4 app](<build/Origin 2.app>) and retained [0.22.3](<build/previous-0.22.3/Origin 2.app>). Both bundles have identical film and camera data.
+
+### Origin 0.23.0 · Per-photo output color and clockwise rotation
+
+- Saved Out color space with the [photo edits](src/edits.cpp). New photos and older edits without this field start in sRGB. Single-photo Export updates the edit. Mixed batches keep saved spaces by default for compatible formats and allow an override for the export.
+- Added [Rotate 90° clockwise](src/window_geometry.cpp) beside Crop and Perspective. Crops, locked ratios and guide corrections turn with the photo. CPU and Metal map the rotated pixels back to the source for sampling, picking, zoom and export. Copy Edits includes the output space and preserves each destination’s framing.
+- All 15 suites passed with Metal required, including 47 UI checks. CPU-only preview and export checks passed. On a temporary copy of DSC_9418.NEF, verified HDR viewing and a cropped Publish export that turned from 1920 × 750 to 750 × 1920.
+- Installed the signed [0.23.0 app](<build/Origin 2.app>) and retained [0.22.4](<build/previous-0.22.4/Origin 2.app>). Verified the installed version, signature and matching camera and film data.
+
+## 2026-12-28
+
+### Origin 0.23.0 · Guided recovery experiment for 168581
+
+- Investigated the yellow ring and gray center in `ND5600/_ldng/168581-raw-original.dng`. The DxO Linear DNG and the matching NEF both identify a Nikon D3500. Reproduced the problem with the saved Kodak Gold 200 / Portra Endura grade and with Film off at −2 EV. Red and green clip together across 1,013,028 DNG pixels while blue still varies. The WB-based estimate steps up green, then the all-channel fallback abruptly forces neutral.
+- Built a separate [Guided test app](<build/research/highlight-168581/Origin Highlight Test.app>) and [A/B viewer](build/research/highlight-168581/index.html). In the [experimental patch](build/research/highlight-168581/guided-highlight.patch), `RawPhoto::buildHighlightMap` samples the bright unclipped rim of broad connected highlights. `highlight::rimColor` and `highlight::fromRim` use those local ratios in the CPU and Metal camera paths. A consistent surviving channel guides the estimate through partial clipping. The fully clipped core holds the color estimate at the boundary. Its true intensity and texture are unknown. Small or mixed regions use existing recovery.
+- For this DNG at −2 EV with Film off, the 95th percentile of the largest adjacent RGB step at the two sky boundaries fell from 16.88 to 3.26 and 20.62 to 0.72 on a 0–255 scale. In a simulated 0.50 EV reduction of the clipping limit, mean absolute relative error on withheld red and green values fell from 12.30% to 1.44%. At 0.75 and 1 EV the rim varied too much and the existing method took over.
+- All 15 suites passed with Metal required, including added recovery and orientation checks. CPU and Metal exports were within one 16-bit code value. Guided renders of the three previous D3400 samples and Off and Conservative on this DNG were unchanged. Verified original photo and edit hashes, the test app signature, matching installed camera and film data, and a full-resolution export. The regular app and production source remain unchanged. Test on more colored lights and mixed reflections before integration.

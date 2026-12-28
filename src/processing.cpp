@@ -12,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMatrix4x4>
+#include <QPainter>
 #include <algorithm>
 #include <cmath>
 
@@ -156,6 +157,8 @@ QJsonObject Edit::json() const {
     QJsonObject result{{"profile", camera}, {"lamp", lamp}, {"recovery", recovery}, {"locked", locked},
                        {"wbMode", wb=="Follow source" ? "source" : wb=="Sampled" ? "sampled" : "shot"}};
     for(const auto &id:switchableSections)result[id+"On"]=!bypassed.contains(id);
+    result["outputSpace"]=outputSpaces.at(outputSpace);
+    if(geometry!=Geometry{})result["geometry"]=geometry.json();
     result["filmOn"]=film.enabled;
     result["filmStock"]=film.stock;
     result["filmPrint"]=film.paper;
@@ -321,7 +324,19 @@ Frame render(const QImage &source, const Catalog &catalog, const Edit &stored, i
     if(target==hdr::Target)target=1; // Only two SDR sources exist for the example gallery.
     const auto edit=catalog.effective(stored);
     if (source.isNull()) return {};
-    const auto input=source.convertToFormat(QImage::Format_ARGB32);
+    auto input=source.convertToFormat(QImage::Format_ARGB32);
+    const auto mapping=edit.geometry.map(source.size());
+    if(mapping.turns)input=input.transformed(QTransform().rotate(90*mapping.turns));
+    if(mapping.warped()) {
+        QImage projected(mapping.frame.size(),input.format());
+        projected.fill(Qt::black);
+        QPainter painter(&projected);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        painter.setTransform(mapping.toSource().inverted());
+        painter.drawImage(0,0,input);
+        painter.end();
+        input=std::move(projected);
+    } else if(mapping.frame!=input.rect())input=input.copy(mapping.frame);
     Frame result;
     result.pixels=QImage(input.size(),QImage::Format_ARGB32);
     result.pixels.setColorSpace(targetSpace(target));

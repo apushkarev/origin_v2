@@ -314,8 +314,11 @@ Window::Window(bool gallery) {
         if(active) {
             editZoom=view->fit()?0:view->pixelScale();
             pendingFit=inspector->publishEdge();
+            geometryTool=GeometryTool::None;
+            geometryPreview->setChecked(false);
             pick(false);
         }
+        syncGeometry();
         configureViewer();
         view->zoom(active?1:editZoom);
         requestRender();
@@ -375,7 +378,7 @@ Window::Window(bool gallery) {
             status->setText("Development failed");
             QMessageBox::warning(this,"Development failed",next.edited.error);return;
         }
-        if(!next.thumbnail.isNull()) {
+        if(!next.thumbnail.isNull() && shownGeometry==photos[index].edit.geometry) {
             auto &p=photos[index];
             p.thumb->setPreview(next.thumbnail);
             p.thumbRequest=0;p.refreshOffscreen=false;
@@ -398,11 +401,6 @@ Window::Window(bool gallery) {
     autosave.setInterval(350);
     connect(&autosave,&QTimer::timeout,this,&Window::flushEdits);
     if(!gallery)return;
-    // The built-in gallery consists of paired 8-bit sRGB and Display P3 files.
-    if(target==hdr::Target) {
-        QSignalBlocker block(output);
-        target=1;output->setCurrentIndex(target);
-    }
     for (const auto &value:jsonResource("photos.json").array()) {
         const auto p=value.toObject();
         Photo photo;
@@ -414,7 +412,7 @@ Window::Window(bool gallery) {
             photo.edit.values.insert({{"temp",6250},{"tint",3},{"ev",.3},{"contrast",8},{"highlightAmount",-.19},
                                       {"shadowAmount",.18},{"whites",5},{"blacks",-6}});
         }
-        addPhoto(photo,loadExample(photo.paths[target],target),true);
+        addPhoto(photo,loadExample(photo.paths[photo.edit.outputSpace],photo.edit.outputSpace),true);
     }
     select(0);
 }
@@ -509,30 +507,21 @@ QWidget *Window::header() {
     auto *monitor=new QLabel; monitor->setPixmap(glyph("monitor").pixmap(18,18));
     auto *caption=new QLabel("Out color space");
     caption->setObjectName("displayPath");
-    caption->setToolTip("Shared by the preview and rendered RGB exports");
+    caption->setToolTip("Saved with this photo for preview and rendered RGB exports");
     h->addWidget(monitor);h->addWidget(caption);
     output=combo("output",{"sRGB","Display P3","HDR PQ · 1000 nits"},true);
     output->setItemData(hdr::Target,"Rec.2100 PQ · BT.2020 with P3-D65 gamut · reference white 203 nits",Qt::ToolTipRole);
     caption->setBuddy(output);
     output->setAccessibleName(caption->text());
-    target=std::max(0,output->findText(QSettings().value("outputSpace").toString()));
-    output->setCurrentIndex(target);
     connect(output,&QComboBox::currentIndexChanged,this,[this](int id){
-        if(id<0 || id==target)return;
-        if(id==hdr::Target && index>=0 && photos[index].sample()) {
-            QSignalBlocker block(output);output->setCurrentIndex(target);return;
+        if(index<0 || id<0 || id==target)return;
+        if(id==hdr::Target && photos[index].sample()) {
+            setOutputSpace(target);
+            return;
         }
-        target=id;
-        renderDrag=0; // Never show an intermediate frame in the old output space.
-        for(int n=0;n<photos.size();++n)queueThumbnail(n,false);
-        if(index>=0 && photos[index].raw) {
-            // Regrade through the normal worker. Changing the target inside
-            // Export must not open another modal dialog or reload the RAW.
-            original={};preview={};previewEdit.reset();
-            publishCache.reset();publishBefore={};
-            requestRender();
-        } else if(index>=0)select(index,true);
-        QSettings().setValue("outputSpace",output->currentText());
+        auto next=photos[index].edit;
+        next.outputSpace=id;
+        edit(next);
     });
     h->addWidget(output);h->addWidget(divider());h->addSpacing(6);
     exportButton=button("export","Export","export","Export selected photos");
@@ -564,20 +553,6 @@ QWidget *Window::viewer() {
     connect(clip,&QPushButton::clicked,this,[this]{displayClip=false;present();});
     auto *grid=button("grid",{},"grid","Thirds grid (G)");
     grid->setCheckable(true);
-    framing=combo("framing",{"Camera crop","Full DNG","3∶2","4∶3"},true);
-    framing->setToolTip("Linear DNG framing · center crop without resizing");
-    framing->hide();
-    connect(framing,&QComboBox::activated,this,[this](int value){
-        auto &p=photos[index];
-        if(p.framing==Framing(value))return;
-        auto old=p.framing;
-        p.framing=Framing(value);
-        select(index,true);
-        if(!p.raw || p.raw->framing!=p.framing) {
-            p.framing=old;framing->setCurrentIndex(int(old));
-        } else queueEdits(index);
-    });
-    h->addWidget(framing);h->addSpacing(8);
     h->addWidget(compare);h->addSpacing(6);h->addWidget(divider());h->addSpacing(6);
     h->addWidget(clip);h->addWidget(grid);
     v->addWidget(bar);
@@ -590,10 +565,14 @@ QWidget *Window::viewer() {
     auto *toggle=button("film",{},"film","Show filmstrip (F)");
     toggle->setCheckable(true);toggle->setChecked(true);
     hand=button("hand",{},"hand","Pan (H)");hand->setCheckable(true);hand->setChecked(true);
-    connect(hand,&QPushButton::clicked,this,[this]{pick(false);});
+    connect(hand,&QPushButton::clicked,this,[this]{
+        if(geometryTool!=GeometryTool::None)setGeometryTool(GeometryTool::None);
+        else pick(false);
+    });
     connect(view,&ImageView::sample,this,[this](QPoint pos){
         const auto &p=photos[index];
         Edit e=p.edit;
+        pos=shownGeometry.map(sourceSize()).sourcePixel(pos,shownGeometry.pixels(sourceSize()).size());
         if(!(p.raw?p.raw->pickNeutral(pos,e):pickNeutral(input,pos,e))) {
             QToolTip::showText(QCursor::pos(),"Choose an unclipped midtone");return;
         }
@@ -633,10 +612,15 @@ QWidget *Window::viewer() {
     auto *edrLabel=new QLabel;
     edrLabel->setObjectName("edrStatus");
     edrLabel->setFixedWidth(86);
+    edrLabel->hide();
+    connect(view,&ImageView::monitorChanged,edrLabel,[edrLabel](const QString &s){
+        edrLabel->setVisible(!s.isEmpty());
+    },Qt::QueuedConnection);
     edrLabel->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
     edrLabel->setToolTip("Available screen headroom relative to white. The waveform and export always use the full HDR master.");
     connect(view,&ImageView::monitorChanged,edrLabel,&QLabel::setText,Qt::QueuedConnection);
     line->addWidget(edrLabel);
+    geometryControls(v,line);
     v->addWidget(tools);
     film=filmstrip();
     v->addWidget(film);
@@ -719,8 +703,8 @@ void Window::startThumbnail(int n) {
     });
     // Workers only see snapshots. In particular, WB and Auto Curves are
     // resolved independently from each destination's own sensor samples.
-    job->setFuture(QtConcurrent::run(&thumbPool,[path=p.paths[p.sample()?std::min(target,1):0],example=p.sample(),
-            crop=p.framing,grade=p.edit,base=p.base,catalog=allLights,space=p.sample()?std::min(target,1):target]() -> QImage {
+    job->setFuture(QtConcurrent::run(&thumbPool,[path=p.paths[p.sample()?p.edit.outputSpace:0],example=p.sample(),
+            crop=p.framing,grade=p.edit,base=p.base,catalog=allLights,space=p.edit.outputSpace]() -> QImage {
         try {
             if(example)
                 return Thumbnail::prepare(origin::render(loadExample(path,space),catalog,grade,space).screen);
@@ -800,6 +784,9 @@ void Window::paste() {
     for(int n:std::as_const(selected)) {
         auto &p=photos[n];
         Edit next=*clipboard;
+        // A copied grade should not move another photo's subject or horizon.
+        next.geometry=p.edit.geometry;
+        if(p.sample() && next.outputSpace==hdr::Target)next.outputSpace=p.edit.outputSpace;
         // Keep the destination camera, calibration and any incompatible source.
         if(clipboardRaw!=p.rawFile || next.camera!=p.edit.camera ||
            next.matrixOnly()!=p.base.matrixOnly()) {
@@ -824,32 +811,26 @@ void Window::paste() {
 void Window::select(int n,bool preserve) {
     if(n<0 || n>=photos.size())return;
     auto &p=photos[n];
+    const int space=p.edit.outputSpace;
     const bool reframed=p.raw && p.raw->framing!=p.framing;
-    if(p.rawFile && (!p.raw || p.initialTarget!=target || reframed)) {
+    if(p.rawFile && (!p.raw || p.initialTarget!=space || reframed)) {
         auto raw=p.raw;
         Frame fresh;
-        auto error=fileJob(this,"Developing "+p.name+"…",[&,t=target,catalog=allLights]{
+        auto error=fileJob(this,"Developing "+p.name+"…",[&,space,catalog=allLights]{
             if(!raw || reframed)raw=RawPhoto::open(p.paths.front(),dataRoot(),p.framing);
             if(raw->defaults(catalog)!=p.base || (!raw->matrixOnly() && raw->profile->lights.keys()!=p.lights))
                 fail("The camera or profile changed. Reopen the folder.");
-            fresh=raw->render(p.base,catalog,t,false,RenderMode::Preview);
+            fresh=raw->render(p.base,catalog,space,false,RenderMode::Preview);
         });
         if(!error.isEmpty()) {
-            QSignalBlocker block(output);
-            output->setCurrentIndex(target);
             selected={index};updateSelection();
             QMessageBox::warning(this,"RAW preview",error);return;
         }
-        p.size=raw->size();p.raw=std::move(raw);p.initial=std::move(fresh);p.initialTarget=target;
+        p.size=raw->size();p.raw=std::move(raw);p.initial=std::move(fresh);p.initialTarget=space;
     }
-    if(p.sample() && target==hdr::Target) {
-        QSignalBlocker block(output);target=1;output->setCurrentIndex(target);
-    }
-    static_cast<QStandardItemModel *>(output->model())->item(hdr::Target)->setEnabled(!p.sample());
-    QImage source=p.raw?p.initial.pixels:loadExample(p.paths[target],target);
+    QImage source=p.raw?p.initial.pixels:loadExample(p.paths[space],space);
     if(source.isNull()) {
         p.thumb->setChecked(n==index);
-        output->blockSignals(true);target=input.colorSpace()==targetSpace(1);output->setCurrentIndex(target);output->blockSignals(false);
         QMessageBox::warning(this,"Open photo","Could not read "+p.name+". Check that the file is still available.");
         return;
     }
@@ -863,6 +844,8 @@ void Window::select(int n,bool preserve) {
     viewportTimer.stop();displayClip=false;
     if(!preserve) {selected={n};anchor=n;}
     index=n;input=source;
+    static_cast<QStandardItemModel *>(output->model())->item(hdr::Target)->setEnabled(!p.sample());
+    setOutputSpace(space);
     welcome->hide();workspace->show();output->setEnabled(true);exportButton->setEnabled(true);
     data=allLights;
     if(p.raw && !p.raw->matrixOnly()) {
@@ -881,15 +864,18 @@ void Window::select(int n,bool preserve) {
         }
     }
     inspector->source(p.raw?p.raw->defaults(data):data.defaults,bool(p.raw));
-    framing->setVisible(p.raw && p.raw->linear);
-    framing->setCurrentIndex(int(p.framing));
+    if(jump || !preserve) {
+        geometryTool=GeometryTool::None;
+        geometryPreview->setChecked(false);
+    }
     configureViewer();
     setWindowTitle(p.raw?"Origin 2  ·  "+p.name+"  ·  "+p.edit.camera:"Origin 2  ·  Preview");
     updateSelection();
     QTimer::singleShot(0,this,[this]{strip->ensureWidgetVisible(photos[index].thumb,5,0);});
     pick(false);
     mouseHeld=keyHeld=grouping=grouped=false;
-    original=p.raw?p.initial:origin::render(input,data,data.defaults,target,true);
+    if(shownGeometry==Geometry{})original=p.raw?p.initial:origin::render(input,data,data.defaults,target,true);
+    else original={};
     if(jump || reframed) {
         editZoom=0;
         view->zoom(publishing?1:0);
@@ -917,11 +903,25 @@ void Window::history(bool forward) {
     to.append(p.edit);p.edit=from.takeLast();queueEdits(index);sync();
 }
 
+void Window::setOutputSpace(int space) {
+    target=space;
+    const QSignalBlocker block(output);
+    output->setCurrentIndex(space);
+}
+
 void Window::sync() {
     const auto &p=photos[index];
+    const bool spaceChanged=target!=p.edit.outputSpace;
+    if(spaceChanged) {
+        setOutputSpace(p.edit.outputSpace);
+        if(p.sample())input=loadExample(p.paths[target],target);
+        original={};
+    }
     undo->setEnabled(!p.undo.isEmpty());redo->setEnabled(!p.redo.isEmpty());
     p.thumb->setProperty("edited",p.edit!=p.base);p.thumb->update();
     inspector->setEdit(p.edit);
+    syncGeometry();
+    if(spaceChanged || shownGeometry!=viewerGeometry())configureViewer();
     updatePhotoInfo();
     requestRender();
 }
@@ -1003,7 +1003,7 @@ void Window::describeRaw() {
         .arg(r.iso>0?QString("ISO %1").arg(r.iso):QString("ISO —"),
              (r.shutter>0?exposureTime(r.shutter):QString("—"))+
              (r.aperture>0?" &nbsp; · &nbsp; f/"+QString::number(r.aperture,'g',2):QString()))
-        .arg(r.sensorSize.width()).arg(r.sensorSize.height()).arg(p.size.width()).arg(p.size.height())
+        .arg(r.sensorSize.width()).arg(r.sensorSize.height()).arg(r.outputSize(edit).width()).arg(r.outputSize(edit).height())
         .arg(r.black[0]).arg(r.white).arg(r.limit[0]).arg(r.clipped).arg(r.underBlack)
         .arg(r.profile->revision,p.edit.lamp,p.edit.wb).arg(gains.x,0,'f',4).arg(gains.z,0,'f',4)
         .arg(r.scale,0,'f',6).arg(r.calibrated?"M13 measured · DSC_9435":"Provisional scale · no chart measurement")
@@ -1021,11 +1021,7 @@ void Window::inspect(QPoint pos) {
     const auto &r=*photos[index].raw;
     const auto raster=view->nativePixels();
     if(!QRect(QPoint(),raster).contains(pos))return;
-    // Map the center of the Publish preview pixel back into the RAW crop.
-    if(raster!=r.size()) {
-        pos={int((pos.x()+.5)*r.size().width()/raster.width()),
-             int((pos.y()+.5)*r.size().height()/raster.height())};
-    }
+    pos=shownGeometry.map(r.size()).sourcePixel(pos,raster);
     bool clipped=false;
     auto rgb=r.camera(pos.x(),pos.y(),&clipped);
     photoInfo->pixel->setText(QString("<b>Camera RGB · %1, %2</b><br>%3 &nbsp; %4 &nbsp; %5<br>%6")
@@ -1043,14 +1039,22 @@ void Window::configureViewer() {
     preview={};
     previewEdit.reset();
     const auto &p=photos[index];
-    QSize size=p.raw?p.size:QSize();
+    const auto next=viewerGeometry();
+    const int turns=next.turns-shownGeometry.turns;
+    if(next!=shownGeometry) {
+        shownGeometry=next;
+        original={};
+        view->showFrame({});
+    }
+    const auto outputSize=shownGeometry.pixels(sourceSize()).size();
+    QSize size=p.raw?outputSize:QSize();
     if(publishing) {
         ExportOptions o;
         o.longEdge=inspector->publishEdge();
-        size=o.fittedSize(p.raw?p.size:input.size());
+        size=o.fittedSize(outputSize);
         inspector->setPublishDimensions(size);
     }
-    view->setNativeSize(size);
+    view->setNativeSize(size,turns);
     if(photoInfo)photoInfo->resetPixel(bool(p.raw));
     compare->setToolTip(publishing?"Hold to see the unsharpened resize (Y)":"Hold to see the original (Y)");
     clip->setToolTip(publishing || !p.raw?"Display clipping (J)":p.raw->linear?
@@ -1060,8 +1064,9 @@ void Window::configureViewer() {
 void Window::finishPreview() {
     auto &p=photos[index];
     previewEdit=p.edit;
+    previewEdit->geometry=shownGeometry;
     if(p.raw && !publishing) {
-        if(p.initialTarget!=target) {
+        if(p.initialTarget!=target && shownGeometry==Geometry{}) {
             p.initial=original;
             p.initial.monitor=SkinView::Off;p.initial.skin={};
             p.initial.detail={};p.initial.viewport={};
@@ -1086,7 +1091,7 @@ void Window::renderPublish() {
     auto grade=photo.edit;
     data.resetGrade(grade,"publish");
     // Source, crop, output space and size changes invalidate the cache in
-    // configureViewer or the output handler. Only upstream edits matter here.
+    // configureViewer. Only upstream edits matter here.
     if(!publishCache || publishCache->grade!=grade) {
         publishCache=std::make_shared<PublishSource>();
         publishCache->grade=grade;
@@ -1106,6 +1111,7 @@ void Window::renderPublish() {
             result.reference=before.pixels.isNull() || before.monitor!=monitor?
                 base->preview(settings,monitor,true):before;
             result.edited=base->params(settings).global?base->preview(settings,monitor):result.reference;
+            if(before.pixels.isNull())result.thumbnail=Thumbnail::prepare(result.reference.screen);
         } catch(const std::exception &ex) {result.edited.error=QString::fromUtf8(ex.what());}
         return result;
     }));
@@ -1116,7 +1122,9 @@ void Window::requestRender() {
     if (rendering) {dirty=true;return;}
     dirty=false;
     const auto &p=photos[index];
-    const bool same=previewEdit && p.edit==*previewEdit;
+    auto settings=p.edit;
+    settings.geometry=shownGeometry;
+    const bool same=previewEdit && settings==*previewEdit;
     if(same && matchesView(preview)) {finishPreview();return;}
     rendering=true;
     renderDrag=grouping?dragSerial:0;
@@ -1126,7 +1134,7 @@ void Window::requestRender() {
     // Each worker owns an immutable snapshot of its inputs.
     if(p.raw) {
         if(!visible.area.isEmpty() && visible.raster!=preview.viewport.raster)status->setText("Developing visible area…");
-        watcher.setFuture(QtConcurrent::run([raw=p.raw,catalog=data,settings=p.edit,space=target,
+        watcher.setFuture(QtConcurrent::run([raw=p.raw,catalog=data,settings,space=target,
                                             fitSize,visible,monitor=skinView,base=original,reuse=same?preview:Frame{}]{
             RenderResult result;
             try {
@@ -1136,7 +1144,9 @@ void Window::requestRender() {
                     raw->refine(f,grade,catalog,space,visible);
                     return f;
                 };
-                const auto defaults=raw->defaults(catalog);
+                auto defaults=raw->defaults(catalog);
+                defaults.geometry=settings.geometry;
+                defaults.outputSpace=space;
                 result.reference=update(base,defaults);
                 result.edited=settings==defaults?result.reference:update(reuse,settings);
                 if(result.edited.screen.cacheKey()!=reuse.screen.cacheKey())
@@ -1146,10 +1156,14 @@ void Window::requestRender() {
         }));
         return;
     }
-    watcher.setFuture(QtConcurrent::run([source=input,catalog=data,settings=p.edit,space=target,
-                                         monitor=skinView,updateBase=original.monitor!=skinView]{
+    watcher.setFuture(QtConcurrent::run([source=input,catalog=data,settings,space=target,
+                                         monitor=skinView,updateBase=original.pixels.isNull() || original.monitor!=skinView]{
         RenderResult result;
-        if(updateBase)result.reference=origin::render(source,catalog,catalog.defaults,space,true,monitor);
+        if(updateBase) {
+            auto base=catalog.defaults;
+            base.geometry=settings.geometry;
+            result.reference=origin::render(source,catalog,base,space,true,monitor);
+        }
         result.edited=origin::render(source,catalog,settings,space,false,monitor);
         result.thumbnail=Thumbnail::prepare(result.edited.screen);
         return result;
@@ -1178,7 +1192,8 @@ void Window::present(const Frame &edited) {
         }
         return shown;
     };
-    const bool inspect=skinView!=SkinView::Off || clip->isChecked();
+    const bool inspect=skinView!=SkinView::Off || clip->isChecked() ||
+                       (geometryTool!=GeometryTool::None && !geometryPreview->isChecked());
     view->showFrame(overlay(frame),overlay(frame.detail),frame.viewport,
                     inspect?QImage():frame.edr,inspect?QImage():frame.detail.edr);
     inspector->display(frame,target);
@@ -1186,8 +1201,9 @@ void Window::present(const Frame &edited) {
 
 void Window::pick(bool active) {
     if(publishing && active)return;
+    if(active && geometryTool!=GeometryTool::None)setGeometryTool(GeometryTool::None);
     view->setPicking(active);
-    hand->setChecked(!active);inspector->setPicking(active);
+    hand->setChecked(!active && geometryTool==GeometryTool::None);inspector->setPicking(active);
 }
 
 void Window::resizeEvent(QResizeEvent *event) {
@@ -1253,12 +1269,17 @@ void Window::keyPressEvent(QKeyEvent *e) {
         displayClip=!displayClip;
         clip->setChecked(displayClip);present();return;
     }
+    if(geometryTool!=GeometryTool::None &&
+       (e->key()==Qt::Key_Escape || e->key()==Qt::Key_Enter || e->key()==Qt::Key_Return)) {
+        if(!view->cancelGesture())setGeometryTool(GeometryTool::None);
+        return;
+    }
     if(e->key()==Qt::Key_Escape) {
         inspector->stopSkinMonitor();
         keyHeld=mouseHeld=false;compare->setDown(false);pick(false);present();return;
     }
     if(e->key()==Qt::Key_W) {
-        if(!e->isAutoRepeat())pick(hand->isChecked());
+        if(!e->isAutoRepeat())pick(hand->isChecked() || geometryTool!=GeometryTool::None);
         return;
     }
     if(e->key()==Qt::Key_Y) {
@@ -1280,6 +1301,8 @@ void Window::keyPressEvent(QKeyEvent *e) {
             "<b>"+QKeySequence(Qt::CTRL|Qt::Key_2).toString(QKeySequence::NativeText)+"</b> &nbsp; 50%</p>"
             "<p>Click the filename for photo info. Right-click a thumbnail to copy or paste edits. Click the expand arrows or double-click the waveform for a separate live window.</p>"
             "<p><b>G</b> &nbsp; Grid &nbsp; · &nbsp; <b>J</b> &nbsp; Clipping &nbsp; · &nbsp; <b>0</b> &nbsp; Fit &nbsp; · &nbsp; <b>− +</b> &nbsp; Zoom</p>"
+            "<p>Drag crop handles or Shift-drag a new frame. Draw guides across straight edges. "
+            "Right-click a guide to change its orientation or delete it. Use the middle mouse button to pan.</p>"
             "Click a setting name for help. Drag a slider label to adjust it. Double-click a slider to reset it."));
         return;
     }
@@ -1399,7 +1422,7 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
     // every job has finished, regardless of decode times or individual failures.
     std::vector<Imported> imported;
     std::atomic_int completed=0;
-    auto error=fileJob(this,replace?"Opening folder…":"Opening photographs…",[&,t=target,catalog=allLights]{
+    auto error=fileJob(this,replace?"Opening folder…":"Opening photographs…",[&,catalog=allLights]{
         imported.reserve(paths.size());
         for(const auto &path:paths)imported.push_back({path});
         // Missing embedded previews require a full unpack and render. Bound
@@ -1435,6 +1458,7 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
                 try {entry.upgraded=restoreSettings(p.lastSaved,catalog,p.edit,p.lights,matrixCamera);}
                 catch(const std::exception &) {p.rejectedSidecar=snapshot;}
                 if(raw) {
+                    const int t=p.edit.outputSpace;
                     auto frame=raw->render(first?p.base:p.edit,catalog,t,false,RenderMode::Preview);
                     entry.image=frame.screen.scaled(320,320,Qt::KeepAspectRatio,Qt::SmoothTransformation);
                     if(first) {
@@ -1548,19 +1572,17 @@ bool Window::save(const QString &path,bool recipe,QString *error) const {
     return error->isEmpty();
 }
 
-QString Window::exportSelection(const QString &dest,const ExportOptions &options,int space,QWidget *parent) const {
+QString Window::exportSelection(const QString &dest,const ExportOptions &options,std::optional<int> space,QWidget *parent) const {
     auto ordered=selected.values();
     std::sort(ordered.begin(),ordered.end());
     return exportFiles(ordered,dest,options,space,parent?parent:exportButton);
 }
 
 QString Window::exportFiles(const QList<int> &order,const QString &dest,const ExportOptions &options,
-                            int space,QWidget *parent) const {
+                            std::optional<int> space,QWidget *parent) const {
     // A full-resolution job snapshots the edits directly, even when the
     // preview worker is still showing the previous drag position.
     if(order.isEmpty() || index<0)return "Select a photo to export.";
-    if(space<0 || space>hdr::Target)return "Unknown color space.";
-    if(space==hdr::Target)for(int n:order)if(photos[n].sample())return "HDR needs a RAW source.";
     const bool batch=order.size()>1;
     if(batch && !QFileInfo(dest).isDir())return "Choose a destination folder.";
     if(!batch) {
@@ -1580,10 +1602,14 @@ QString Window::exportFiles(const QList<int> &order,const QString &dest,const Ex
     jobs.reserve(order.size());
     for(int n:order) {
         const auto &p=photos[n];
-        jobs.push_back({p.name,p.paths[p.sample()?space:0],p.edit,p.base,p.framing,p.sample(),p.raw});
+        const int output=space.value_or(p.edit.outputSpace);
+        if(output<0 || output>hdr::Target)return "Unknown color space.";
+        if(output==hdr::Target && p.sample())return "HDR needs a RAW source.";
+        jobs.push_back({p.name,p.paths[p.sample()?output:0],p.edit,p.base,p.framing,p.sample(),p.raw});
+        jobs.back().edit.outputSpace=output;
     }
     std::atomic_int done=0;
-    return fileJob(parent,"Exporting",[&jobs,options,batch,dest,space,catalog=allLights,&done]{
+    return fileJob(parent,"Exporting",[&jobs,options,batch,dest,catalog=allLights,&done]{
         // Assign suffixes in filmstrip order, even if the second photo with
         // the same basename finishes first. No worker mutates this name set.
         QSet<QString> reserved;
@@ -1596,6 +1622,7 @@ QString Window::exportFiles(const QList<int> &order,const QString &dest,const Ex
                 if(job.error.isEmpty()) {
                     if(batch && !exportPathAvailable(job.file,options))
                         fail("The destination is now in use.");
+                    const int space=job.edit.outputSpace;
                     if(job.example)saveExample(job.path,job.name,job.edit,catalog,space,job.file,options);
                     else {
                         const auto raw=job.loaded?job.loaded:RawPhoto::open(job.path,dataRoot(),job.framing);
@@ -1633,11 +1660,13 @@ void Window::exportDialog() {
     if(index<0 || selected.isEmpty())return;
     const bool batch=selected.size()>1;
     const bool raw=std::all_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].rawFile;});
-    if(!raw && target==hdr::Target)output->setCurrentIndex(1);
-    auto options=ExportDialog::lastUsed(target);
+    const bool mixed=std::any_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].edit.outputSpace!=target;});
+    const bool hdrSelection=std::any_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].edit.outputSpace==hdr::Target;});
+    const int space=hdrSelection?hdr::Target:target;
+    auto options=ExportDialog::lastUsed(space);
     if(publishing)options.longEdge=inspector->publishEdge();
     else if(pendingFit>=0)options.longEdge=pendingFit;
-    auto *dialog=new ExportDialog(this,selected.size(),raw,target,options);
+    auto *dialog=new ExportDialog(this,selected.size(),raw,space,options,mixed);
     const int previousEdge=inspector->publishEdge(),previousFit=pendingFit;
     connect(dialog,&ExportDialog::fitChanged,this,[this](int edge){
         if(edge)inspector->setPublishEdge(edge);
@@ -1646,7 +1675,9 @@ void Window::exportDialog() {
         inspector->setPublishEdge(previousEdge);
         pendingFit=previousFit;
     });
-    connect(dialog,&ExportDialog::spaceChanged,output,&QComboBox::setCurrentIndex);
+    // A batch override belongs to the export only. A single-photo choice
+    // also updates the live preview and that photo's edit.
+    if(!batch)connect(dialog,&ExportDialog::spaceChanged,output,&QComboBox::setCurrentIndex);
     connect(dialog->save,&QPushButton::clicked,dialog,[this,dialog,batch]{
         const auto o=dialog->options();
         const auto &photo=photos[index];
@@ -1667,11 +1698,11 @@ void Window::exportDialog() {
             }
         }
         if(dest.isEmpty())return;
-        const auto error=exportSelection(dest,o,target,dialog);
+        const auto error=exportSelection(dest,o,dialog->exportSpace(),dialog);
         if(!error.isEmpty())QMessageBox::warning(dialog,"Export failed",error);
         else {
             if(o.format!=FileFormat::Recipe)pendingFit=-1;
-            ExportDialog::remember(o,batch?dest:QFileInfo(dest).absolutePath(),target);
+            ExportDialog::remember(o,batch?dest:QFileInfo(dest).absolutePath(),dialog->displayTarget());
             notifyUser(batch?QString("Exported %1 photos to %2").arg(selected.size()).arg(QDir(dest).dirName()):
                              "Exported "+QFileInfo(dest).fileName());
             dialog->accept();

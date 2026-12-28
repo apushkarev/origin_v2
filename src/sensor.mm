@@ -13,11 +13,11 @@ struct SensorSource {
 // RawPhoto owns the source buffers and serializes scene creation. Upload the
 // immutable LibRaw result once for Fit, analysis, zoom and incremental pans.
 bool sampleMetal(std::shared_ptr<SensorSource> &source,const RawPhoto &raw,QSize raster,QRect area,
-                 Recovery recovery,Vec wb,const MetalPixels &dest,QImage &mask) {
+                 Recovery recovery,Vec wb,const MetalPixels &dest,QImage &mask,const GeometryMap *mapping) {
     @autoreleasepool {
         static auto kernel=metal::kernel(metal::shaders({":/src/recovery_kernel.h",":/src/sensor_kernel.h"}),@"reconstruct");
         if(!kernel || !dest.buffer || area.isEmpty() || !QRect(QPoint(),raster).contains(area))return false;
-        const auto native=raw.size();
+        const auto native=mapping?mapping->source:raw.size();
         const size_t sites=size_t(raw.sensorSize.width())*raw.sensorSize.height();
         const auto count=size_t(area.width())*area.height();
         if(raw.sensorSize.width()<2 || raw.sensorSize.height()<2 || sites!=raw.flags.size() ||
@@ -41,7 +41,15 @@ bool sampleMetal(std::shared_ptr<SensorSource> &source,const RawPhoto &raw,QSize
         p.nativeW=native.width();p.nativeH=native.height();
         p.rasterW=raster.width();p.rasterH=raster.height();
         p.x=area.x();p.y=area.y();p.w=area.width();p.h=area.height();
-        p.quarter=native==4*raster;
+        const auto frame=mapping?mapping->frame:QRect(QPoint(),native);
+        if(!QRect(QPoint(),native).contains(frame) || raster.isEmpty() ||
+           frame.width()<raster.width() || frame.height()<raster.height())return false;
+        p.frameW=frame.width();p.frameH=frame.height();
+        p.offsetX=frame.x();p.offsetY=frame.y();
+        p.quarter=frame.size()==4*raster;
+        p.turns=mapping?mapping->turns:0;
+        p.warp=mapping && mapping->warped();
+        if(p.warp)p.projection=Projection::make(*mapping,raster);
         p.recovery=int(recovery);
         p.normalizer=float(raw.normalizer);
         for(int c=0;c<4;++c) {

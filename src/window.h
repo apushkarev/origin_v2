@@ -19,7 +19,7 @@ public:
     void openFolder(const QString &path);
     void openFiles(const QStringList &paths);
     bool ready() const {return !rendering && !viewportTimer.isActive() && !preview.pixels.isNull();}
-    QString exportSelection(const QString &dest,const ExportOptions &,int space,QWidget *parent=nullptr) const;
+    QString exportSelection(const QString &dest,const ExportOptions &,std::optional<int> space=std::nullopt,QWidget *parent=nullptr) const;
     bool save(const QString &path, bool recipe, QString *error) const;
 signals:
     void rendered();
@@ -63,7 +63,7 @@ private:
     QWidget *workspace,*welcome;
     bool flushEdits();
     void queueEdits(int n);
-    QString exportFiles(const QList<int> &,const QString &,const ExportOptions &,int,QWidget *) const;
+    QString exportFiles(const QList<int> &,const QString &,const ExportOptions &,std::optional<int>,QWidget *) const;
     QSet<int> selected;
     std::optional<Edit> clipboard;
     bool clipboardRaw=false;
@@ -76,6 +76,7 @@ private:
     int pendingFit=-1;
     std::shared_ptr<PublishSource> publishCache;
     Frame publishBefore;
+    void setOutputSpace(int space);
     void configureViewer();
     void renderPublish();
     std::optional<Edit> previewEdit;
@@ -99,7 +100,20 @@ private:
     QHBoxLayout *thumbs;
     QWidget *film;
     QPushButton *prev,*next,*compare,*clip,*fit,*actual,*hand,*undo,*redo,*exportButton;
-    QComboBox *output,*framing;
+    QComboBox *output,*cropAspect;
+    QPushButton *cropButton,*perspectiveButton,*resetCrop,*resetPerspective,*geometryPreview;
+    QLabel *cropLabel,*geometryStatus;
+    QWidget *geometryBar;
+    GeometryTool geometryTool=GeometryTool::None;
+    Geometry shownGeometry;
+    void geometryControls(QVBoxLayout *viewer,QHBoxLayout *tools);
+    void applyGeometry(const Geometry &geometry);
+    void setGeometryTool(GeometryTool mode);
+    void showCropSize(QSize size);
+    void showGuideStatus(const Geometry &guides);
+    void syncGeometry();
+    Geometry viewerGeometry() const;
+    QSize sourceSize() const;
     QWidget *header();
     QWidget *viewer();
     QWidget *filmstrip();

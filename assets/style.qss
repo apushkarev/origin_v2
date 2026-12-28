@@ -83,3 +83,7 @@ QDialog#exportDialog, QDialog#details, QDialog#photoInfo { background: #242529; 
 QLabel#dialogTitle { color: #f3be73; font-size: 16px; font-weight: 600; }
 QLabel#paragraph { color: #e2e4e7; font-size: 13px; }
 QToolTip { background: #2c2e32; color: #f2f2f2; border: 1px solid #45464b; padding: 5px; }
+QFrame#geometryBar { background: #232427; border-top: 1px solid #34353a; }
+QLabel#geometryStatus { color: #c1c4cc; }
+QPushButton#geometryDone { background: #393b40; color: #f4f4f6; font-weight: 600; padding: 0 12px; }
+QPushButton#geometryDone:hover { background: #4a4c52; }

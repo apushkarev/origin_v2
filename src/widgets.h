@@ -60,8 +60,16 @@ public:
     Viewport hdrTile() const {return extendedDetail.isNull()?Viewport{}:where;}
     double pixelScale() const {return ratio()*devicePixelRatioF();}
     QSize nativePixels() const {return nativeSize;}
-    void setNativeSize(QSize size) {nativeSize=size;}
+    void setNativeSize(QSize size,int turns=0) {
+        nativeSize=size;
+        if(turns) {
+            pan=QTransform().rotate(90*turns).map(pan);
+            restrictPan();
+        }
+    }
     void setPicking(bool value);
+    void setTool(GeometryTool tool,const Geometry &edit,QSize source);
+    bool cancelGesture();
     void setGrid(bool value);
     void zoom(double ratio, QPointF anchor = {-1,-1});
     double ratio() const;
@@ -69,6 +77,9 @@ public:
     QRectF bounds() const;
 signals:
     void sample(QPoint pos);
+    void geometryEdited(origin::Geometry edit);
+    void cropSizeChanged(QSize dimensions);
+    void guidesChanged(const origin::Geometry &draft);
     void hovered(QPoint pos);
     void zoomChanged();
     void viewportChanged();
@@ -94,6 +105,30 @@ private:
     bool picking=false, grid=false;
     QPointF pan, start;
     void restrictPan();
+    GeometryTool tool=GeometryTool::None;
+    QSize upright;
+    Geometry draft,baseline;
+    enum class Drag { None, Draw, Move, First, Second, Resize };
+    Drag drag=Drag::None;
+    int currentLine=-1;
+    Qt::Edges edges;
+    QPointF pressed,dragPoint;
+    // Only committed guides determine the view. Dragging changes the overlay.
+    QTransform correction;
+    QPointF guidePoint(QPointF source) const;
+    void paintPerspective(QPainter &p,const QRectF &image,const QRectF &tile) const;
+    bool middlePan=false;
+    QPointF unitPoint(QPointF pos) const;
+    QPointF onImage(QPointF point) const;
+    Qt::Edges cropEdges(QPointF pos) const;
+    int guideAt(QPointF pos,Drag &part) const;
+    void paintGeometry(QPainter &p) const;
+    void toolCursor(QPointF pos);
+    void beginGesture(QMouseEvent *event);
+    void moveGesture(QPointF pos);
+    void endGesture(QPointF pos);
+    void resizeCrop(QPointF point);
+    void guideMenu(int index,QPoint pos);
 };
 
 class LightGrid : public QWidget {

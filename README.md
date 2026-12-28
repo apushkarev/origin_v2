@@ -4,7 +4,7 @@ Origin is a native Qt 6 Widgets RAW developer. It develops **Canon EOS R5 Mark I
 
 ## Open photographs
 
-Launch `build/Origin 2.app`. Press **?** to check the version (0.21.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
+Launch `build/Origin 2.app`. Press **?** to check the version (0.23.0) or use `--version`. **Open**, drag and drop, Finder’s **Open With** and the command line accept CR3, ORF, NEF and DNG, including Linear DNG. JPEG, TIFF, PNG, HEIC and other rendered images are skipped.
 
 Origin reopens the last folder opened successfully. On first launch or if the folder is empty or unavailable, drop photos or click **Open**. The macOS dialog accepts one RAW, multiple RAWs or a folder. Passing files at launch takes priority. A valid `ORIGIN_REFERENCE_RAW` overrides normal startup. Use `--gallery` to explore the 13 rendered examples. Use **Open** or drop files to add photographs. Choosing a folder, dropping one or passing its path at launch replaces the visible filmstrip with supported files directly inside that folder. Origin skips subfolders and loads matching edit sidecars. One progress dialog covers the batch. The first readable photo opens in the viewer. Origin loads the other previews in parallel and preserves file order. Embedded JPEG and RGB previews, including Leica M9 thumbnails, appear while Origin develops the visible edits. Processing and export always use the original RAW.
 
@@ -15,11 +15,11 @@ If some RAWs are unsupported or unreadable, hover over the **Skipped** count in 
 3. **Fit** renders in linear light at the physical size of the photo in the viewer, including Retina scaling, up to the camera resolution. Zooming develops the visible region with a small margin. **100%** maps one source pixel to one physical display pixel. **50%** maps two source pixels across each display pixel. Pan to reuse the overlap. Click the filename in the second toolbar to open **Photo info**. Move over the image to inspect camera RGB before white balance and exposure. The Scene and Display scope switches are independent of the curve editor.
 4. **[Publish](#publish)** previews sharpening on a resized image. Choose the long edge and inspect texture at 100%. Hold **Compare** to check the unsharpened resize.
 5. **[Export](#export)** defaults to the entire crop at its original size. **Fit image** can limit its long edge to 1920, 2560 or 3840 px. Select several photos in the filmstrip to export them to a folder in one pass.
-6. Right-click a thumbnail and choose **Copy Edits**. Select the first destination, then Command-click additional photos or Shift-click a range. Right-click a selected thumbnail and choose **Paste Edits**. Each destination keeps its camera, calibration, framing and independent undo history. The current edit and framing persist across launches. Undo and redo history live only in the current session.
+6. Right-click a thumbnail and choose **Copy Edits**. Select the first destination, then Command-click additional photos or Shift-click a range. Right-click a selected thumbnail and choose **Paste Edits**. The grade includes the output color space. Each destination keeps its camera, calibration, framing, rotation and independent undo history. The current edit and framing persist across launches. Undo and redo history live only in the current session.
 
 The image toolbar shows the camera model, shutter speed, aperture and ISO when recorded. At narrow widths they move under the filename within the same bar. The **Photo info** window follows the current photo and edits. It stays open while you use the viewer, including in Publish. Press Esc in that window to close it.
 
-The tools are **Adjust**, **Film**, **Geometry** and **Publish**. Geometry is empty in this version. The scope panel uses 85% of the sidebar width as its height. Histogram and waveform keep their full width.
+The sidebar has **Adjust**, **Film** and **Publish** tabs. Find [Crop, Perspective and Rotate](#crop-and-perspective) at the right end of the zoom bar. The scope panel uses 85% of the sidebar width as its height. Histogram and waveform keep their full width.
 
 The active thumbnail follows the edited whole image even while zoomed or holding Compare. Up to four background workers refresh the filmstrip. After a paste, each selected photo is developed from its own source. Visible photos get priority as you scroll, and the rest of the selection finishes in the background. Hiding the filmstrip pauses new work until you show it again.
 
@@ -51,11 +51,35 @@ The supplied Stylus 1 profile covers the camera’s `STYLUS1,1s` identifier in O
 
 Other three-channel Olympus Bayer ORFs with usable LibRaw color data can open with **LibRaw matrix** when there is no installed SSF. Matrix conversion supports As shot and Sampled WB and creative CAT. The spectral Scene light choices require a matching SSF.
 
+## Crop and perspective
+
+Click **Rotate 90° clockwise** at the right end of the zoom bar to turn the current photo. The crop, aspect ratio and guides turn with it. Each click adds one undo step. Four clicks return to the starting orientation. Rotation is saved with the photo and applied to exports. The original RAW stays untouched.
+
+For **Crop** and **Perspective correction**, click the active icon again, choose **Done** or press Enter to return to the finished image. Each mouse release saves one edit for the current photo. Undo and redo work one drag at a time. Escape cancels a drag or leaves the tool if idle. Use the wheel to zoom and the middle mouse button to pan. Opening a tool from Publish returns to the last Adjust or Film tab.
+
+**Crop** shows the whole perspective-corrected image. Drag a corner or edge, or draw inside the initial full frame. Drag inside a smaller frame to move it. Shift-drag to replace it. Choose **free**, **1:1**, **3:2**, **4:3**, **8:5**, **16:9**, **64:25**, **2:3**, **3:4**, **5:8**, **9:16** or **25:64**. Locked ratios use whole pixel multiples where possible. The readout gives the dimensions before any export resize. **Reset crop** restores the starting frame and free aspect without removing guides.
+
+**Perspective correction** keeps the photo still as you draw a guide, move an endpoint or drag a whole line. The guide and magnifier follow your pointer. Release the mouse to apply the correction automatically. You can immediately place the next guide on the corrected photo. Press Escape during a drag to cancel it.
+
+**Clean preview** hides the guides and shows your final crop using the full rendering pipeline. Click it again to resume editing on the uncropped image. Right-click a guide and choose **Horizontal**, **Vertical** or **Delete**. There can be two guides of each orientation. **Reset guides** clears the correction and retains your crop.
+
+| Guides | Result |
+|---|---|
+| One horizontal (gold) | Level the horizon |
+| Two vertical (blue) | Correct vertical perspective |
+| Two horizontal | Correct horizontal perspective |
+| Two vertical and one horizontal | Correct vertical perspective and level the horizon |
+| Two vertical and two horizontal | Correct both perspective axes |
+
+A single vertical guide waits for its partner. Horizontal corrections still apply while it waits. If two guides of the same orientation coincide or converge inside the photograph, move them apart. Origin holds the previous correction during an invalid drag and shows the source if you release with invalid guides. It scales the rectified view to fill the frame without blank corners, then applies the crop.
+
+Preview, Compare, Publish and exported pixels share the selected framing. The overlay editing surface uses an SDR proof for HDR photos. Preview or finish the edit to see the HDR result. Copying a grade leaves each destination’s rotation, crop and guides intact.
+
 ## Linear DNG and framing
 
 The Linear DNG reader takes unpacked RGB directly, respects the row pitch, subtracts channel black and divides by each usable range. Origin uses the matching installed profile for supported camera RGB. For an unprofiled camera or a unit neutral it uses the embedded DNG ColorMatrix, any associated calibration and analog balance, and the recorded or sampled neutral. This is a single-matrix approximation. It cannot reproduce another converter’s proprietary rendering. Missing metadata, unsupported opcodes and unsupported layouts produce an error. A DNG may have lost the original sensor saturation flags. **J** marks clipping in the recorded file.
 
-Use the framing menu above the image. **Camera crop** prefers a valid original size in the DNG. When the original size fields are blank, Origin checks for a same-stem camera RAW in the same or parent directory, matching camera and timestamp where available. Verified fallback sizes are R5 Mark II 8192 × 5464, R6 Mark II 6000 × 4000, D3500 6000 × 4000, Stylus 1 and XZ-2 3968 × 2976, Z f 6048 × 4032 and Dynax 5D 3008 × 2000. Unknown or too-small inputs retain their DNG default. **Full DNG** preserves the entire visible RGB area. **3∶2** and **4∶3** fit the largest centered rectangle of that ratio. These options crop without stretching or upscaling and apply before orientation.
+New edits start with **Camera crop**. Origin honors the framing saved with older edits. Camera crop prefers a valid original size in the DNG. When the original size fields are blank, Origin checks for a same-stem camera RAW in the same or parent directory, matching camera and timestamp where available. Verified fallback sizes are R5 Mark II 8192 × 5464, R6 Mark II 6000 × 4000, D3500 6000 × 4000, Stylus 1 and XZ-2 3968 × 2976, Z f 6048 × 4032 and Dynax 5D 3008 × 2000. Unknown or too-small inputs retain their DNG default. For older sidecars and the command line, **Full DNG** preserves the entire visible RGB area. **3∶2** and **4∶3** fit the largest centered rectangle of that ratio. These options crop without stretching or upscaling and apply before orientation.
 
 An earlier DxO PhotoLab 9.2 export of DSC_5630 had a 6143 × 4000 canvas and zero original-size tags. Its matching NEF specifies 6000 × 4000. For that export, Camera crop trims 71 columns on the left and 72 on the right. A 6000 × 4000 export already matches the camera. Prior lens correction can still change the field of view. The recipe records the crop source and rectangle. All nine test exports yielded 6000 × 4000 by default. The unpacked RGB triples matched rawpy byte for byte.
 
@@ -63,7 +87,7 @@ Some DxO Stylus 1 exports lose 16 columns if LibRaw’s mosaic trim is also appl
 
 ## Saved edits
 
-Editing a source creates a neighboring file such as `DSC_5630.dng.origin.json`. The suffix includes the original extension to keep NEFs and DNGs separate. Origin saves changes after a short pause, before switching folders and when closing. Reopening the source restores the camera, light, exposure, recovery, CAT, scene controls, both sets of curves and Linear DNG framing. It checks the source filename, file size and modification time. Opening a photo leaves existing files untouched. If Origin cannot apply an older edit, the first new adjustment preserves that file as `.origin.json.bak` and saves the current edit at the usual path. Existing backups keep their names. Origin stops and warns if a file changes externally or a save fails.
+Editing a source creates a neighboring file such as `DSC_5630.dng.origin.json`. The suffix includes the original extension to keep NEFs and DNGs separate. Origin saves changes after a short pause, before switching folders and when closing. Reopening the source restores the camera, light, exposure, recovery, CAT, scene controls, both sets of curves, output color space, Linear DNG framing, rotation, crop rectangle, aspect ratio and perspective guides. It checks the source filename, file size and modification time. Opening a photo leaves existing files untouched. If Origin cannot apply an older edit, the first new adjustment preserves that file as `.origin.json.bak` and saves the current edit at the usual path. Existing backups keep their names. Origin stops and warns if a file changes externally or a save fails.
 
 When a matching SSF becomes available, Origin restores a validated matrix-based edit using the new profile’s default light. WB, EV, CAT, framing and other adjustments carry over. Color can change with the new transform. The status bar reports this change. Import leaves the old sidecar intact until you edit the photo again.
 
@@ -93,7 +117,9 @@ See [the Photoshop action inventory and Origin approximations](research/publish/
 
 ## Export
 
-Click **Export** for one photo. The button stays available during slider changes. Each export captures the current edit values even if a preview is still rendering. Command-click individual thumbnails or Shift-click a range to export a selection. Choose a folder for a batch. Origin captures each photo’s edits and crop and assigns filenames in filmstrip order. It adds `-origin` to each name and appends `-2`, `-3` and so on to avoid collisions.
+Click **Export** for one photo. The button stays available during slider changes. Each export captures the current edit values even if a preview is still rendering. Command-click individual thumbnails or Shift-click a range to export a selection. Choose a folder for a batch. When photos have different output spaces, **Use each photo’s saved color space** is checked by default for compatible formats. Uncheck it to choose one space for the batch. A batch override leaves the individual edits intact. For mixed SDR and HDR output, choose JPEG XL or AVIF.
+
+Origin captures each photo’s edits and crop and assigns filenames in filmstrip order. It adds `-origin` to each name and appends `-2`, `-3` and so on to avoid collisions.
 
 **Fit image** defaults to **Original size**. Choose **1920**, **2560** or **3840 px** to cap the long edge. Origin uses each photo’s crop and orientation, rounds the short edge to the nearest pixel and leaves smaller photos alone. For example, 6000 × 4000 becomes 2560 × 1707 and a portrait crop of 3000 × 4000 becomes 1920 × 2560. The setting applies to all image formats and is remembered after a successful export. Recipe JSON has no size option.
 
@@ -117,7 +143,7 @@ Origin remembers the last successful export folder and format, renderer, TIFF sc
 
 The exported scene includes camera white balance, recovery, Profile EV, the camera transform and all enabled scene edits, including post-conversion CAT, film and scene curves. It stops before OpenDRT, manual Display curves and Auto Curves. The [ACEScct transfer](https://docs.acescentral.com/encodings/acescct/) preserves small negative values and above-white highlights. Encoded values outside 0–1 are clipped when written. The accompanying JSON counts each affected pixel once in `outOfRangePixels`. TIFF tags describe the encoding, AP1 primaries and ACES white. This scene TIFF has no display ICC profile.
 
-The toolbar and Export share one saved display setting. Choosing **sRGB**, **Display P3** or **HDR PQ** updates the preview immediately, even if you later close the dialog. Linear DNG always uses XYZ D50. On macOS, Origin converts the display copy to the window's tagged Display P3 space. The operating system handles the monitor profile. The file, scopes, Auto Curves and clipping thresholds all use the selected output space. Compare at 100% in a color-managed viewer for a check without Fit resampling.
+**Out color space** is saved per photo. New photos and older edits without a saved space start in **sRGB**. Choosing **sRGB**, **Display P3** or **HDR PQ** in the toolbar or the single-photo Export dialog updates the preview and the edit immediately, even if you later close the dialog. Undo restores the previous space. Linear DNG always uses XYZ D50. On macOS, Origin converts the display copy to the window's tagged Display P3 space. The operating system handles the monitor profile. The file, scopes, Auto Curves and clipping thresholds all use the selected output space. Compare at 100% in a color-managed viewer for a check without Fit resampling.
 
 For display exports Origin applies the complete grade, OpenDRT, manual Display curves and Auto Curves, then tags the selected color space. The examples in `--gallery` support PNG and JSON only.
 
@@ -129,7 +155,7 @@ See [file layout, tests and codec setup](research/preview/export.md).
 
 ## HDR photographs
 
-Open a RAW file and select **Out color space → HDR PQ · 1000 nits**. In **Export**, choose **JPEG XL** or **AVIF** and check that **HDR PQ** is selected. Choosing a display TIFF, JPEG or PNG switches the preview to sRGB if it was HDR. The scene TIFF and Linear DNG keep their own processing paths. The rendered example gallery only supports SDR.
+Open a RAW file and select **Out color space → HDR PQ · 1000 nits**. In **Export**, choose **JPEG XL** or **AVIF** and check that **HDR PQ** is selected. In single-photo Export, choosing a display TIFF, JPEG or PNG switches an HDR photo to sRGB. The scene TIFF and Linear DNG keep their own processing paths. The rendered example gallery only supports SDR.
 
 OpenDRT 1.1.0 Standard renders a 1,000-nit Rec.2100 PQ master with P3-D65 colors in BT.2020. The 203-nit guide marks reference white. OpenDRT determines the actual exposure mapping. An ungraded linear AP1 neutral at 0.18 lands near 14.3 nits and 1.0 near 147.7 nits. Manual Display curves and Auto Curves operate in that order across 0–1,000 nits of PQ. The exporter encodes absolute ST 2084, where 1,000 nits maps to about 0.7518.
 
@@ -174,6 +200,8 @@ Open **Film** between **Adjust** and **Geometry**. The two chromatic adaptation 
 **Shaper** starts at 0.50. Double-click the Shaper slider to reset that control alone. Film colour always uses the full absolute print response F(Y) at the original scene luminance. In Stock default and Normalized, the slider blends the complete print luminance with scene luminance in stops. This includes the brightness change from the LUT. With neutral tuning, 0 keeps scene luminance and film colour, and 1 gives full normalized print contrast. Print absolute keeps its previous response. With stock settings, the deepest shadows fade toward D50 between Y = 2⁻⁷ and 2⁻⁹ while preserving their luminance.
 
 **Density** works in normalized mode, including all 68 stock defaults. +1 EV doubles luminance after the LUT and before output trims. −1 EV halves it. Print absolute disables Density and Tone scale and keeps their values for the next switch back.
+
+**Saturated lights in 0.22.4.** Intense blue lights could turn black with Film enabled. After the pre-simulation curve, Origin now gently limits negative channels in the copy sent to Film. Positive channels keep their original values, including highlights above white. Existing film edits can change where the camera or grade produced negative channels. The working image, Film off and Linear DNG are unchanged. No slider adjustment or film library update is needed.
 
 **Existing edits in 0.14.0.** Normalized film grades can look different at the same saved strength. The previous rendering applied the LUT’s entire brightness effect even with Shaper set to zero. For a direct comparison see the [Vyborg study](build/research/shaper-vyborg/index.html) on the development Mac.
 

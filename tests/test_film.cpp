@@ -1,4 +1,5 @@
 #include "film.h"
+#include "film_kernel.h"
 #include "raw.h"
 #include "edits.h"
 #include <QCoreApplication>
@@ -58,12 +59,53 @@ static void checkLookSettings(const Catalog &catalog) {
     check(render(2,1.)>render(2,0.) && render(2,0.)>render(2,-1.),"Normalized density direction");
 }
 
+// Signed camera values for saturated blue lights, including both sides
+// of zero D50 Y. The brightest channel can exceed the scene white.
+static constexpr Vec blues[]={
+    {-.069,-.451,4.46},{-.107,-.517,3.51},{-.005,-.066,.62},
+    {-.023,-.023,.394},{0,-.06523,1},{0,-.06521,1}
+};
+
+// D50 Y, the second row of the AP1-to-film matrix.
+static double luma(Vec v) {return .2845279994850491*v.x+.6716655209017762*v.y+.04380647961317462*v.z;}
+
+static void checkFilmInput() {
+    for(auto v:{Vec{},Vec{-.1,0,-.2},Vec{-1,-2,-3}}) {
+        const auto black=filmInputAP1(v);
+        check(black.x==0 && black.y==0 && black.z==0,"Lifted black");
+    }
+    for(int axis=0;axis<3;++axis) {
+        double last=-1;
+        for(int i=-1000;i<=1000;++i) {
+            const double x=i*.001;
+            Vec v{x,x,x};
+            v[axis]=1;
+            const auto mapped=filmInputAP1(v),bright=filmInputAP1(v*8);
+            check(luma(mapped)>.04 && mapped[(axis+1)%3]>last,"Film input reversed or too dark");
+            for(int c=0;c<3;++c) {
+                if(v[c]>=0)check(mapped[c]==v[c],"Changed nonnegative AP1 channel");
+                check(bright[c]==8*mapped[c],"Film input depends on exposure");
+            }
+            last=mapped[(axis+1)%3];
+        }
+    }
+}
+
 // A change in presentation must leave the color lookup fixed on a given
 // input. Check shadow chromaticity, residual luminance and the zero endpoint.
 static void checkPresentation(Edit grade) {
     grade.film.enabled=true;
     grade.film.mode=0;
     check(grade.film.normalizedTone(),"Shipped print should enable Density");
+    const FilmPass stock{FilmKey(grade)};
+    // These samples stay below 2.5x in the stock catalog. Allow two stops
+    // to catch spikes when a print divides by a near-zero luminance.
+    for(auto v:blues) {
+        const auto print=stock.apply(v);
+        check(luma(print)>0 && print.z>std::max(print.x,print.y) && print.z<4*v.z,
+              "Saturated blue light lost or amplified excessively");
+    }
+    check(stock.renderer.shaperMapping().anchor==.18f,"Normalized anchor must remain 18% grey");
     const Vec dark{.012,.018,.035};
     auto render=[&](double strength,double density) {
         grade.values["shaperStrength"]=strength;
@@ -71,15 +113,11 @@ static void checkPresentation(Edit grade) {
         return FilmPass(FilmKey(grade)).apply(dark);
     };
     const Vec zero=render(0,0),normal=render(.35,0),full=render(1,0),bright=render(.35,1);
-    // The complete normalized print luminance, including the LUT correction,
-    // must blend in stops. D50 Y is the second row of the film input matrix.
-    auto luma=[](Vec v){return .2845279994850491*v.x+.6716655209017762*v.y+.04380647961317462*v.z;};
+    // The complete normalized print luminance, including the LUT correction, must blend in stops.
     check(std::abs(luma(zero)-luma(dark))<1e-7,"Zero strength altered scene Y");
     check(std::abs(luma(normal)-std::pow(luma(dark),.65)*std::pow(luma(full),.35))<1e-7,
           "Partial strength retained full LUT luminance");
     check(normal.y>0 && std::abs(zero.y-full.y)>1e-6,"Flat print response");
-    const FilmPass stock{FilmKey(grade)};
-    check(stock.renderer.shaperMapping().anchor==.18f,"Normalized anchor must remain 18% grey");
     grade.values["printGamma"]=.3;
     grade.values["printShadows"]=.4;
     const Vec tuned=render(.35,0);
@@ -112,6 +150,7 @@ static void checkLooks(const Catalog &catalog) {
         chart.emplace_back(Vec{y*(.83+.63*std::sin(.021*i)),y,y*(.91+.96*std::cos(.057*i))});
     }
     chart.emplace_back();
+    for(auto v:blues)chart.emplace_back(v);
     int count=0,accelerated=0;
     double peak=0,mean=0;
     for(auto &stock:catalog.stocks)for(auto &paper:catalog.papers) {
@@ -166,6 +205,6 @@ static void checkLooks(const Catalog &catalog) {
 
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    try {Catalog c;checkLookSettings(c);checkLooks(c);}
+    try {Catalog c;checkFilmInput();checkLookSettings(c);checkLooks(c);}
     catch(const std::exception &e) {std::fprintf(stderr,"%s\n",e.what());return 1;}
 }

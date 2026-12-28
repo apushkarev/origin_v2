@@ -1,6 +1,7 @@
 // Compiled after Trichromate's linear XYZ kernel and Origin's shared spline.
 #ifndef __METAL_VERSION__
 #pragma once
+#include <algorithm>
 namespace origin {
 #endif
 struct FilmParams {
@@ -10,6 +11,24 @@ struct FilmParams {
     float toFilm[9],toAP1[9];
     int first[4],count[4],gridSize,size;
 };
+
+// The print normalizes XYZ by Y and gives zero gain to nonpositive Y.
+// Roll off only negative AP1 channels, with unit slope at zero. Limiting
+// undershoot to 1/256 of the peak keeps D50 Y above 4% of that peak even
+// for pure blue (.04380648 - (1 - .04380648)/256). No exposure ceiling.
+template<typename RGB>
+inline RGB filmInputAP1(RGB v) {
+#ifndef __METAL_VERSION__
+    using std::max;
+#endif
+    const auto peak=max(v.x,max(v.y,v.z));
+    if(peak<=0)return RGB{0,0,0};
+    const auto limit=peak*(1.f/256.f);
+    for(int c=0;c<3;++c)
+        if(v[c]<0)v[c]=limit*(v[c]/(limit-v[c]));
+    return v;
+}
+
 #ifndef __METAL_VERSION__
 } // namespace origin
 #else
@@ -33,7 +52,7 @@ kernel void simulateFilm(constant const FilmParams &p [[buffer(0)]],
         v[c]*=exp2((y-x)*12.f);
     }
     const FilmPixel film{p.tables,p.controls,grid,p.gridSize,1.f,p.mapping};
-    float3 xyz=transformFilm(p.toFilm,v);
+    const float3 xyz=transformFilm(p.toFilm,filmInputAP1(v));
     dest[i]=packed_float3(transformFilm(p.toAP1,film.linearXYZ(xyz)));
 }
 #endif

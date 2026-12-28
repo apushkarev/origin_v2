@@ -9,6 +9,7 @@ public:
     void setEdit(const Edit &edit);
     void source(const Edit &defaults,bool raw);
     void setPicking(bool active);
+    void leavePublish() {editTab->click();}
     int publishEdge() const;
     void setPublishEdge(int edge);
     void setPublishDimensions(QSize size);
@@ -33,6 +34,7 @@ private:
     Frame frame;
     QVBoxLayout *stack;
     QComboBox *stock,*paper,*filmMode;
+    QAbstractButton *editTab;
     QPushButton *filmOn;
     QWidget *filmControls;
     Segments *beforeChannel;

@@ -114,7 +114,7 @@ QSlider *ExportDialog::slider(QString name,int low,int high,int value,int scale)
     return s;
 }
 
-ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const ExportOptions &o)
+ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const ExportOptions &o,bool mixedSpaces)
     :QDialog(parent),displaySpace(space),tiffAces(o.tiffAces) {
     setObjectName("exportDialog");
     setAttribute(Qt::WA_DeleteOnClose);
@@ -152,7 +152,11 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     color=new Segments("exportColor",{"sRGB","Display P3","AP1 / ACEScct","HDR PQ"},space==hdr::Target?3:space);
     color->option(3)->setToolTip("Rec.2100 PQ · P3-D65 limited · 1,000 nits · 203-nit white guide");
     color->option(2)->setToolTip("16-bit scene TIFF including film and scene edits, before OpenDRT and display curves.");
-    auto *colorLine=line("Color space",color);
+    perPhoto=new QCheckBox("Use each photo’s saved color space");
+    perPhoto->setObjectName("exportPerPhoto");
+    perPhoto->setChecked(mixedSpaces);
+    v->addWidget(perPhoto);
+    auto *colorLine=line(count>1?"Batch space":"Color space",color);
     auto *xyzLine=line("Color space",new QLabel("XYZ D50  ·  16-bit linear"));
     fit=combo("exportFit",{});
     fit->addItem("Original size",0);
@@ -222,11 +226,17 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         avifSampleLine->setVisible(avif);
         color->option(2)->setVisible(tiff);
         color->select(tiff && tiffAces?2:displaySpace==hdr::Target?3:displaySpace);
-        colorLine->setVisible(f!=FileFormat::Dng && f!=FileFormat::Recipe);
+        const bool display=f!=FileFormat::Dng && f!=FileFormat::Recipe;
+        const bool compatible=space!=hdr::Target || jxl || avif;
+        const bool offerPerPhoto=mixedSpaces && display && compatible;
+        usePhotoSpaces=offerPerPhoto && perPhoto->isChecked();
+        perPhoto->setVisible(offerPerPhoto);
+        colorLine->setVisible(display && !usePhotoSpaces);
         xyzLine->setVisible(f==FileFormat::Dng);
         fitLine->setVisible(f!=FileFormat::Recipe);
-        depthLine->setVisible(tiff && !tiffAces);
-        acesDepth->setVisible(tiff && tiffAces);
+        const bool scene=tiff && tiffAces && !usePhotoSpaces;
+        depthLine->setVisible(tiff && !scene);
+        acesDepth->setVisible(scene);
         zipLine->setVisible(tiff);
         quality->parentWidget()->parentWidget()->setVisible(jpeg);
         samplingLine->setVisible(jpeg);progressiveLine->setVisible(jpeg);
@@ -246,15 +256,23 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         if(index!=2)selectSpace(index==3?hdr::Target:index);
         updateForm();
     });
+    connect(perPhoto,&QCheckBox::toggled,this,updateForm);
     connect(format,&QComboBox::currentIndexChanged,this,updateForm);
     connect(mode,&Segments::selected,this,updateForm);
     updateForm();
 }
 
+std::optional<int> ExportDialog::exportSpace() const {
+    const auto type=FileFormat(format->currentData().toInt());
+    if(usePhotoSpaces || type==FileFormat::Recipe || type==FileFormat::Dng ||
+       (type==FileFormat::Tiff && tiffAces))return std::nullopt;
+    return displaySpace;
+}
+
 ExportOptions ExportDialog::options() const {
     ExportOptions o;
     o.format=FileFormat(format->currentData().toInt());
-    o.tiffAces=tiffAces;
+    o.tiffAces=tiffAces && !(o.format==FileFormat::Tiff && usePhotoSpaces);
     o.gpu=processor->index()==0;
     o.longEdge=fit->currentData().toInt();
     o.tiffBits=depth->index()==1?16:8;o.zip=compression->index()==1;

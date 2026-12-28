@@ -1,5 +1,6 @@
 #pragma once
 
+#include "geometry.h"
 #include "localtone.h"
 #include "autocurve.h"
 #include <QImage>
@@ -41,7 +42,11 @@ struct FilmSettings {
 };
 inline const QStringList filmSections{"preCat","preCurve","printCurve","lookPreset","trims"};
 inline const QStringList switchableSections=gradingSections+filmSections+QStringList{"publish"};
+// Stable names in edit sidecars, in output selector order.
+inline const QStringList outputSpaces{"sRGB","Display P3","HDR PQ"};
 struct Edit {
+    int outputSpace=0;
+    Geometry geometry;
     FilmSettings film;
     QMap<QString, double> values;
     QString camera = "Nikon Z f", lamp = "Sun-50", wb = "As shot", recovery = "Conservative";
