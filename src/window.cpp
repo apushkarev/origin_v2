@@ -291,7 +291,7 @@ Window::Window(bool gallery) {
     auto *title=new QLabel("Drop RAW photos or a folder here");
     title->setObjectName("brand");
     start->addWidget(title,0,Qt::AlignCenter);
-    auto *types=new QLabel("CR3   ·   ORF   ·   NEF   ·   DNG   ·   Linear DNG");
+    auto *types=new QLabel(RawPhoto::formatList());
     types->setObjectName("inputTypes");
     start->addWidget(types,0,Qt::AlignCenter);
     start->addSpacing(4);
@@ -1363,7 +1363,7 @@ void Window::loadDirectory(const QString &path,bool silent) {
     if(path.isEmpty())return;
     const auto files=folderPhotos(path);
     if(files.isEmpty()) {
-        if(!silent)QMessageBox::information(this,"Open","This folder contains no CR3, ORF, NEF or DNG files.");
+        if(!silent)QMessageBox::information(this,"Open","This folder contains no supported RAW files.");
         return;
     }
     importPhotos(files,true,silent);
@@ -1381,7 +1381,7 @@ void Window::openFiles(const QStringList &paths) {
             else if(RawPhoto::accepts(path))batch<<QFileInfo(path).absoluteFilePath();
         }
         batch.removeDuplicates();
-        if(batch.isEmpty())notifyUser("No CR3, ORF, NEF or DNG files in this selection.",5500);
+        if(batch.isEmpty())notifyUser("No supported RAW files in this selection.",5500);
         else importPhotos(batch,true);
         return;
     }
@@ -1396,7 +1396,7 @@ void Window::openFiles(const QStringList &paths) {
         if(!known.contains(absolute)) {fresh<<absolute;known.insert(absolute);}
     }
     if(first.isEmpty()) {
-        notifyUser("Open RAW photographs in CR3, ORF, NEF or DNG format.",5500);
+        notifyUser("Open a supported RAW photograph or Linear DNG.",5500);
         return;
     }
     if(!fresh.isEmpty())importPhotos(fresh,false);

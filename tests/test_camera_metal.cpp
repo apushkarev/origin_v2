@@ -165,6 +165,8 @@ int main(int argc,char **argv) {
         double fraction=0;
         input.pixels[1].r=std::numeric_limits<float>::infinity();
         if(cameraToLinear(input,{},one,identity,fraction).buffer)fail("Published invalid AP1");
-        for(auto key:{"canon-eos-r5-mark-ii","canon-eos-r6-mark-ii","leica-m9","nikon-d3500","nikon-z-f","olympus-stylus-1","olympus-xz-2"})verify(key);
+        const auto cameras=Profile::installedNames(dataRoot());
+        if(cameras.isEmpty())fail("Missing camera library");
+        for(const auto &name:cameras)verify(measurementKey(name));
     } catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.23.2 LANGUAGES CXX)
+project(Origin VERSION 0.24.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,7 +46,7 @@ else()
 endif()
 file(GLOB samples CONFIGURE_DEPENDS assets/previews/*.jpg)
 file(GLOB_RECURSE notices CONFIGURE_DEPENDS licenses/*)
-qt_add_resources(origin_ui notices PREFIX "/" BASE . FILES ${notices})
+qt_add_resources(origin_ui notices PREFIX "/" BASE . FILES LICENSE ${notices})
 qt_add_resources(origin_ui studio PREFIX "/" BASE assets
     FILES assets/Origin.png assets/lights.json assets/surfaces.f64 assets/surfaces.json assets/settings.json assets/photos.json
           assets/icons.png assets/icons.json assets/style.qss ${samples})

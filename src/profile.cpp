@@ -276,12 +276,32 @@ QString measurementKey(QString name) {
     if(key.endsWith('-'))key.chop(1);
     return key;
 }
+static QJsonObject cameraEntries(const QString &root) {
+    const auto index=QJsonDocument::fromJson(readBytes(root+"/index.json",1024*1024)).object();
+    check(index["schema"]=="ssf-works.measurements/1" && index["cameras"].isObject(),
+          "Install a measurement library from SSF Works.");
+    return index["cameras"].toObject();
+}
+QStringList Profile::installedNames(const QString &root) {
+    // Use the same validation as a RAW open, without solving any transforms.
+    // A damaged entry should only block opening that particular camera.
+    const auto folder=root+"/cameras";
+    QStringList names;
+    QJsonObject entries;
+    try {entries=cameraEntries(folder);}
+    catch(const std::runtime_error &){return names;}
+    for(auto i=entries.constBegin();i!=entries.constEnd();++i) {
+        try {names<<fromEntry(folder,i.key(),i.value().toObject()).camera;}
+        catch(const std::runtime_error &){continue;}
+    }
+    return names;
+}
 Profile Profile::read(const QString &root,const QString &cameraKey) {
+    return fromEntry(root,cameraKey,cameraEntries(root)[cameraKey].toObject());
+}
+Profile Profile::fromEntry(const QString &root,const QString &cameraKey,const QJsonObject &entry) {
     check(!cameraKey.isEmpty() && cameraKey.size()<=80 && measurementKey(cameraKey)==cameraKey,
           "Invalid camera identifier");
-    const auto index=QJsonDocument::fromJson(readBytes(root+"/index.json",1024*1024)).object();
-    check(index["schema"]=="ssf-works.measurements/1","Install a measurement library from SSF Works.");
-    const auto entry=index["cameras"].toObject()[cameraKey].toObject();
     check(!entry.isEmpty(),"No installed measurements for "+cameraKey);
     Profile p;
     p.revision=entry["revision"].toString();

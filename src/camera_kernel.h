@@ -16,6 +16,8 @@ struct CameraUniforms {
     float multiplier[3],tint[9];
     float linear[9],toLms[9],fromLms[9];
     float low[3],high[3],span[3],coefficients[3][19];
+    float lowTail[3],highTail[3];
+    float balance[9],balanceLow[9],coefficientsLow[3][19];
     float opponent[9],inverseOpponent[9];
 };
 #ifndef __METAL_VERSION__
@@ -94,7 +96,55 @@ inline float3 lookup(device const packed_float3 *table,float3 q,float3 low,float
     return fma(span,clamp(offset,-base,1.f-base),fma(span,base,low));
 }
 
-inline float3 profileLinear(float3 x,device const packed_float3 *table,
+// A one-cell transition to the signed linear transform can magnify rounding
+// in nearly cancelling NN-B terms. Only re-evaluate pixels in that band.
+// The two components hold the rounded value and its low-order remainder.
+inline float2 pairAdd(float2 a,float2 b) {
+    float s=a.x+b.x,t=s-a.x;
+    return float2(s,(a.x-(s-t))+(b.x-t)+a.y+b.y);
+}
+inline float2 pairMul(float2 a,float2 b) {
+    float p=a.x*b.x;
+    return float2(p,fma(a.x,b.x,-p)+a.x*b.y+a.y*b.x);
+}
+inline float2 pairDiv(float2 a,float2 b) {
+    float q=a.x/b.x;
+    return float2(q,(fma(-q,b.x,a.x)+a.y-q*b.y)/b.x);
+}
+inline float3 edgeFit(float3 sensor,constant const CameraUniforms &p) {
+    float2 v[3];
+    int top=0;
+    for(int i=0;i<3;i++) {
+        float2 x=0.f;
+        for(int j=0;j<3;j++) {
+            int k=3*i+j;
+            x=pairAdd(x,pairMul(float2(p.balance[k],p.balanceLow[k]),float2(sensor[j],0.f)));
+        }
+        v[i]=x;
+        if(x.x>v[top].x)top=i;
+    }
+    if(v[top].x+v[top].y>1.05f) {
+        // Normalize to 1.05 = 21/20 without rounding the constant first.
+        float2 inverse=pairDiv(float2(21.f,0.f),pairMul(float2(20.f,0.f),v[top]));
+        for(int i=0;i<3;i++)v[i]=pairMul(v[i],inverse);
+    }
+    float2 r=v[0],g=v[1],b=v[2],rg=pairAdd(r,-g),rb=pairAdd(r,-b),gb=pairAdd(g,-b);
+    float2 rr=pairMul(r,r),gg=pairMul(g,g),bb=pairMul(b,b);
+    const float2 basis[19]={r,g,b,pairMul(r,rg),pairMul(r,rb),pairMul(g,gb),pairMul(g,-rg),pairMul(b,-rb),
+        pairMul(rr,rg),pairMul(rr,rb),pairMul(gg,-rg),pairMul(gg,gb),pairMul(bb,-rb),pairMul(bb,-gb),
+        pairMul(pairMul(r,g),rb),pairMul(pairMul(r,b),rg),pairMul(pairMul(g,b),-rg),
+        float2(log((r.x+.005f)/(g.x+.005f)),0.f),float2(log((r.x+.005f)/(b.x+.005f)),0.f)};
+    float3 nn;
+    for(int i=0;i<3;i++) {
+        float2 sum=0.f;
+        for(int k=0;k<19;k++)
+            sum=pairAdd(sum,pairMul(float2(p.coefficients[i][k],p.coefficientsLow[i][k]),basis[k]));
+        nn[i]=sum.x+sum.y;
+    }
+    return nn;
+}
+
+inline float3 profileLinear(float3 sensor,float3 x,device const packed_float3 *table,
                         constant const CameraUniforms &p,device const CameraTransfer &lut,thread bool &extended) {
     float gain=max(1.f,max(x.r,max(x.g,x.b))/1.05f);
     float3 v=max(x/gain,0.f),linear=apply3(p.linear,x);
@@ -113,11 +163,20 @@ inline float3 profileLinear(float3 x,device const packed_float3 *table,
     float3 low=triple(p.low),span=triple(p.span);
     float3 jab=encodeJz(max(nn,1.f/84.97f),p,lut);
     if(!all(isfinite(jab)))return float3(NAN);
-    float3 q=saturate((jab-low)/span);
     // Measure distance from either bound directly to avoid cancellation
     // in the uppermost cell. Test support before the cubic ramp rounds to 1.
     float3 edge=min(jab-low,triple(p.high)-jab)/span;
     float distance=min(edge.x,min(edge.y,edge.z));
+    constexpr float guard=.0001f;
+    if(distance>=-guard && distance<=1.f/32+guard) {
+        nn=edgeFit(sensor,p);
+        jab=encodeJz(max(nn,1.f/84.97f),p,lut);
+        // Subtract the nearest floats first, then restore the tail of each
+        // bound. A rounded upper bound can move the extension mask by one ULP.
+        edge=min((jab-low)-triple(p.lowTail),(triple(p.high)-jab)+triple(p.highTail))/span;
+        distance=min(edge.x,min(edge.y,edge.z));
+    }
+    float3 q=saturate((jab-low)/span);
     w*=smoothstep(0.f,1.f/32,distance);
     extended=gain>1.f || lo<.002f || hi<.020f || hi-lo<.002f || distance<1.f/32;
     if(w==0.f)return linear;
@@ -135,7 +194,7 @@ kernel void cameraPass(device const packed_float3 *sensor [[buffer(0)]],
     if(i>=uint(p.count))return;
     float3 value=apply3(p.tint,float3(sensor[i])*triple(p.multiplier));
     bool extended=false;
-    if(p.profiled)value=profileLinear(value,table,p,lut,extended);
+    if(p.profiled)value=profileLinear(float3(sensor[i]),value,table,p,lut,extended);
     if(!all(isfinite(value)))atomic_store_explicit(stats+1,1u,memory_order_relaxed);
     if(extended && i>=uint(p.first) && i<uint(p.end))atomic_fetch_add_explicit(stats,1u,memory_order_relaxed);
     ap1[i]=packed_float3(value);

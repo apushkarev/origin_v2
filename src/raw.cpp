@@ -17,7 +17,7 @@
 
 namespace origin {
 namespace {
-const QStringList extensions={"orf","nef","cr3","dng"};
+const QStringList extensions={"arw","cr2","cr3","dng","nef","orf","raf","rw2"};
 bool olympus(const libraw_iparams_t &id) {
     const auto make=QString::fromLatin1(id.make).simplified().toUpper();
     return make.startsWith("OLYMPUS") || make.startsWith("OM DIGITAL SOLUTIONS") || make=="OM SYSTEM";
@@ -29,14 +29,22 @@ QString cameraKey(const libraw_iparams_t &id) {
         // CR3 and converted DNGs can carry the EXIF or LibRaw spelling.
         auto name=model;
         if(name.startsWith("CANON "))name.remove(0,6);
-        if(name=="EOS R5M2" || name=="EOS R5 MARK II")return "canon-eos-r5-mark-ii";
-        if(name=="EOS R6M2" || name=="EOS R6 MARK II")return "canon-eos-r6-mark-ii";
+        // Regional names can survive in a DNG even without the Canon maker notes.
+        if(name=="EOS R5M2")return "canon-eos-r5-mark-ii";
+        if(name=="EOS R6M2")return "canon-eos-r6-mark-ii";
+        if(name=="EOS DIGITAL REBEL XTI" || name=="EOS KISS DIGITAL X" || name=="EOS 400D")
+            return "canon-digital-rebel-xti";
+        if(name=="EOS REBEL SL1" || name=="EOS KISS X7")return "canon-eos-100d";
+        if(name=="EOS REBEL SL2" || name=="EOS KISS X9")return "canon-eos-200d";
+        if(name=="EOS REBEL SL3" || name=="EOS KISS X10" || name=="EOS 250D")
+            return "canon-eos-200d-ii";
+        if(name=="EOS REBEL T3I" || name=="EOS KISS X5")return "canon-eos-600d";
     }
     if(brand.startsWith("NIKON")) {
         auto name=model;
         if(name.startsWith("NIKON "))name.remove(0,6);
-        if(name=="D3400" || name=="D3500" || name=="D5600")return "nikon-"+name.toLower();
-        if(name=="Z F")return "nikon-z-f";
+        if(name=="Z F" || name=="ZF")return "nikon-z-f";
+        if(brand=="NIKON CORPORATION" && !name.isEmpty())return measurementKey("Nikon "+name);
     }
     if(olympus(id)) {
         // ORF, Adobe and DxO can use different strings for the same camera.
@@ -48,13 +56,24 @@ QString cameraKey(const libraw_iparams_t &id) {
     }
     if(brand.startsWith("LEICA") && (model=="M9" || model=="LEICA M9" ||
        model=="M9 DIGITAL CAMERA" || model=="LEICA M9 DIGITAL CAMERA"))return "leica-m9";
+    // LibRaw may append "-FFF" to these Hasselblad model names. Use the
+    // original tag, which can also carry DJI as the camera make.
+    if((brand=="DJI" || brand=="HASSELBLAD") && (model=="L1D-20C" || model=="L2D-20C"))
+        return measurementKey("Hasselblad "+model);
+    if((brand=="INSTA360" || brand.startsWith("ARASHI VISION")) &&
+       (model=="X5" || model=="INSTA360 X5"))return "arashi-vision-insta360-x5";
     // Additional measurements can use the normalized LibRaw make and model.
     auto make=QString::fromUtf8(id.normalized_make).simplified();
     auto name=QString::fromUtf8(id.normalized_model).simplified();
     if(make.isEmpty())make=brand;
     if(name.isEmpty())name=model;
     if(make.isEmpty() || name.isEmpty())return {};
-    return measurementKey(name.startsWith(make+" ",Qt::CaseInsensitive)?name:make+" "+name);
+    auto key=measurementKey(name.startsWith(make+" ",Qt::CaseInsensitive)?name:make+" "+name);
+    if(key=="canon-eos-400d")return "canon-digital-rebel-xti";
+    if(key=="canon-eos-250d")return "canon-eos-200d-ii";
+    if(key=="fujifilm-gfx100")return "fujifilm-gfx-100";
+    if(key=="panasonic-dc-gx7mk3")return "panasonic-dc-gx9";
+    return key;
 }
 bool linearDng(const libraw_iparams_t &id) {
     return id.dng_version && id.filters==0 && id.colors==3;
@@ -233,11 +252,14 @@ Matrix fallbackMatrix(const libraw_data_t &d) {
 void checkHeader(const libraw_data_t &d,const QString &key) {
     const auto &id=d.idata;
     const auto &s=d.sizes;
+    if(id.filters==9)fail("X-Trans mosaics require a demosaiced camera RGB Linear DNG.");
     if(!linearDng(id) && ((key.isEmpty() && !olympus(id)) || id.filters<=1000 || id.colors!=3)) {
         const auto name=QString::fromLatin1(id.make).trimmed()+" "+QString::fromLatin1(id.model).simplified();
         fail("Expected a supported Bayer camera or a three-channel Linear DNG. Detected "+name+".");
     }
-    if(s.width<16 || s.height<16 || quint64(s.raw_width)*s.raw_height>80000000 ||
+    // A full GFX 100 Bayer frame is just over 102 MP before cropping.
+    const quint64 maxPixels=key=="fujifilm-gfx-100"?110000000:80000000;
+    if(s.width<16 || s.height<16 || quint64(s.raw_width)*s.raw_height>maxPixels ||
        s.width+s.left_margin>s.raw_width || s.height+s.top_margin>s.raw_height)
         fail("Invalid or oversized RAW image.");
     if(s.flip!=0 && s.flip!=3 && s.flip!=5 && s.flip!=6)fail("Unsupported camera orientation.");
@@ -274,6 +296,9 @@ bool RawPhoto::accepts(const QString &path) {
     return extensions.contains(QFileInfo(path).suffix().toLower());
 }
 
+QString RawPhoto::formatList() {
+    return extensions.join("  ·  ").toUpper()+"  ·  Linear DNG";
+}
 QString RawPhoto::fileFilter() {
     QStringList patterns;
     for(const auto &ext:extensions)patterns<<"*."+ext<<"*."+ext.toUpper();
@@ -436,7 +461,7 @@ namespace {
 enum class DecodeFor { Photo, Filmstrip };
 
 std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Framing framing,DecodeFor purpose) {
-    if(!RawPhoto::accepts(file))fail("Open a CR3, ORF, NEF or DNG file.");
+    if(!RawPhoto::accepts(file))fail("Open a supported RAW photograph or Linear DNG.");
     auto result=std::make_shared<RawPhoto>();
     auto &r=*result;
     QFile src(file);
@@ -464,7 +489,7 @@ std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Fram
     // still needs the exact input hash, and a matched capture needs both hashes.
     const bool referenceCamera=key=="nikon-d3500";
     if(purpose==DecodeFor::Photo || referenceCamera)r.digest=sha256(bytes);
-    r.format=r.linear?"Linear DNG":id.dng_version?"DNG":brand=="CANON"?"CR3":olympus(id)?"ORF":"NEF";
+    r.format=r.linear?"Linear DNG":id.dng_version?"DNG":QFileInfo(file).suffix().toUpper();
     check(decoder.unpack()); // Unpack and linearize. Never run LibRaw's integer WB or RGB processing.
     const auto &color=d.color;
     if((!r.linear && !d.rawdata.raw_image) || s.raw_pitch<s.raw_width*2 || s.raw_pitch%2 || decoder.error_count())

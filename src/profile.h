@@ -55,6 +55,7 @@ struct Profile {
     QString testSource; // Donor camera for a temporary test profile, otherwise empty.
     QMap<QString,Illuminant> lights;
     static QString cameraName(const QString &key);
+    static QStringList installedNames(const QString &root);
     static Profile read(const QString &cameraRoot,const QString &key="nikon-d3500");
     static Profile installed(const QString &root,const QString &key="nikon-d3500");
     QString defaultLight() const;
@@ -62,6 +63,7 @@ struct Profile {
     Vec whiteBalance(const QString &id) const;
     std::shared_ptr<const Anchor> resolve(const QString &id) const;
 private:
+    static Profile fromEntry(const QString &root,const QString &cameraKey,const QJsonObject &entry);
     std::shared_ptr<CameraFit> fit;
 };
 QString measurementKey(QString name);

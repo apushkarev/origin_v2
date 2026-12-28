@@ -1,6 +1,6 @@
 # Publish · Web sharpening inventory
 
-**Goal** — bring out fine texture while keeping changes to strong edges and halos small. Origin 0.20.0 implements [Publish](../../README.md#publish) using this action inventory.
+**Goal** — bring out fine texture while keeping changes to strong edges and halos small. Origin 0.20.0 implements [Publish](../../MANUAL.md#publish) using this action inventory.
 
 ## Radii in the recorded actions
 

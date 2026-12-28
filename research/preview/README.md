@@ -50,7 +50,7 @@ These times isolate mask gains. They cannot predict whole-app speedups. Amount a
 
 ## Repeat the measurement
 
-Use the [Release build instructions](../../README.md) with testing enabled on macOS and the D3500 profile installed. The target is excluded from the normal app build. It reads one local photo and prints the measurements without writing edits.
+Use the [Release build instructions](../../BUILD.md#build-on-macos) with testing enabled on macOS and the D3500 profile installed. The target is excluded from the normal app build. It reads one local photo and prints the measurements without writing edits.
 
 ```sh
 cmake --build build/dev --target preview_study --parallel 6

@@ -64,7 +64,7 @@ PNG and TIFF rendering keep the CPU reference. If a Metal stage fails, the rende
 
 ## Reproduction and diagnostics
 
-From the [project's configured Release build](../../README.md), use the [renderer benchmark](renderer.cpp). Set `photo` to the D3500 NEF. Extra paths after the first file run additional image comparisons.
+From the [project's configured Release build](../../BUILD.md#build-on-macos), use the [renderer benchmark](renderer.cpp). Set `photo` to the D3500 NEF. Extra paths after the first file run additional image comparisons.
 
 ```sh
 cmake --build build/dev --target preview_bench --parallel 6

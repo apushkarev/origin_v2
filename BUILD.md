@@ -1,0 +1,142 @@
+# Build and verify Origin v2
+
+[Overview](README.md) · [User manual](MANUAL.md) · [Implementation plan](PLAN.md) · [Interface reference](mockup.html) · [Task log and glossary](agent_tasks.md)
+
+[Build](#build-on-macos) · [Verify](#verification) · [Camera import](#import-raw-to-aces-camera-measurements) · [Profiling](#on-demand-camera-profiling) · [CLI](#command-line-and-verification) · [Licenses](#dependencies-and-licenses)
+
+## Build on macOS
+
+Run commands from the Origin project root. This is a native C++20 and Qt 6 Widgets app. The macOS build uses Accelerate for profiles and Metal for rendering.
+
+1. Install CMake 3.22 or newer, a C++20 compiler with Objective-C++ support and Qt 6.6 or newer with Widgets, Concurrent and Test. The local build uses Qt 6.11.1.
+2. Provide the adjacent `../LibRaw` source checkout or set `LIBRAW_SOURCE_DIR`. The local checkout is LibRaw 0.22 at `a4a4a0a2fa29b5f5fd19c9fbb0e198b8e77b0d5a`. [LibRaw.cmake](cmake/LibRaw.cmake) reads its source list without modifying the checkout. With no source tree it looks up `libraw_r >= 0.22` through pkg-config.
+3. Provide `../trichromate_dev_v2` with its OFX source, baked film assets and Python environment. Set `TRICHROMATE_ROOT` and `TRICHROMATE_PYTHON` to override the paths. [Trichromate.cmake](cmake/Trichromate.cmake) compiles the shared renderer and packages the Oklab looks. The resulting app runs without Python or an installed OFX plugin.
+4. Provide libjpeg-turbo with the TurboJPEG 3.1 ICC API and zlib. For optional JPEG XL and AVIF, install the encoders via pkg-config or follow the [codec build notes](research/preview/export.md#build). The supplied scripts `bash cmake/build-jxl.sh` and `bash cmake/build-avif.sh` populate `build/codecs` and `build/avif` on a fresh checkout. Run them before configuring. The AVIF script verifies libavif 1.4.0 and libaom 3.13.1.
+
+The camera measurements, illuminants and profiling targets are checked in. A normal build needs neither the RAW-to-ACES checkout nor SSF Works. Set `qt` below to your Qt installation.
+
+```sh
+qt="$PWD/../trichromate_dev_v2/build/qt-sdk/6.11.1/macos"
+cmake -S . -B build/dev -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt"
+cmake --build build/dev --parallel 6
+ctest --test-dir build/dev --output-on-failure
+open "build/dev/Origin 2.app"
+```
+
+The development app uses the Qt SDK. For a movable bundle, deploy Qt with `macdeployqt` from the same SDK, verify the codec dependencies and sign the finished bundle. CMake stages the camera library and Trichromate data under `Contents/Resources/config/data`. Check [library search order and updates](MANUAL.md#updating-cameras-and-film-simulations) before testing a standalone copy. Set `ORIGIN_EDR_OFF=1` to check the SDR proof on a Mac with EDR.
+
+## Verification
+
+The default tests use the installed camera library, generated Linear DNGs, numerical fixtures and temporary projects. To exercise the source copy, unset `ORIGIN_DATA` and `ORIGIN_TRICHROMATE` and avoid adjacent data overrides.
+
+- `native_ui` checks model selection through LibRaw, including regional aliases, similar model names and matrix-only fallbacks. Synthetic metadata checks cannot certify every camera’s native compression modes.
+- `spectral_profiling` builds the daylight transform for all 58 entries. [Independent SciPy probes](tests/phs_reference.py) cover 56 camera-specific profiles at the 56 standard lights and 4570 K, for 3,192 combinations. D3400 and D5600 use the separate donor checks.
+- `camera_metal` compares CPU and Metal in linear AP1 across installed cameras and lights, including extrapolation flags. To require the GPU paths on a Mac, run the command below.
+
+```sh
+ORIGIN_REQUIRE_METAL=1 ORIGIN_REQUIRE_CAMERA_METAL=1 ORIGIN_REQUIRE_SENSOR_METAL=1 \
+ORIGIN_REQUIRE_AUTO_METAL=1 ORIGIN_REQUIRE_EXPORT_METAL=1 ORIGIN_REQUIRE_SCOPES_METAL=1 \
+ORIGIN_REQUIRE_SPATIAL_METAL=1 ctest --test-dir build/dev --output-on-failure
+```
+
+### Optional original photographs
+
+Pass any of these cache variables with `-DNAME="/path/to/source"` at configure time. For example, `-DORIGIN_D3500_DIR="$HOME/Documents/_profile_works/2026.12.17 ND3500 REV 1/src"` enables the two chart inputs. Run `ctest --test-dir build/dev -N` to see the configured tests.
+
+| CMake variable | Input and test |
+| --- | --- |
+| `ORIGIN_D3500_DIR` | Session source with `dng/DSC_9435.dng` and `nef/DSC_9435.NEF` for `d3500` |
+| `ORIGIN_TEST_FOLDER` | D3500 folder containing DSC_5630, DSC_5776 and the `_ldng` folder for `linear_dng` and UI checks |
+| `ORIGIN_NIKON_DIR` | Parent of `ND3400` and `ND5600` for `nikon_samples` and all three recovery modes |
+| `ORIGIN_CANON_DIR` | Parent of `CR5II` and `CR6II` with same-stem CR3 and `_ldng` pairs for `canon_pairs` |
+| `ORIGIN_OS1_DIR` | Session 4 Stylus 1 source with ORF, Adobe DNG and DxO DNG for `stylus` and UI checks |
+| `ORIGIN_OLYMPUS_FOLDER` | Stylus 1 ORFs and matching `_ldng` files for `olympus_pairs` and the filmstrip |
+| `ORIGIN_XZ2_DIR` | XZ-2 studio `src` folder for `xz2_studio`, including ORF, Bayer DNG and a temporary profile-free library |
+| `ORIGIN_XZ2_TEST` | Single XZ-2 ORF for UI checks |
+
+## Import RAW-to-ACES camera measurements
+
+The checked-in library uses [rawtoaces-data at e9b8503](https://github.com/AcademySoftwareFoundation/rawtoaces-data/tree/e9b8503cf8a0641f40e5345d9757bde60c15f423/data/camera). The [import tool](tools/import_rawtoaces.py) uses the SSF Works measurement writer. With the three repositories side by side, verify the library without writing files first.
+
+```sh
+python=../ssf_works_v2/venv/bin/python
+"$python" tools/import_rawtoaces.py ../rawtoaces-data --check
+```
+
+To add missing revisions, run the following commands. For a different SSF Works checkout pass `--ssf-works /path/to/ssf_works_v2` to the importer and use the corresponding Python environment.
+
+```sh
+"$python" tools/import_rawtoaces.py ../rawtoaces-data
+"$python" tools/import_rawtoaces.py ../rawtoaces-data --check
+```
+
+A new model becomes active. A different measurement for an existing model is stored alongside it. The batch import leaves the active revision unchanged, including the studio Nikon Z f. Repeating the command with identical measurements adds no files. See [choosing between measurements](MANUAL.md#choosing-between-measurements) for explicit activation.
+
+The [data notice](licenses/RAW-to-ACES-data.txt) credits the original document creators. When updating the dataset, review the licenses, model names and metadata aliases and update the notice and [camera list](README.md#supported-cameras). Rebuild the app to refresh its factory copy. For a changed active camera library, regenerate the numerical fixtures with `"$python" tests/phs_reference.py` and review the diff before rerunning the tests.
+
+To rebuild the shared spectral targets and lights from the adjacent SSF Works project, use `"$python" cmake/profiling_data.py`. This is separate from importing a camera. Other development platforms need LP64 LAPACK and CBLAS for the solver.
+
+## On-demand camera profiling
+
+Origin reads [camera measurements](config/data/cameras/index.json) exported by SSF Works 2.1. Each revision contains 64 RGB sensitivity samples on a 380–695 nm grid, source information and any additional measured lights. Origin supplies the 56 standard SPDs and the [shared spectral reference](assets/surfaces.json). The D3500 measurement also carries the Honeycomb-4690 spectrum used for DSC_9435.
+
+[profile.cpp](src/profile.cpp) verifies identifiers, spectral grids and file and sample checksums. [profiling.cpp](src/profiling.cpp) integrates the selected spectrum against the SSF and 864 CMP patches plus 100 NIST skin spectra. It computes neutral gains and M13 normalization, solves the 19-term NN-B matrix and signed linear fallback, then models the remaining color error in normalized JzAzBz with a C² polyharmonic spline. The cubic kernel uses an affine tail, a 0.0001 ridge and distance damping beyond 0.35. The Planckian family shares a domain derived from 14 reference lights. The selected temperature determines the actual SPD.
+
+The multithreaded CPU solver uses Accelerate, Grand Central Dispatch and double-precision SIMD on Apple Silicon. It samples a 33³ float grid for the current light. CPU and Metal rendering share this grid, Catmull–Rom interpolation, the signed range extension and the D50 XYZ to AP1 transform. No camera LUTs or fitted matrices are written to disk. White balance can be calculated directly from the spectra without waiting for a fit.
+
+Origin keeps the 12 most recent fits per sensor revision in memory and retains four recently opened camera revisions. Concurrent exports of the same combination share one solve. An active render keeps its own reference through cache eviction. Changes to WB mode, tint, Profile EV, framing, output space and subsequent grading reuse the fit. [develop.cpp](src/develop.cpp) also caches the clean linear AP1 image for downstream edits.
+
+At the edge of the LUT, Origin blends the corrected color into a signed linear transform across one cell. [Metal](src/camera_kernel.h) retains the low-order remainders of the camera coefficients and bounds in this transition. This limits rounding errors when saturated colors produce nearly cancelling terms.
+
+**Earlier edits.** Camera names, lamp IDs and edit controls carry forward. Photos reopen using the active measurements and current solver. Colors can change from the earlier HRBF rendering. RGB export diagnostics include the solver, measurement revision, SSF hash and selected SPD. Keep a rendered master if you need the exact earlier appearance.
+
+## Command line and verification
+
+```sh
+app="build/dev/Origin 2.app/Contents/MacOS/Origin 2"
+src="$HOME/Documents/_profile_works/2026.12.17 ND3500 REV 1/src"
+"$app" --wb source --lamp Honeycomb-4690 --tiff /tmp/chart.tif "$src/dng/DSC_9435.dng" > /tmp/chart.json
+"$app" --wb source --lamp Honeycomb-4690 --p3 --tiff /tmp/chart-p3.tif "$src/dng/DSC_9435.dng" > /tmp/chart-p3.json
+"$app" --lamp D50 --profile-ev 0 --exposure 0 --tiff /tmp/chart-nef.tif "$src/nef/DSC_9435.NEF"
+"$app" --crop camera --recovery Guided --tiff /tmp/5630.tif "$HOME/Documents/_buffer/D3500_test/sel/_ldng/DSC_5630.dng"
+"$app" --wb source --lamp Honeycomb-4690 --acescct --export /tmp/chart-aces.tif "$src/dng/DSC_9435.dng"
+"$app" --export /tmp/chart-8.tif --bits 8 --zip "$src/dng/DSC_9435.dng"
+"$app" --export /tmp/chart.jpg --quality 95 --subsampling 444 --progressive "$src/dng/DSC_9435.dng"
+"$app" --export /tmp/chart.jxl --distance 1 --effort 7 "$src/dng/DSC_9435.dng"
+"$app" --fit 2560 --export /tmp/chart-2560.jpg "$src/dng/DSC_9435.dng"
+"$app" --hdr --bits 12 --export /tmp/chart-pq.jxl "$src/dng/DSC_9435.dng"
+"$app" --hdr --quality 92 --speed 7 --subsampling 444 --export /tmp/chart-pq.avif "$src/dng/DSC_9435.dng"
+"$app" --export /tmp/chart-xyz.dng --profile-ev 0.25 "$src/dng/DSC_9435.dng"
+"$app" --snapshot /tmp/origin-window.png
+```
+
+CLI export requires a new output path. Use `--no-zip` for uncompressed TIFF, omit `--distance` for lossless JPEG XL, and add `--cpu-export` for the CPU renderer. WB defaults to `--wb shot` even with `--lamp`. Use `--wb source` to follow the selected light. Use `--crop camera|full|3:2|4:3` and `--recovery Off|Conservative|Guided`. The optional [Python verification](tests/verify_tiff.py) runs with the existing SSF Works environment. The native solver is built into Origin. Use `--lamp P4570` for a 4570 K Planckian light, or `--lamp Custom` for an SPD included in the installed camera measurement.
+
+```sh
+../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart.tif
+../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart-p3.tif --p3
+../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart-aces.tif --acescct
+```
+
+For DSC_9435, compare each output with the independent decoder, SSF Works and Trichromate calculations at 864 sampled sites. The reference tolerance is one 16-bit code value. [reference.py](tests/reference.py) regenerates the committed CSV fixtures and calibration record from the adjacent projects and the original captures. It checks the measured Honeycomb spectrum and uses an independent SciPy cubic spline. [phs_reference.py](tests/phs_reference.py) regenerates separate probes for the 56 camera-specific profiles at the 56 standard lights and 4570 K. These checks establish numerical parity. Physical color accuracy depends on the capture light, chart and calibration.
+
+## Scope of this build
+
+The CPU baseline uses bilinear demosaicing. See [input requirements](MANUAL.md#camera-matching-and-file-formats) for sensor layouts and DNG limitations. Absolute exposure calibration is specific to the [D3500 reference captures](MANUAL.md#d3500-processing-and-calibration). The built-in gallery is a 1440-pixel interaction demo. Mixed scene illuminants, floating-point linear AP1 export and reading AP1 / ACEScct TIFFs as scene input remain outside this build.
+
+## Dependencies and licenses
+
+The [GNU GPL v3.0 only](LICENSE) applies to the original Origin source. The renderer incorporates [OpenDRT 1.1.0](https://github.com/jedypod/open-display-transform/tree/v1.1.0) by Jed Smith. The checked-in notices are also compiled into Qt resources.
+
+| Component | Use and terms |
+| --- | --- |
+| OpenDRT | Display rendering under the [GNU GPL v3](licenses/OpenDRT-GPLv3.txt) |
+| Qt 6 | Dynamically linked Widgets, Core, Gui and Concurrent modules. See [Qt’s LGPL v3 terms](https://www.qt.io/development/open-source-lgpl-obligations) for the open-source build. |
+| LibRaw | Sensor decoding under the [LGPL 2.1](licenses/LibRaw-LGPL.txt) option. See [LibRaw and dcraw credits](licenses/LibRaw-COPYRIGHT.txt). |
+| RAW-to-ACES | Camera measurements under [Apache 2.0](licenses/RAW-to-ACES-data.txt). Each imported file records the original source and checksum. |
+| Spectral references | [CMP, NIST skin reflectances, CIE illuminants and outdoor daylight credits](licenses/Spectral-reference.txt). The outdoor spectra are credited to Morimoto, Zhang, Fukuda and Uchikawa under CC BY 4.0. |
+| JPEG and ZIP | [libjpeg-turbo](licenses/libjpeg-turbo.md) uses the [IJG terms](licenses/libjpeg-ijg.txt) and three-clause BSD license. This software is based in part on the work of the Independent JPEG Group. ZIP uses [zlib](https://zlib.net/zlib_license.html). |
+| JPEG XL | [libjxl](licenses/libjxl.txt) and [patent notice](licenses/libjxl-patents.txt), [Brotli](licenses/Brotli.txt), [Highway](licenses/Highway.txt) and its [BSD notice](licenses/Highway-BSD3.txt), [Little CMS](licenses/LCMS2.txt) |
+| AVIF | [libavif](licenses/libavif.txt), [libaom](licenses/libaom.txt) and the [AOM patent terms](licenses/libaom-patents.txt) |
+
+The adjacent Trichromate checkout provides renderer code, spectral data and film looks. The Origin license does not grant separate rights to that project, third-party calibration data or example photographs. Before publishing a source or binary distribution, verify those permissions, include the applicable notices and make the required corresponding sources and build materials available.

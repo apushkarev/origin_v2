@@ -1,19 +1,164 @@
 {
   "cameras": {
+    "arashi-vision-insta360-x5": {
+      "measurement": "arashi-vision-insta360-x5/5b7551af9ca7bcee.ssf-camera.json",
+      "revision": "5b7551af9ca7bcee",
+      "sha256": "5b7551af9ca7bceef6bf0f366b17ff3f09ab6bf22d8f5f23704798406c88bb9c"
+    },
+    "arri-d21": {
+      "measurement": "arri-d21/a94ed1075300035a.ssf-camera.json",
+      "revision": "a94ed1075300035a",
+      "sha256": "a94ed1075300035a06e9b71164dceb40c4734118cd1b072a23c5c7c3373e06f1"
+    },
+    "canon-digital-rebel-xti": {
+      "measurement": "canon-digital-rebel-xti/e86610a5a688c7e4.ssf-camera.json",
+      "revision": "e86610a5a688c7e4",
+      "sha256": "e86610a5a688c7e404915cb3cfb1769e9fcb6186f230f78434497e1d36d5cd14"
+    },
+    "canon-eos-100d": {
+      "measurement": "canon-eos-100d/140a6f03f4a2c2a2.ssf-camera.json",
+      "revision": "140a6f03f4a2c2a2",
+      "sha256": "140a6f03f4a2c2a2da7d5265d44e4361d405c135dbf434782b07fae28dc381b2"
+    },
+    "canon-eos-1d-x-mark-ii": {
+      "measurement": "canon-eos-1d-x-mark-ii/f13bd26f964713ff.ssf-camera.json",
+      "revision": "f13bd26f964713ff",
+      "sha256": "f13bd26f964713ffacd39aeac252481f79e9a10ac61efaedb58eb04293b36519"
+    },
+    "canon-eos-1ds-mark-ii": {
+      "measurement": "canon-eos-1ds-mark-ii/2b106d56df66bda4.ssf-camera.json",
+      "revision": "2b106d56df66bda4",
+      "sha256": "2b106d56df66bda452632158ed7a4f4da7c0252dbaf573d387b2ec2270aec735"
+    },
+    "canon-eos-1ds-mark-iii": {
+      "measurement": "canon-eos-1ds-mark-iii/43e4ac6ad3af9065.ssf-camera.json",
+      "revision": "43e4ac6ad3af9065",
+      "sha256": "43e4ac6ad3af9065412d989d3cb4e49a41fd361264d075b7634fb4f574c24ff7"
+    },
+    "canon-eos-200d": {
+      "measurement": "canon-eos-200d/1c6c30828d4848ee.ssf-camera.json",
+      "revision": "1c6c30828d4848ee",
+      "sha256": "1c6c30828d4848ee5a8a17e43f691543f70eddf38db98d867e41845800522f21"
+    },
+    "canon-eos-200d-ii": {
+      "measurement": "canon-eos-200d-ii/fc55c18b88bc6219.ssf-camera.json",
+      "revision": "fc55c18b88bc6219",
+      "sha256": "fc55c18b88bc6219ea366193972a3c83064eded72af12b9dbc99731c7fefafd0"
+    },
+    "canon-eos-5d": {
+      "measurement": "canon-eos-5d/08628f905940c3ba.ssf-camera.json",
+      "revision": "08628f905940c3ba",
+      "sha256": "08628f905940c3ba1e63c14c4734b883fbf753dcbba04382ff4063dd29ec5ff1"
+    },
+    "canon-eos-5d-mark-ii": {
+      "measurement": "canon-eos-5d-mark-ii/8630e48d264fc462.ssf-camera.json",
+      "revision": "8630e48d264fc462",
+      "sha256": "8630e48d264fc462f333283b19b5a4323aceb1bb65669be4c4b16fc74be0d686"
+    },
+    "canon-eos-5d-mark-iii": {
+      "measurement": "canon-eos-5d-mark-iii/f085c41747750e73.ssf-camera.json",
+      "revision": "f085c41747750e73",
+      "sha256": "f085c41747750e73966df3a4a12a3a7679a102ccbc200b1a8d0ee807b33762c9"
+    },
+    "canon-eos-5d-mark-iv": {
+      "measurement": "canon-eos-5d-mark-iv/02e5e2430a43c544.ssf-camera.json",
+      "revision": "02e5e2430a43c544",
+      "sha256": "02e5e2430a43c5447c854dcd80fa01d6c81f7b0002551e05072514e073ff3a7e"
+    },
+    "canon-eos-5ds": {
+      "measurement": "canon-eos-5ds/2d86794e928b4d1c.ssf-camera.json",
+      "revision": "2d86794e928b4d1c",
+      "sha256": "2d86794e928b4d1cb43ac39bbaf49208f3a7470b96e3f36e1bcf47b3ca084fd1"
+    },
+    "canon-eos-600d": {
+      "measurement": "canon-eos-600d/8203115dafa4509b.ssf-camera.json",
+      "revision": "8203115dafa4509b",
+      "sha256": "8203115dafa4509bea14114309c36c477fbcceac514421823f31f1bb45d19b98"
+    },
+    "canon-eos-m": {
+      "measurement": "canon-eos-m/9950c6da19fa680f.ssf-camera.json",
+      "revision": "9950c6da19fa680f",
+      "sha256": "9950c6da19fa680fc7752df84d62a5e82aac7621f228d68f086a8023bfa8c6b2"
+    },
+    "canon-eos-r": {
+      "measurement": "canon-eos-r/960e0f2b5d01683a.ssf-camera.json",
+      "revision": "960e0f2b5d01683a",
+      "sha256": "960e0f2b5d01683a98f26a29b1bb91a8cbf6ee24b70eefe6b23b1e0ca697d301"
+    },
+    "canon-eos-r10": {
+      "measurement": "canon-eos-r10/a7097e7176cb9a60.ssf-camera.json",
+      "revision": "a7097e7176cb9a60",
+      "sha256": "a7097e7176cb9a6097b6277b9fbfd79fe2db625362d62809bddd878161c416ee"
+    },
+    "canon-eos-r5": {
+      "measurement": "canon-eos-r5/c95c5e1576627e5e.ssf-camera.json",
+      "revision": "c95c5e1576627e5e",
+      "sha256": "c95c5e1576627e5e8d8482067b07cfe230c3ffe1d58f700e98ff20b85adae342"
+    },
     "canon-eos-r5-mark-ii": {
       "measurement": "canon-eos-r5-mark-ii/0cbfd29feeb6b6f6.ssf-camera.json",
       "revision": "0cbfd29feeb6b6f6",
       "sha256": "0cbfd29feeb6b6f6121744d550885b504243a57e6e88b1dc0d35c3484c9c5b34"
+    },
+    "canon-eos-r6": {
+      "measurement": "canon-eos-r6/e93656aaa8d0d02d.ssf-camera.json",
+      "revision": "e93656aaa8d0d02d",
+      "sha256": "e93656aaa8d0d02daf3e8f620829b31ceeebbb0998f6ecb26e8bcbe2e8037d85"
     },
     "canon-eos-r6-mark-ii": {
       "measurement": "canon-eos-r6-mark-ii/a9efde8a70c3fb5f.ssf-camera.json",
       "revision": "a9efde8a70c3fb5f",
       "sha256": "a9efde8a70c3fb5fab772047c47a460c403cefcd5fb2790b74cccadc4340d755"
     },
+    "canon-eos-rp": {
+      "measurement": "canon-eos-rp/34a120508f11fd00.ssf-camera.json",
+      "revision": "34a120508f11fd00",
+      "sha256": "34a120508f11fd0047f1e1fc50da26fe5ac2c5c2141702597b982d4119515bdb"
+    },
+    "canon-powershot-s90": {
+      "measurement": "canon-powershot-s90/f5d522aa999d1f28.ssf-camera.json",
+      "revision": "f5d522aa999d1f28",
+      "sha256": "f5d522aa999d1f281084529c94327653bab32922527729bce4312b4fc2c9a585"
+    },
+    "fujifilm-gfx-100": {
+      "measurement": "fujifilm-gfx-100/cce338cf9fdd54cf.ssf-camera.json",
+      "revision": "cce338cf9fdd54cf",
+      "sha256": "cce338cf9fdd54cf48a5e2ee19ad02e50ea74ce97f313dbd0fedc95fefae9c04"
+    },
+    "fujifilm-x-t3": {
+      "measurement": "fujifilm-x-t3/591db577e5f9bf62.ssf-camera.json",
+      "revision": "591db577e5f9bf62",
+      "sha256": "591db577e5f9bf626d430594daa51684d33bf37372a35dc8336f8dcd90a60623"
+    },
+    "fujifilm-x-t4": {
+      "measurement": "fujifilm-x-t4/dc11df7f8b866def.ssf-camera.json",
+      "revision": "dc11df7f8b866def",
+      "sha256": "dc11df7f8b866defffb095b257639ebafa9387ccd88438b2ab04772182af49ff"
+    },
+    "hasselblad-l1d-20c": {
+      "measurement": "hasselblad-l1d-20c/f9c9e4f2f101e5b4.ssf-camera.json",
+      "revision": "f9c9e4f2f101e5b4",
+      "sha256": "f9c9e4f2f101e5b456151ccab39d9aa7b9447ef8763b1acc132ea3801032ca0f"
+    },
+    "hasselblad-l2d-20c": {
+      "measurement": "hasselblad-l2d-20c/857d88164c6e8db8.ssf-camera.json",
+      "revision": "857d88164c6e8db8",
+      "sha256": "857d88164c6e8db8dfffb89229465dea7ba09da4d326d76a3fb058109b6c8b32"
+    },
     "leica-m9": {
       "measurement": "leica-m9/115552ea453c6f21.ssf-camera.json",
       "revision": "115552ea453c6f21",
       "sha256": "115552ea453c6f2190f6a7b5aacef062be3fa897ae1edbab91cfff6e714d3392"
+    },
+    "nikon-d200": {
+      "measurement": "nikon-d200/3f57c9ab4f761d55.ssf-camera.json",
+      "revision": "3f57c9ab4f761d55",
+      "sha256": "3f57c9ab4f761d55e8b5077a44c716d0ed144f2c01c977b9dd513dd640817674"
+    },
+    "nikon-d3300": {
+      "measurement": "nikon-d3300/6b082d542703bf34.ssf-camera.json",
+      "revision": "6b082d542703bf34",
+      "sha256": "6b082d542703bf34e3a2d94172a63ba190543ffb69d6a1a654f23e1c2cb4d7b6"
     },
     "nikon-d3400": {
       "measurement": "nikon-d3400/bf64ac5588ce8661.ssf-camera.json",
@@ -25,10 +170,50 @@
       "revision": "071a9708462b481a",
       "sha256": "071a9708462b481abfe6feecbed5f87bec389d7acf52aeda417a0a7d63fc9f66"
     },
+    "nikon-d5100": {
+      "measurement": "nikon-d5100/5ef53994a96e8b34.ssf-camera.json",
+      "revision": "5ef53994a96e8b34",
+      "sha256": "5ef53994a96e8b34d204a249c895c640a1cc3d769f82e775747885bf37dd6b8f"
+    },
+    "nikon-d5300": {
+      "measurement": "nikon-d5300/cb7f35e25a1ee06f.ssf-camera.json",
+      "revision": "cb7f35e25a1ee06f",
+      "sha256": "cb7f35e25a1ee06f3bd1dafb41143793a97fe160bfea0fa9fe1a944a0c569f43"
+    },
     "nikon-d5600": {
       "measurement": "nikon-d5600/1385f8a1b93be06d.ssf-camera.json",
       "revision": "1385f8a1b93be06d",
       "sha256": "1385f8a1b93be06d140827f7a387b9425294af4fe6025206dca89f5d25542640"
+    },
+    "nikon-d70": {
+      "measurement": "nikon-d70/79138ea36fb9d0df.ssf-camera.json",
+      "revision": "79138ea36fb9d0df",
+      "sha256": "79138ea36fb9d0df08d57bb2fa83b04b74f59d611bff59a17297268443312dd3"
+    },
+    "nikon-d700": {
+      "measurement": "nikon-d700/3c1706e77ddf32bf.ssf-camera.json",
+      "revision": "3c1706e77ddf32bf",
+      "sha256": "3c1706e77ddf32bf12cd98853cb891eeb4c55f220d6ed9290dfb68428d71ca99"
+    },
+    "nikon-d7000": {
+      "measurement": "nikon-d7000/1b5dbeacad8bdfa8.ssf-camera.json",
+      "revision": "1b5dbeacad8bdfa8",
+      "sha256": "1b5dbeacad8bdfa87ce98d1387482c79b5e6b48ee924b27e47c2d4c05e63616b"
+    },
+    "nikon-d800e": {
+      "measurement": "nikon-d800e/ec04b541768ae379.ssf-camera.json",
+      "revision": "ec04b541768ae379",
+      "sha256": "ec04b541768ae37901d9d6c9841ee3b9b90b89c7a66feb4eba74be513c4a9010"
+    },
+    "nikon-d810": {
+      "measurement": "nikon-d810/1c23d92f32fda51a.ssf-camera.json",
+      "revision": "1c23d92f32fda51a",
+      "sha256": "1c23d92f32fda51abfffac14ab9f36fa8d03fc5a2e745b4c2b750e430d5f6a4e"
+    },
+    "nikon-d850": {
+      "measurement": "nikon-d850/72cad82c198d17fc.ssf-camera.json",
+      "revision": "72cad82c198d17fc",
+      "sha256": "72cad82c198d17fc81169bb4d023ac561fdf184bd59a9cb13e313158e1e22fe9"
     },
     "nikon-z-f": {
       "measurement": "nikon-z-f/04622feb23ae8a67.ssf-camera.json",
@@ -44,6 +229,66 @@
       "measurement": "olympus-xz-2/3858f01e3693d98e.ssf-camera.json",
       "revision": "3858f01e3693d98e",
       "sha256": "3858f01e3693d98e03a84109af3dd067b96561825044e5422aedcfc25763506d"
+    },
+    "panasonic-dc-gx9": {
+      "measurement": "panasonic-dc-gx9/14563d8a0d6856f7.ssf-camera.json",
+      "revision": "14563d8a0d6856f7",
+      "sha256": "14563d8a0d6856f70939f58d5b384b51b342338f03faad352ca3afc08178782d"
+    },
+    "sony-dsc-rx100m4": {
+      "measurement": "sony-dsc-rx100m4/3a06ffe6b981c8f8.ssf-camera.json",
+      "revision": "3a06ffe6b981c8f8",
+      "sha256": "3a06ffe6b981c8f83caa019c544fd5fdaa4848421acdc577826502d361db8db2"
+    },
+    "sony-ilce-6400": {
+      "measurement": "sony-ilce-6400/eeaf4101c51cb8ec.ssf-camera.json",
+      "revision": "eeaf4101c51cb8ec",
+      "sha256": "eeaf4101c51cb8ecec08a2f82f217815a7fa06a751d5e8478380eeb67fcc985f"
+    },
+    "sony-ilce-7cm2": {
+      "measurement": "sony-ilce-7cm2/6eb0122451ee3d8b.ssf-camera.json",
+      "revision": "6eb0122451ee3d8b",
+      "sha256": "6eb0122451ee3d8bf9b2cdff3f12f9ec9cb3359ed7688889d47cec03df9ba6a4"
+    },
+    "sony-ilce-7m3": {
+      "measurement": "sony-ilce-7m3/cb07f54fcd78c124.ssf-camera.json",
+      "revision": "cb07f54fcd78c124",
+      "sha256": "cb07f54fcd78c124707c04a433396ee0ea7bfd9869def71692cb9f7b06a35c03"
+    },
+    "sony-ilce-7m4": {
+      "measurement": "sony-ilce-7m4/cb17eca1eed68a2a.ssf-camera.json",
+      "revision": "cb17eca1eed68a2a",
+      "sha256": "cb17eca1eed68a2ab8766656d177b5697b10cd3890053c9f8d0d2077a9947381"
+    },
+    "sony-ilce-7rm2": {
+      "measurement": "sony-ilce-7rm2/89b68db9585ccc3d.ssf-camera.json",
+      "revision": "89b68db9585ccc3d",
+      "sha256": "89b68db9585ccc3d8c0d3b5cbb9194d8edf563bd4a361f3f8b7449a649a62c92"
+    },
+    "sony-ilce-7rm3": {
+      "measurement": "sony-ilce-7rm3/f912f17dd3b4af91.ssf-camera.json",
+      "revision": "f912f17dd3b4af91",
+      "sha256": "f912f17dd3b4af91d73c79a27e0aa4cca5e4d07f91217dfa5929880523dad375"
+    },
+    "sony-ilce-7rm4": {
+      "measurement": "sony-ilce-7rm4/8748d11afca084a4.ssf-camera.json",
+      "revision": "8748d11afca084a4",
+      "sha256": "8748d11afca084a4f901633627c067dcb77c4209a1eb76449a3a6154b4d0b3e7"
+    },
+    "sony-ilce-7sm2": {
+      "measurement": "sony-ilce-7sm2/72c459edaaaa789f.ssf-camera.json",
+      "revision": "72c459edaaaa789f",
+      "sha256": "72c459edaaaa789fa365f3b7d474c11f88ed0b926ec1644f035073a9c37bb720"
+    },
+    "sony-ilce-7sm3": {
+      "measurement": "sony-ilce-7sm3/49dd1f2c87f67f2f.ssf-camera.json",
+      "revision": "49dd1f2c87f67f2f",
+      "sha256": "49dd1f2c87f67f2fee50266d643853d24640359debfd4af155be995d56fd344d"
+    },
+    "sony-ilce-9": {
+      "measurement": "sony-ilce-9/3fa34a2371a994a8.ssf-camera.json",
+      "revision": "3fa34a2371a994a8",
+      "sha256": "3fa34a2371a994a862e126a957b094ebdf376f2df0ce3f1e002281c701b0fd7b"
     }
   },
   "schema": "ssf-works.measurements/1"

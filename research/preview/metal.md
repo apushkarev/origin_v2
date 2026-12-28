@@ -30,7 +30,7 @@ The remaining cost depends on the control. Changing the profile, white balance o
 
 ## Repeat
 
-Use the [Release configuration](../../README.md) on a Mac with Metal. The [benchmark](renderer.cpp) times the first file and checks subsequent input files without writing sidecars. The two local-tone shaders in the [earlier study](README.md) remain optional experiments.
+Use the [Release configuration](../../BUILD.md#build-on-macos) on a Mac with Metal. The [benchmark](renderer.cpp) times the first file and checks subsequent input files without writing sidecars. The two local-tone shaders in the [earlier study](README.md) remain optional experiments.
 
 ```sh
 cmake --build build/dev --target preview_bench preview_tests --parallel 6

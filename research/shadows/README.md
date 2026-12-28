@@ -2,7 +2,7 @@
 
 This is a historical study. Version 0.9.0 uses only Guarded Guided for local masks. The original measurements below cover both earlier filters. New runs of the study omit the removed method.
 
-[Open the offline comparison](../../build/research/shadows-highlights.html) to inspect four RAW photos, switch the matching rule, and test the mask width on a ramp. The comparison uses Origin 0.3.0 for the fixed-zone baseline. The [native controls](../../README.md#shadows--highlights) in 0.4.0 implement Surface 1.10 and the guarded guided filter. The browser mockup works on rendered examples.
+[Open the offline comparison](../../build/research/shadows-highlights.html) to inspect four RAW photos, switch the matching rule, and test the mask width on a ramp. The comparison uses Origin 0.3.0 for the fixed-zone baseline. The [native controls](../../MANUAL.md#shadows--highlights) in 0.4.0 implement Surface 1.10 and the guarded guided filter. The browser mockup works on rendered examples.
 
 ## Native implementation checks
 

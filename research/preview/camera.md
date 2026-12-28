@@ -45,7 +45,7 @@ The [full-image comparisons](renderer.cpp) covered D3500 `DSC_5630.NEF`, `DSC_94
 
 ## Reproduce
 
-Configure the [Release build](../../README.md), then run on a Mac with Metal. Append more files to the last command for additional image comparisons.
+Configure the [Release build](../../BUILD.md#build-on-macos), then run on a Mac with Metal. Append more files to the last command for additional image comparisons.
 
 ```sh
 cmake --build build/dev --parallel 6 --target camera_metal_tests preview_tests preview_bench

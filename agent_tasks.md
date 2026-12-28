@@ -1,12 +1,14 @@
 # Origin v2 · Agent task log
 
-The newest work is at the end. The [user guide](README.md) covers operation and the [plan](PLAN.md) describes the pipeline. The entries through 0.16.0 summarize our earlier discussion, the [SSF Works log](../ssf_works_v2/agent_tasks.md) and Origin history. Dates group related requests by local workday.
+The newest work is at the end. The [user guide](MANUAL.md) covers operation and the [plan](PLAN.md) describes the pipeline. The entries through 0.16.0 summarize our earlier discussion, the [SSF Works log](../ssf_works_v2/agent_tasks.md) and Origin history. Dates group related requests by local workday.
 
 ## Terminology and code
 
 | Term used in the app or discussion | Meaning in Origin | Implementation |
 |---|---|---|
 | SSF, development profile | SSF Works exports sensitivity curves and measured lights. Origin fits NN-B and C² PHS on demand. | [profile.cpp](src/profile.cpp) · [profiling.cpp](src/profiling.cpp) · `Profile`, `Anchor`, [camera library](config/data/cameras/) |
+| Studio and RAW-to-ACES profiles | Studio SSFs come from chart measurements. RAW-to-ACES supplies measured RGB spectra. Origin uses one active revision per camera, with additional files available for explicit selection through SSF Works. | [Import tool](tools/import_rawtoaces.py) · [active index](config/data/cameras/index.json) · [file matching](src/raw.cpp) |
+| C² Polyharmonic Spline | Cubic radial kernel with an affine tail for the residual in normalized JzAzBz. The 33³ LUT holds the sampled correction for one camera and light. | [Spline solver](src/profiling.cpp) · [CPU](src/profile.cpp) · [Metal](src/camera_kernel.h) |
 | Temporary Nikon profiles | D3400 and D5600 use D3500 sensitivity curves while keeping their own sensor limits and WB. | [Camera index](config/data/cameras/index.json) · [model mapping](src/raw.cpp) · [test profile source](src/profile.cpp) · `Profile::testSource` |
 | Scene light, illuminant | Selects the spectral transform. As shot, Follow source and Sampled control camera RGB gains. | [inspector.cpp](src/inspector.cpp) · `conversion`, [raw.cpp](src/raw.cpp) · `RawPhoto::gains`, `lamp`, `wbMode`, `sampledGains` |
 | Profile EV, placement | Visible gain on balanced camera RGB before the NN-B fit and 33³ JzAzBz LUT. Scene Exposure is a separate gain after conversion. | [develop.cpp](src/develop.cpp) · `CameraTransform`, [camera_kernel.h](src/camera_kernel.h), `place` and `ev` |
@@ -27,7 +29,7 @@ The newest work is at the end. The [user guide](README.md) covers operation and 
 | Publish, web sharpening | Inspect a fitted display export at actual pixels and compare with the clean resize. | [Inspector](src/inspector.cpp) · `publishSize`, [Window](src/window.cpp) · `renderPublish`, [development](src/develop.cpp) · `PublishSource` and `developOutput`. |
 | High Pass, Lighten, Darken, Texture, Global | Four output-pixel effects and final blend, gated by Web sharpening. Texture is the Surface Blur detail layer. | [Filter reference](research/publish/README.md) · [shared CPU and Metal filter](src/publish_kernel.h) · [GPU dispatch](src/preview.mm). |
 | Fit image, long edge, Bicubic Smoother | Limit the longer side of each oriented crop, keeping smaller inputs intact. | [exportdialog.cpp](src/exportdialog.cpp) · `exportFit`, [output.cpp](src/output.cpp) · `ExportOptions::fittedSize`, [fit.cpp](src/fit.cpp) · `FitPlan`, [Metal kernels](src/fit_kernel.h), [develop.cpp](src/develop.cpp) |
-| HDR output, PQ, EDR | OpenDRT renders P3-D65 in BT.2020 at up to 1,000 nits. PQ is ST 2084. The waveform reads nits before the Mac viewer rolls off highlights to fit its EDR headroom. | [HDR](README.md#hdr-photographs) · [drt_kernel.h](src/drt_kernel.h), [hdr_kernel.h](src/hdr_kernel.h), [wave_kernel.h](src/wave_kernel.h), [edr.mm](src/edr.mm), [monitor.metal](src/monitor.metal) |
+| HDR output, PQ, EDR | OpenDRT renders P3-D65 in BT.2020 at up to 1,000 nits. PQ is ST 2084. The waveform reads nits before the Mac viewer rolls off highlights to fit its EDR headroom. | [HDR](MANUAL.md#hdr-photographs) · [drt_kernel.h](src/drt_kernel.h), [hdr_kernel.h](src/hdr_kernel.h), [wave_kernel.h](src/wave_kernel.h), [edr.mm](src/edr.mm), [monitor.metal](src/monitor.metal) |
 | JPEG XL precision, AVIF | JPEG XL stores 10-, 12- or 16-bit RGB, with separate HDR and SDR preferences. AVIF uses 10-bit YUV. Both export directly from the floating-point grade. | [exportdialog.cpp](src/exportdialog.cpp) · [develop.cpp](src/develop.cpp), [preview_kernel.h](src/preview_kernel.h), [output.cpp](src/output.cpp), [AVIF build](cmake/build-avif.sh) |
 | Linear DNG, scene TIFF, rendered export | DNG stops at XYZ D50 conversion. AP1/ACEScct TIFF includes the scene grade. Display files include OpenDRT and final curves. | [develop.cpp](src/develop.cpp) · `RawPhoto::exportImage`, [output.cpp](src/output.cpp), [exportdialog.cpp](src/exportdialog.cpp) |
 
@@ -93,7 +95,7 @@ The newest work is at the end. The [user guide](README.md) covers operation and 
 
 - Requested removal of Presentation after the A/B test and a way to compare chromatic adaptation before and after film. Restored Shaper to the expanded Look preset with default 0.50. Normalized grey is fixed at 0.18. Saved strengths carry over. If the former Presentation switch was off, the saved grade loads with its effective bypass value of 0.50.
 - Added independent Film → Pre-simulation CAT after scene grading and before the pre-curve. Film bypass and reset include it. The shared Post-conversion CAT follows the final Scene curve just before OpenDRT. Older CAT settings stay with that control. Earlier grades can render differently. Both controls default to 6000 K and zero tint and have independent reset and bypass.
-- Updated CPU and Metal preview, cache keys, spatial guides, scopes, thumbnails, export, example gallery, sidecars, the [guide](README.md#film) and [plan](PLAN.md). Installed the [signed app](<build/Origin 2.app>) on `main_experimental_shaper` and preserved [0.16.0](<build/previous-0.16.0/Origin 2.app>). Camera and film libraries were left alone.
+- Updated CPU and Metal preview, cache keys, spatial guides, scopes, thumbnails, export, example gallery, sidecars, the [guide](MANUAL.md#film) and [plan](PLAN.md). Installed the [signed app](<build/Origin 2.app>) on `main_experimental_shaper` and preserved [0.16.0](<build/previous-0.16.0/Origin 2.app>). Camera and film libraries were left alone.
 - Tested all four switch combinations on `_A170200.ORF` with Gold 200, Portra Endura, Shaper 1, 8350 K and +33 tint. Pre-simulation CAT changed 32,400 of 32,400 film-input samples. The shared CAT changed zero film-input samples. All four previews differed and CPU vs Metal differed by at most one 8-bit code. The source edit file was unchanged.
 - All 13 suites passed across two runs, including 32 UI cases, 68 looks, export and 77 Olympus pairs. A focused test run exposed a dependency on a window closed by a previous test. Fixed the setup and reran it in that order.
 - Two synthetic HDR pixels showed log-scope differences up to 0.00304 with two over-range channels. The Metal camera stage contributes rounding before the final CAT cancels most of the third channel. The stress test now caps both linear AP1 error (0.0001) and normalized log error (0.004) in that case. Observed maximum linear error was 0.000061 there. A separate same-input test enforces the original 0.001 log tolerance on every sample.
@@ -265,7 +267,7 @@ The newest work is at the end. The [user guide](README.md) covers operation and 
 
 ### Origin 0.23.1 · Guided highlight recovery in the regular build
 
-- After testing the prototype on more clipped photos, the user requested integration into the regular app. Moved the tested color estimate into the CPU and Metal paths for Guided previews and exports. Saved Guided edits use it automatically. Off and Conservative keep their previous behavior, and Conservative remains the default. Updated the Recovery popup, [user guide](README.md) and [pipeline plan](PLAN.md).
+- After testing the prototype on more clipped photos, the user requested integration into the regular app. Moved the tested color estimate into the CPU and Metal paths for Guided previews and exports. Saved Guided edits use it automatically. Off and Conservative keep their previous behavior, and Conservative remains the default. Updated the Recovery popup, [user guide](MANUAL.md) and [pipeline plan](PLAN.md).
 - Added tests for partially and fully clipped highlights, mixed rim colors, the original clipping mask, crop and rotation. The Nikon regression test checks the D3500 photos stored in the ND5600 folder against their actual profile. All 15 suites passed with Metal required, including 47 UI checks and all 60 Nikon samples across three recovery modes.
 - The release reproduced the prototype’s saved Gold 200 / Portra Endura preview and full-resolution Guided exports of the 168581 Linear DNG and NEF at −2 EV pixel for pixel. CPU and Metal agreed within one 16-bit code. Off and Conservative on the DNG and Guided on the three previous D3400 problem images matched 0.23.0. Verified the original file and sidecar hashes.
 - Installed the signed [0.23.1 app](<build/Origin 2.app>) with the existing camera and film libraries. Verified both bundles and kept [0.23.0](<build/previous-0.23.0/Origin 2.app>) for rollback.
@@ -276,3 +278,45 @@ The newest work is at the end. The [user guide](README.md) covers operation and 
 - Repacked the full Trichromate library for the project and the app bundle. Verified all 68 pairings against the source LUTs. Kodak Gold 200 with Kodak Portra Endura and Kodak Ektar 100 with Kodak 2383 changed. The other 66 combinations and all camera profiles are unchanged.
 - Both updated looks matched the freshly packed library pixel for pixel in previews of the 168581 Linear DNG. Its full-resolution Metal export with no recovery argument matched explicit Guided and differed from Conservative. All 15 suites passed with Metal required.
 - Installed the signed [0.23.2 app](<build/Origin 2.app>). Retained the signed [0.23.1 app](<build/previous-0.23.1/Origin 2.app>) and its matching [film library](build/previous-0.23.1/config/data/trichromate/).
+
+### Origin 0.24.0 · RAW-to-ACES camera library and documentation
+
+- The request was to cover rawtoaces-data, retain the studio Nikon Z f as the default and list studio work separately. Added 49 camera models from revision `e9b8503`. The two existing Canon Mark II files already matched. Added Z f `058941040e694281` alongside the two studio revisions and left `04622feb23ae8a67` active. Checked all 52 input hashes and the 60 stored revision names. The [importer](tools/import_rawtoaces.py) preserves existing choices and supports a read-only `--check`.
+- Extended Open, Finder, drops, folders and the CLI to ARW, CR2, RAF and RW2. Checked regional aliases and corrected the Hasselblad `-FFF` normalization. Supported sensor layouts remain Bayer and three-channel integer Linear DNG. X-Trans needs a camera RGB Linear DNG. The GFX 100 has a 110 MP input allowance.
+- The larger test set exposed rounding errors for saturated colors in the one-cell LUT edge blend. Metal now uses compensated NN-B evaluation there and retains the low bits of the boundaries. Worst normalized AP1 difference fell from 0.000247 to 0.0000262 with the existing limits. All extension counts matched across 5,205,218 samples. The 3,192 independent SciPy comparisons peaked at 1.18 × 10⁻⁹.
+- All 15 suites passed, including 48 Qt checks. The standalone app selected the expected profiles in 70 synthetic DNG and alias exports. Checked real Canon EOS 5D Mark II and III CR2, Nikon D700 and D850 NEF, Panasonic GX9 RW2, Sony ILCE-7RM3 ARW and D700 Linear DNG. The earlier D850 NEF and Linear DNG pair passed the development build. After the sample folder changed, all 16 replacement NEFs passed the standalone build. Verified the RAW-to-ACES Z f in an isolated data root and the active studio revision in the installed app.
+- Split the [overview](README.md), [build and verification](BUILD.md) and [manual](MANUAL.md). Included C² Polyharmonic Spline, profile provenance, codec and data credits, and [GPL-3.0-only](LICENSE) for Origin’s own code. Trichromate, calibration data and photographs retain separate terms.
+- Checked 133 local documentation links and verified each camera against its documented source group. Metal exports of DSC_9435 in sRGB, Display P3 and AP1 / ACEScct each matched the reference within one 16-bit code value at all 864 sites.
+- Installed the locally signed [0.24.0 app](<build/Origin 2.app>). Preserved the signed [0.23.2 app](<build/previous-0.23.2/Origin 2.app>) and its [matching data](build/previous-0.23.2/config/data/). Verified both signatures and versions. The 68 film pairings are unchanged.
+
+### CMP chart reference
+
+- Linked the CMP chart in the [README](README.md) to the manufacturer’s Digital Target page.
+
+### Camera and skin data links
+
+- Linked the NIST skin reflectance dataset beside the CMP chart in the [README](README.md). Named the rawtoaces-data repository in the camera list and linked it separately from the license in the acknowledgements.
+
+### Spectral dataset link review
+
+- Reviewed which dataset links belong in the README. The 100 skin reflectances in the [surface library](assets/surfaces.json) match the resampled NIST forearms in SSF Works. The README already links the dataset.
+- Checked all 56 [light spectra](assets/lights.json) against Colour 0.4.7, Planck’s law and the four field spectra in SSF Works. Peak-normalized differences were below 5 × 10⁻¹¹. The Blue Sky preset is a CIE D-series model at 12,000 K.
+- Recommended linking [Morimoto et al.](https://zenodo.org/records/5217752) in the overview and keeping the CIE tables in the detailed spectral credits. Left the README and credits unchanged pending a decision.
+
+### Spectral reference data and Colour Science
+
+- Added a [spectral reference table](README.md#spectral-reference-data) to the acknowledgements and credited Colour Science for the Python library used in SSF Works. Linked the camera, chart, skin, observer and light sources and distinguished the four measured daylight presets from modeled Blue sky and Planckian light.
+
+### Choosing Scene light
+
+- Added a tip to the [README overview](README.md) on matching Scene light to the lighting at capture. For fluorescent and LED presets, compare previews with Follow source, then keep the chosen preset and return to As shot or use Pick.
+
+### Profile EV in the overview
+
+- Explained in the [README](README.md) that Profile EV adjusts exposure before the camera profile and can affect both brightness and color rendering.
+
+### Windows x64 build workflow revisited
+
+- Recovered the earlier Mac-to-PC SSH plan and reviewed the [current build](CMakeLists.txt) against the reported Windows tools. The PC has OpenSSH, Visual Studio Community 2022, MSVC x64, the Windows SDK, Qt 6 for MSVC 2022 x64 and CMake. Exact versions and access remain unverified. No connection or Windows build was attempted.
+- Keep one C++20 and Qt source tree. The current working copy is 0.24.0, while commit 8a7cb3f is 0.23.2. Include the current camera files and Trichromate inputs in a local source snapshot for the first build. Verify Qt 6.6+, CMake 3.22+, LibRaw, TurboJPEG, zlib and LP64 LAPACK with CBLAS for on-demand profiles.
+- Run CPU tests and compare DSC_9435 chart exports with macOS before porting GPU work to Direct3D 12. Use the interactive Windows desktop for display scaling, color and HDR validation.

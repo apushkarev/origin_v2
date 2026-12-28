@@ -105,9 +105,30 @@ void caching() {
     }
 }
 
-void reference() {
+int installedCameras() {
+    int measured=0;
+    const auto root=dataRoot();
+    const auto entries=QJsonDocument::fromJson(read(root+"/cameras/index.json")).object()["cameras"].toObject();
+    const auto names=Profile::installedNames(root);
+    verify(entries.size()>=58 && entries.size()==names.size(),"Incomplete installed camera library");
+    for(const auto &key:entries.keys()) {
+        const auto p=Profile::installed(root,key);
+        if(p.testSource.isEmpty())++measured;
+        verify(names.contains(p.camera) && p.defaultLight()=="Sun-50",key+" is missing from the catalog");
+        const auto a=p.resolve(p.defaultLight());
+        const auto rgb=a->ap1({.18,.18,.18});
+        verify(a->cube.size()==3*33*33*33 && a->wb.y==1 && a->wb.x>0 && a->wb.z>0 &&
+               std::isfinite(rgb.x+rgb.y+rgb.z) && rgb.y>0,key+" produced an invalid daylight transform");
+    }
+    std::printf("%lld installed camera transforms verified\n",static_cast<long long>(names.size()));
+    return measured;
+}
+void reference(int measured) {
     const Vec probes[]={{.5,.23,.08},{.85,.96,.76},{.04,.05,.7},{.03,.85,.18}};
-    QMap<QString,Profile> profiles;
+    QMap<QString,QSet<QString>> covered;
+    // Rows are grouped by camera. Release its LUT cache when the next one starts.
+    Profile p;
+    QString current;
     double peak=0;
     std::vector<double> times;
     for(const auto &row:read(TEST_DIR "/spectral.csv").split('\n')) {
@@ -115,8 +136,12 @@ void reference() {
         const auto fields=row.split(',');
         verify(fields.size()==17,"Invalid reference row");
         const QString camera=QString::fromUtf8(fields[0]),id=QString::fromUtf8(fields[1]);
-        if(!profiles.contains(camera))profiles.insert(camera,Profile::installed(dataRoot(),camera));
-        const auto &p=profiles[camera];
+        if(camera!=current) {
+            p=Profile::installed(dataRoot(),camera);
+            verify(p.testSource.isEmpty(),"Unexpected proxy in the spectral reference");
+            current=camera;
+        }
+        covered[camera].insert(id);
         QElapsedTimer elapsed;elapsed.start();
         auto anchor=p.resolve(id);
         times.push_back(elapsed.nsecsElapsed()/1e6);
@@ -132,7 +157,9 @@ void reference() {
         check(anchor->wb,1e-9);
         for(auto rgb:probes)check(anchor->xyz(rgb),1e-5);
     }
-    verify(profiles.size()==7 && times.size()==7*57,"Incomplete camera reference");
+    verify(covered.size()==measured,"Rebuild tests/spectral.csv after changing the camera library");
+    for(auto it=covered.cbegin();it!=covered.cend();++it)
+        verify(it.value().size()==57 && it.value().contains("P4570"),"Incomplete reference for "+it.key());
     std::sort(times.begin(),times.end());
     std::printf("%zu independent SciPy comparisons, peak %.4g, median %.3f ms, p95 %.3f ms\n",
                 times.size(),peak,times[times.size()/2],times[times.size()*95/100]);
@@ -140,6 +167,6 @@ void reference() {
 }
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    try {validation();caching();reference();}
+    try {validation();caching();reference(installedCameras());}
     catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 }

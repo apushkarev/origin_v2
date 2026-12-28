@@ -153,7 +153,18 @@ struct Device {
                 p.low[i]=float(anchor->low[i]);
                 p.high[i]=float(anchor->low[i]+anchor->span[i]);
                 p.span[i]=float(anchor->span[i]);
-                for(int k=0;k<19;k++)p.coefficients[i][k]=float(anchor->coefficients[i][k]);
+                p.lowTail[i]=float(anchor->low[i]-p.low[i]);
+                p.highTail[i]=float(anchor->low[i]+anchor->span[i]-p.high[i]);
+                for(int k=0;k<19;k++) {
+                    const double c=anchor->coefficients[i][k];
+                    p.coefficients[i][k]=float(c);
+                    p.coefficientsLow[i][k]=float(c-p.coefficients[i][k]);
+                }
+                for(int j=0;j<3;j++) {
+                    const double c=(i==0?tint.a:i==1?tint.b:tint.c)[j]*multiplier[j];
+                    p.balance[3*i+j]=float(c);
+                    p.balanceLow[3*i+j]=float(c-p.balance[3*i+j]);
+                }
             }
         }
         std::memset(invalid.contents,0,2*sizeof(unsigned));

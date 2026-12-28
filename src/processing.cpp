@@ -48,9 +48,7 @@ Catalog::Catalog() {
     defaults.film.stock=manifest["default_film"].toString();
     defaults.film.paper=manifest["default_print"].toString();
     families = {"Planckian", "Fluorescent", "Blue Bump LED", "Special LED", "D50", "Measured daylight"};
-    cameras = {"Nikon Z f", "Nikon D3400", "Nikon D3500", "Nikon D5600",
-               "Leica M9", "Olympus Stylus 1", "Olympus XZ-2",
-               "Canon EOS R5 Mark II", "Canon EOS R6 Mark II"};
+    cameras=Profile::installedNames(dataRoot());
     color = jsonResource("lights.json").object();
     for (const auto &value : color["lights"].toArray()) {
         const auto l = value.toObject();

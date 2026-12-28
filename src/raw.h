@@ -16,6 +16,7 @@ enum class Recovery { Off, Conservative, Guided };
 struct RawPhoto {
     static bool accepts(const QString &path);
     static QString fileFilter();
+    static QString formatList();
     static QImage thumbnail(const QString &path,Edit &base,QStringList &lights,QString &matrixCamera);
     static QImage filmstripPreview(const QString &path,Framing framing,const Edit &base,
                                    const Edit &grade,const Catalog &catalog,int target);

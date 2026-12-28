@@ -8,26 +8,33 @@ using namespace origin;
 // Small uncompressed RGB LinearRaw input. No image assets or external decoder
 // are required to exercise import, export and sidecar behavior in every build.
 static bool makeDng(const QString &path,quint16 red=6500,bool rgbPreview=false,
-                    int w=160,int h=100) {
+                    int w=160,int h=100,QByteArray brand="Test",QByteArray name="Linear") {
     QFile file(path);
     if(!file.open(QIODevice::WriteOnly))return false;
     QDataStream out(&file);
     out.setByteOrder(QDataStream::LittleEndian);
     constexpr int tags=20;
-    constexpr quint32 bits=8+2+12*tags+4,make=bits+6,model=make+6,unique=model+8;
-    constexpr quint32 matrix=unique+12,neutral=matrix+72,strip=neutral+24;
+    // Pad short names so TIFF stores all three ASCII values out of line.
+    auto ascii=[](QByteArray s) {
+        s.append(char(0));
+        return s.leftJustified(std::max<qsizetype>(6,(s.size()+1)&~qsizetype(1)),char(0));
+    };
+    const auto manufacturer=ascii(brand),camera=ascii(name),full=ascii(brand+" "+name);
+    const quint32 bits=8+2+12*tags+4,make=bits+6,model=make+manufacturer.size(),unique=model+camera.size();
+    const quint32 matrix=unique+full.size(),neutral=matrix+72,strip=neutral+24;
     out<<quint16(0x4949)<<quint16(42)<<quint32(8)<<quint16(tags);
     auto tag=[&](quint16 id,quint16 type,quint32 n,quint32 value){out<<id<<type<<n<<value;};
     tag(256,4,1,w);tag(257,4,1,h);tag(258,3,3,bits);
-    tag(259,3,1,1);tag(262,3,1,34892);tag(271,2,5,make);tag(272,2,7,model);
+    tag(259,3,1,1);tag(262,3,1,34892);tag(271,2,manufacturer.size(),make);tag(272,2,camera.size(),model);
     tag(273,4,1,strip);tag(274,3,1,1);tag(277,3,1,3);tag(278,4,1,h);
     tag(279,4,1,w*h*6);tag(284,3,1,1);tag(50706,1,4,0x401);tag(50707,1,4,0x101);
-    tag(50708,2,12,unique);tag(50717,4,1,65535);tag(50721,10,9,matrix);
+    tag(50708,2,full.size(),unique);tag(50717,4,1,65535);tag(50721,10,9,matrix);
     tag(50728,5,3,neutral);tag(50778,3,1,21);
     out<<quint32(0)<<quint16(16)<<quint16(16)<<quint16(16);
-    out.writeRawData("Test\0\0Linear\0\0Test Linear",26);
+    for(const auto &s:{manufacturer,camera,full})out.writeRawData(s.constData(),s.size());
     for(int i=0;i<9;++i)out<<qint32(i%4==0)<<qint32(1);
-    for(int i=0;i<3;++i)out<<quint32(1)<<quint32(1);
+    if(brand=="Test")for(int i=0;i<3;++i)out<<quint32(1)<<quint32(1);
+    else out<<quint32(1)<<quint32(2)<<quint32(1)<<quint32(1)<<quint32(2)<<quint32(3);
     if(file.pos()!=strip)return false;
     for(int i=0;i<w*h;++i)out<<red<<quint16(5500)<<quint16(5000);
     if(rgbPreview) {
@@ -525,6 +532,36 @@ private slots:
         w.reset();
     }
 
+    void cameraIdentification() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto file=dir.filePath("camera.dng");
+        auto check=[&](QByteArray make,QByteArray model,QString expected) {
+            QVERIFY(makeDng(file,6500,false,160,100,make,model));
+            auto raw=RawPhoto::open(file);
+            QVERIFY(raw->linear);
+            QCOMPARE(raw->matrixOnly(),expected.isEmpty());
+            if(!expected.isEmpty())QCOMPARE(raw->profile->camera,expected);
+        };
+        for(const auto &name:Profile::installedNames(dataRoot())) {
+            auto split=name.indexOf(' ',name.startsWith("Arashi Vision ")?7:0);
+            QVERIFY(split>0);
+            check(name.left(split).toLatin1(),name.mid(split+1).toLatin1(),name);
+        }
+        check("Canon","Canon EOS 400D","Canon Digital Rebel XTi");
+        check("Canon","Canon EOS DIGITAL REBEL XTi","Canon Digital Rebel XTi");
+        check("Canon","EOS Rebel SL3","Canon EOS 200D II");
+        check("Canon","Canon EOS 250D","Canon EOS 200D II");
+        check("Canon","Canon EOS R5m2","Canon EOS R5 Mark II");
+        check("NIKON CORPORATION","NIKON D850","Nikon D850");
+        check("DJI","L1D-20c","Hasselblad L1D-20c");
+        check("FUJIFILM","GFX100","Fujifilm GFX 100");
+        check("Insta360","X5","Arashi Vision Insta360 X5");
+        check("FUJIFILM","GFX100 II",{});
+        check("Canon","EOS 5DS R",{});
+        check("NIKON CORPORATION","NIKON D800",{});
+    }
+
     void localFileAndExport() {
         QTemporaryDir dir;
         auto source=dir.filePath("source.DnG"), png=dir.filePath("out.png"),json=dir.filePath("out.json");
@@ -536,7 +573,7 @@ private slots:
         QVERIFY(still.save(jpg));
         for(const auto &suffix:{"jpg","JPEG","png","tif","TIFF","heic","webp","json"})
             QVERIFY(!RawPhoto::accepts("photo."+QString(suffix)));
-        for(const auto &suffix:{"CR3","cr3","Cr3","ORF","orf","OrF","nef","NEF","dng","DNG"})
+        for(const auto &suffix:{"ARW","cr2","CR3","Cr3","ORF","OrF","nef","NEF","dng","DNG","raf","Rw2"})
             QVERIFY(RawPhoto::accepts("photo."+QString(suffix)));
         w->openFiles({png,jpg});
         QVERIFY(w->empty());
