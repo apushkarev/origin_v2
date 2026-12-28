@@ -24,13 +24,15 @@ Keep the CMake [Qt 6 Widgets](https://doc.qt.io/qt-6/qtwidgets-index.html) shell
 
 The initial GPU backend uses native Metal compute on macOS behind the Qt worker interface. The production CPU path remains the reference and fallback. Evaluate a portable compute backend or Direct3D 12 on Windows using the same CPU fixtures. Measure readback and monitor conversion before moving presentation to a native texture.
 
+**Windows output.** Keep HDR PQ preview and export exclusive to macOS until Windows HDR can be tested on a suitable display. Validate sRGB, Display P3, ACEScct TIFF and Linear DNG on Windows. Retain SDR JPEG XL and AVIF when their encoders are available. Use the [SDR-only checks](BUILD.md#verification) for shared edit files.
+
 **Decision test.** Render one real preview and a test ramp through a 33³ tricubic lookup, scene exposure and OpenDRT. Measure cold startup, warm slider-to-display latency, memory, copies and parity. Try a 2 MP preview with a provisional p95 target of 50 ms for warm exposure updates on a named reference Mac. Ensure a CPU-only build can render the same file. Compile an early Windows build and require a real D3D12 render comparison before claiming parity. Record hardware and drivers. If the Rust bridge or packaging outweighs the benefit, keep the same fixtures and image API in C++/Qt and evaluate wgpu-native. Keep a single production CPU implementation.
 
 ### O0a · Main window
 
 | Region | Implementation reference |
 |---|---|
-| Header | Origin 2, Open, Undo, Redo, Out color space (sRGB, Display P3 or HDR PQ · 1000 nits) and Export. Save the output space per photo and default to sRGB when absent. Show export success for 3.6 seconds in the space between Redo and Out color space. Fade it out without changing the viewer size. |
+| Header | Origin 2, Open, Undo, Redo, Out color space (sRGB, Display P3 and, on macOS, HDR PQ · 1000 nits) and Export. Save the output space per photo and default to sRGB when absent. Show export success for 3.6 seconds in the space between Redo and Out color space. Fade it out without changing the viewer size. |
 | Image header | Previous and next, filename, position, camera model, shutter speed, aperture, ISO, hold-to-Compare, clipping and grid. Omit missing capture data. On narrow windows put the capture details under the filename inside the same bar. Click the filename to open Photo info without switching tools. |
 | Viewer | Fit to the physical image area with a small margin. At 100% map one image pixel to one device pixel. Support pan, wheel zoom about the pointer, double-click to toggle Fit and 100%. Preserve framing when comparing. |
 | Lower toolbar | Filmstrip and hand on the left. Center zoom out, Fit, 100% and zoom in. Place Crop, Perspective correction and Rotate 90° clockwise on the right. The filmstrip opens beneath the viewer with an outlined selection and an edit mark. |
@@ -249,7 +251,7 @@ Version 0.11.0 supports edited AP1 / ACEScct TIFF on CPU and Metal. This 16-bit 
 | AP1 / ACEScct | Apply the [ACEScct encoding](https://docs.acescentral.com/encodings/acescct/) to the same AP1 branch. Provide the existing 16-bit TIFF workflow with explicit metadata and out-of-range count, plus float where needed. Verify black ≈ 0.072906, 18% ≈ 0.413588 and unity ≈ 0.554795. No Rec.709 tag or display rendering. |
 | Linear DNG | Reconstruct, recover, apply camera WB, Profile EV, tint and the full matrix or SSF transform. Store XYZ D50 as LinearRaw with recoverable headroom. |
 | sRGB and Display P3 | Bake the grade and OpenDRT once at the selected crop’s native dimensions. Embed ICC in TIFF (8/16, ZIP or none), JPEG, JPEG XL and PNG. Use color tags in 10-bit AVIF. |
-| Rec.2100 PQ | Limit the BT.2020 image to P3-D65 with a 1,000-nit peak, show a 203-nit guide and export absolute ST 2084 as 10/12/16-bit JPEG XL or 10-bit AVIF. |
+| Rec.2100 PQ (macOS only) | Limit the BT.2020 image to P3-D65 with a 1,000-nit peak, show a 203-nit guide and export absolute ST 2084 as 10/12/16-bit JPEG XL or 10-bit AVIF. |
 
 **DNG interoperability.** The native 16-bit layout uses a D50 neutral and identity ColorMatrix. Check orientation, headroom, profile gains and the absence of double WB. Origin and rawpy round trips and ExifTool validation are covered. Additional developer checks and the [Adobe SDK validator](https://helpx.adobe.com/camera-raw/digital-negative.html) remain useful.
 

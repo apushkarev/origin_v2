@@ -1,6 +1,7 @@
 #include "window.h"
 #include "edits.h"
 #include "exportdialog.h"
+#include "hdr_kernel.h"
 #include <QtTest>
 
 using namespace origin;
@@ -1142,19 +1143,83 @@ private slots:
         for(qsizetype i=0;i<preview.sizeInBytes();++i)peak=std::max(peak,std::abs(a[i]-b[i]));
         qInfo()<<"Publish preview vs PNG peak"<<peak;
         QVERIFY(peak<=1);
-        item<QComboBox>("output")->setCurrentIndex(2);
+        if(hdrOutputEnabled)item<QComboBox>("output")->setCurrentIndex(hdr::Target);
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),30000);
-        QCOMPARE(inspector->displayedFrame().edr.size(),preview.size());
+        QCOMPARE(inspector->displayedFrame().edr.size(),hdrOutputEnabled?preview.size():QSize(0,0));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(inspector->displayedFrame().metal);
         btn("adjust")->click();
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QVERIFY(view->fit());
-        QVERIFY(inspector->displayedFrame().edr.size()==view->fitPixels());
+        QCOMPARE(inspector->displayedFrame().edr.size(),hdrOutputEnabled?view->fitPixels():QSize(0,0));
         w.reset();
         prefs.remove("outputSpace");
     }
 
+    void sdrOnlyOutput() {
+        if(hdrOutputEnabled)QSKIP("Run with ORIGIN_HDR_OUTPUT=OFF or on an SDR-only platform");
+        QTemporaryDir dir;
+        const auto source=dir.filePath("from-mac.dng");
+        QVERIFY(makeDng(source));
+        Catalog c;
+        auto grade=RawPhoto::open(source)->defaults(c);
+        grade.outputSpace=hdr::Target;
+        grade.values["ev"]=.75;
+        writeSidecar(source,grade,Framing::Camera,{});
+        const auto p3=dir.filePath("p3.dng");
+        QVERIFY(makeDng(p3));
+        grade.outputSpace=1;
+        writeSidecar(p3,grade,Framing::Camera,{});
+        auto open=[&] {
+            w=std::make_unique<Window>();w->show();w->openFiles({source,p3});
+        };
+        open();QTRY_VERIFY(w->ready());
+        auto *output=item<QComboBox>("output");
+        QCOMPARE(output->count(),2);
+        QCOMPARE(output->currentText(),"sRGB");
+        QCOMPARE(num("ev")->value(),.75);
+        QVERIFY(w->findChild<Inspector *>()->displayedFrame().edr.isNull());
+        QVERIFY(!w->findChild<QLabel *>("edrStatus"));
+        btn("export")->click();
+        auto *dialog=item<ExportDialog>("exportDialog");
+        auto *type=item<QComboBox>("exportType");
+        for(int i=0;i<type->count();++i) {
+            type->setCurrentIndex(i);
+            QVERIFY(!dialog->findChild<QPushButton *>("exportColor3"));
+            QCOMPARE(dialog->displayTarget(),0);
+        }
+        type->setCurrentText("TIFF");
+        btn("exportColor2")->click();
+        QVERIFY(dialog->options().acesCct());
+        btn("cancel")->click();
+        ExportOptions png;
+        png.format=FileFormat::Png;
+        const auto file=dir.filePath("sdr.png");
+        QVERIFY(w->exportSelection(file,png,hdr::Target).contains("HDR PQ"));
+        QVERIFY(!QFile::exists(file));
+        QCOMPARE(w->exportSelection(file,png,std::nullopt),QString());
+        QCOMPARE(QImage(file).colorSpace(),targetSpace(0));
+        QTest::keyClick(w.get(),Qt::Key_A,Qt::ControlModifier);
+        btn("export")->click();
+        auto *batch=item<ExportDialog>("exportDialog");
+        item<QComboBox>("exportType")->setCurrentText("PNG");
+        QVERIFY(!batch->exportSpace());
+        QCOMPARE(w->exportSelection(dir.path(),png,batch->exportSpace()),QString());
+        QCOMPARE(QImage(dir.filePath("from-mac-origin.png")).colorSpace(),targetSpace(0));
+        QCOMPARE(QImage(dir.filePath("p3-origin.png")).colorSpace(),targetSpace(1));
+        btn("cancel")->click();
+        num("ev")->setValue(.5);
+        QTRY_VERIFY(w->ready());w.reset();
+        const auto saved=readSidecar(source)["settings"].toObject();
+        QCOMPARE(saved["outputSpace"].toString(),"HDR PQ");
+        QCOMPARE(saved["ev"].toDouble(),.5);
+        open();QTRY_VERIFY(w->ready());
+        item<QComboBox>("output")->activated(0);
+        QTRY_VERIFY(w->ready());w.reset();
+        QCOMPARE(readSidecar(source)["settings"].toObject()["outputSpace"].toString(),"sRGB");
+    }
+
     void hdrOutput() {
+        if(!hdrOutputEnabled)QSKIP("HDR output disabled");
         if(!ExportOptions::hasJxl())QSKIP("JPEG XL unavailable");
         QSettings prefs;
         prefs.remove("export");prefs.remove("outputSpace");
@@ -1240,6 +1305,7 @@ private slots:
     }
 
     void hdrPhotograph() {
+        if(!hdrOutputEnabled)QSKIP("HDR output disabled");
         const auto path=qEnvironmentVariable("ORIGIN_D3500_TEST");
         if(path.isEmpty())QSKIP("Set ORIGIN_D3500_DIR to exercise HDR zoom");
         QTemporaryDir dir;

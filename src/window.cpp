@@ -412,7 +412,7 @@ Window::Window(bool gallery) {
             photo.edit.values.insert({{"temp",6250},{"tint",3},{"ev",.3},{"contrast",8},{"highlightAmount",-.19},
                                       {"shadowAmount",.18},{"whites",5},{"blacks",-6}});
         }
-        addPhoto(photo,loadExample(photo.paths[photo.edit.outputSpace],photo.edit.outputSpace),true);
+        addPhoto(photo,loadExample(photo.paths[photo.edit.displayTarget()],photo.edit.displayTarget()),true);
     }
     select(0);
 }
@@ -509,20 +509,16 @@ QWidget *Window::header() {
     caption->setObjectName("displayPath");
     caption->setToolTip("Saved with this photo for preview and rendered RGB exports");
     h->addWidget(monitor);h->addWidget(caption);
-    output=combo("output",{"sRGB","Display P3","HDR PQ · 1000 nits"},true);
-    output->setItemData(hdr::Target,"Rec.2100 PQ · BT.2020 with P3-D65 gamut · reference white 203 nits",Qt::ToolTipRole);
+    output=combo("output",{"sRGB","Display P3"},true);
+    if(hdrOutputEnabled) {
+        output->addItem("HDR PQ · 1000 nits");
+        output->setItemData(hdr::Target,"Rec.2100 PQ · BT.2020 with P3-D65 gamut · reference white 203 nits",Qt::ToolTipRole);
+    }
     caption->setBuddy(output);
     output->setAccessibleName(caption->text());
-    connect(output,&QComboBox::currentIndexChanged,this,[this](int id){
-        if(index<0 || id<0 || id==target)return;
-        if(id==hdr::Target && photos[index].sample()) {
-            setOutputSpace(target);
-            return;
-        }
-        auto next=photos[index].edit;
-        next.outputSpace=id;
-        edit(next);
-    });
+    connect(output,&QComboBox::currentIndexChanged,this,&Window::chooseOutputSpace);
+    // Reselecting the active sRGB fallback explicitly replaces a saved HDR target.
+    if(!hdrOutputEnabled)connect(output,&QComboBox::activated,this,&Window::chooseOutputSpace);
     h->addWidget(output);h->addWidget(divider());h->addSpacing(6);
     exportButton=button("export","Export","export","Export selected photos");
     exportButton->setIcon(glyph("export",QColor("#201708")));
@@ -609,17 +605,19 @@ QWidget *Window::viewer() {
     });
     line->addWidget(minus);line->addWidget(fit);line->addWidget(actual);line->addWidget(plus);
     line->addStretch();
-    auto *edrLabel=new QLabel;
-    edrLabel->setObjectName("edrStatus");
-    edrLabel->setFixedWidth(86);
-    edrLabel->hide();
-    connect(view,&ImageView::monitorChanged,edrLabel,[edrLabel](const QString &s){
-        edrLabel->setVisible(!s.isEmpty());
-    },Qt::QueuedConnection);
-    edrLabel->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
-    edrLabel->setToolTip("Available screen headroom relative to white. The waveform and export always use the full HDR master.");
-    connect(view,&ImageView::monitorChanged,edrLabel,&QLabel::setText,Qt::QueuedConnection);
-    line->addWidget(edrLabel);
+    if(hdrOutputEnabled) {
+        auto *edrLabel=new QLabel;
+        edrLabel->setObjectName("edrStatus");
+        edrLabel->setFixedWidth(86);
+        edrLabel->hide();
+        connect(view,&ImageView::monitorChanged,edrLabel,[edrLabel](const QString &s){
+            edrLabel->setVisible(!s.isEmpty());
+        },Qt::QueuedConnection);
+        edrLabel->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        edrLabel->setToolTip("Available screen headroom relative to white. The waveform and export always use the full HDR master.");
+        connect(view,&ImageView::monitorChanged,edrLabel,&QLabel::setText,Qt::QueuedConnection);
+        line->addWidget(edrLabel);
+    }
     geometryControls(v,line);
     v->addWidget(tools);
     film=filmstrip();
@@ -703,8 +701,8 @@ void Window::startThumbnail(int n) {
     });
     // Workers only see snapshots. In particular, WB and Auto Curves are
     // resolved independently from each destination's own sensor samples.
-    job->setFuture(QtConcurrent::run(&thumbPool,[path=p.paths[p.sample()?p.edit.outputSpace:0],example=p.sample(),
-            crop=p.framing,grade=p.edit,base=p.base,catalog=allLights,space=p.edit.outputSpace]() -> QImage {
+    job->setFuture(QtConcurrent::run(&thumbPool,[path=p.paths[p.sample()?p.edit.displayTarget():0],example=p.sample(),
+            crop=p.framing,grade=p.edit,base=p.base,catalog=allLights,space=p.edit.displayTarget()]() -> QImage {
         try {
             if(example)
                 return Thumbnail::prepare(origin::render(loadExample(path,space),catalog,grade,space).screen);
@@ -786,7 +784,7 @@ void Window::paste() {
         Edit next=*clipboard;
         // A copied grade should not move another photo's subject or horizon.
         next.geometry=p.edit.geometry;
-        if(p.sample() && next.outputSpace==hdr::Target)next.outputSpace=p.edit.outputSpace;
+        if((p.sample() || !hdrOutputEnabled) && next.outputSpace==hdr::Target)next.outputSpace=p.edit.outputSpace;
         // Keep the destination camera, calibration and any incompatible source.
         if(clipboardRaw!=p.rawFile || next.camera!=p.edit.camera ||
            next.matrixOnly()!=p.base.matrixOnly()) {
@@ -811,7 +809,7 @@ void Window::paste() {
 void Window::select(int n,bool preserve) {
     if(n<0 || n>=photos.size())return;
     auto &p=photos[n];
-    const int space=p.edit.outputSpace;
+    const int space=p.edit.displayTarget();
     const bool reframed=p.raw && p.raw->framing!=p.framing;
     if(p.rawFile && (!p.raw || p.initialTarget!=space || reframed)) {
         auto raw=p.raw;
@@ -844,7 +842,7 @@ void Window::select(int n,bool preserve) {
     viewportTimer.stop();displayClip=false;
     if(!preserve) {selected={n};anchor=n;}
     index=n;input=source;
-    static_cast<QStandardItemModel *>(output->model())->item(hdr::Target)->setEnabled(!p.sample());
+    if(hdrOutputEnabled)static_cast<QStandardItemModel *>(output->model())->item(hdr::Target)->setEnabled(!p.sample());
     setOutputSpace(space);
     welcome->hide();workspace->show();output->setEnabled(true);exportButton->setEnabled(true);
     data=allLights;
@@ -903,6 +901,17 @@ void Window::history(bool forward) {
     to.append(p.edit);p.edit=from.takeLast();queueEdits(index);sync();
 }
 
+void Window::chooseOutputSpace(int space) {
+    if(index<0 || space<0 || space>=output->count() || space==photos[index].edit.outputSpace)return;
+    if(space==hdr::Target && photos[index].sample()) {
+        setOutputSpace(target);
+        return;
+    }
+    auto next=photos[index].edit;
+    next.outputSpace=space;
+    edit(next);
+}
+
 void Window::setOutputSpace(int space) {
     target=space;
     const QSignalBlocker block(output);
@@ -911,9 +920,11 @@ void Window::setOutputSpace(int space) {
 
 void Window::sync() {
     const auto &p=photos[index];
-    const bool spaceChanged=target!=p.edit.outputSpace;
+    const bool spaceChanged=target!=p.edit.displayTarget();
+    output->setToolTip(p.edit.outputSpace!=p.edit.displayTarget()
+        ? "Using sRGB for this HDR photo. Choose a color space to replace the saved HDR setting." : QString());
     if(spaceChanged) {
-        setOutputSpace(p.edit.outputSpace);
+        setOutputSpace(p.edit.displayTarget());
         if(p.sample())input=loadExample(p.paths[target],target);
         original={};
     }
@@ -1458,7 +1469,7 @@ void Window::importPhotos(const QStringList &paths,bool replace,bool silent) {
                 try {entry.upgraded=restoreSettings(p.lastSaved,catalog,p.edit,p.lights,matrixCamera);}
                 catch(const std::exception &) {p.rejectedSidecar=snapshot;}
                 if(raw) {
-                    const int t=p.edit.outputSpace;
+                    const int t=p.edit.displayTarget();
                     auto frame=raw->render(first?p.base:p.edit,catalog,t,false,RenderMode::Preview);
                     entry.image=frame.screen.scaled(320,320,Qt::KeepAspectRatio,Qt::SmoothTransformation);
                     if(first) {
@@ -1602,8 +1613,9 @@ QString Window::exportFiles(const QList<int> &order,const QString &dest,const Ex
     jobs.reserve(order.size());
     for(int n:order) {
         const auto &p=photos[n];
-        const int output=space.value_or(p.edit.outputSpace);
-        if(output<0 || output>hdr::Target)return "Unknown color space.";
+        const int output=space.value_or(p.edit.displayTarget());
+        try {validateDisplayTarget(output);}
+        catch(const std::exception &ex) {return QString::fromUtf8(ex.what());}
         if(output==hdr::Target && p.sample())return "HDR needs a RAW source.";
         jobs.push_back({p.name,p.paths[p.sample()?output:0],p.edit,p.base,p.framing,p.sample(),p.raw});
         jobs.back().edit.outputSpace=output;
@@ -1660,8 +1672,8 @@ void Window::exportDialog() {
     if(index<0 || selected.isEmpty())return;
     const bool batch=selected.size()>1;
     const bool raw=std::all_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].rawFile;});
-    const bool mixed=std::any_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].edit.outputSpace!=target;});
-    const bool hdrSelection=std::any_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].edit.outputSpace==hdr::Target;});
+    const bool mixed=std::any_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].edit.displayTarget()!=target;});
+    const bool hdrSelection=std::any_of(selected.cbegin(),selected.cend(),[&](int n){return photos[n].edit.displayTarget()==hdr::Target;});
     const int space=hdrSelection?hdr::Target:target;
     auto options=ExportDialog::lastUsed(space);
     if(publishing)options.longEdge=inspector->publishEdge();
@@ -1677,7 +1689,7 @@ void Window::exportDialog() {
     });
     // A batch override belongs to the export only. A single-photo choice
     // also updates the live preview and that photo's edit.
-    if(!batch)connect(dialog,&ExportDialog::spaceChanged,output,&QComboBox::setCurrentIndex);
+    if(!batch)connect(dialog,&ExportDialog::spaceChanged,this,&Window::chooseOutputSpace);
     connect(dialog->save,&QPushButton::clicked,dialog,[this,dialog,batch]{
         const auto o=dialog->options();
         const auto &photo=photos[index];

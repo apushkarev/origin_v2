@@ -165,6 +165,7 @@ struct Output : SceneGrade {
     Output(const Edit &e,const Catalog &data,int t)
         :SceneGrade(e.film.enabled?data.defaults:e,data),edit(e),
          postCat(creativeCat(data,e.values["temp"],e.values["tint"])),target(t) {
+        validateDisplayTarget(target);
         const auto &line=data.defaults.curves[0][0];
         for(int k=0;k<2;++k)for(int c=0;c<3;++c)
             active[k][c]=edit.curves[k][0]!=line || edit.curves[k][c+1]!=line;

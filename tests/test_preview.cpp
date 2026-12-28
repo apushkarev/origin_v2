@@ -602,30 +602,37 @@ void integration(const Catalog &c) {
     check(difference(printed.pixels.copy(31,27,303,200),printed.detail.pixels)<=1,"Film tile mismatch");
     check(printed.detail.metalFilm==printed.metalFilm,"Film zoom renderer");
     filmOrder(raw,c,film);
-    auto hdrFilm=film;
-    hdrFilm.values["ev"]=2;
-    auto hdrFrame=raw.renderFit(hdrFilm,c,hdr::Target,native,RenderMode::Preview);
-    check(hdrFrame.edr.size()==native,"Missing half-float fit buffer");
-    check(hdrFrame.metal || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"HDR preview fallback");
-    const auto samples=hdrFrame.scopeValues();
-    check(samples.size()==size_t(native.width()*native.height()),"Wrong HDR grid");
-    for(size_t i=0;i<samples.size();i+=71) {
-        const auto &s=samples[i].display;
-        const auto linear=hdr::linear2020({s[0],s[1],s[2]});
-        check(std::abs(hdr::y2020(linear)-hdr::nits(s[3]*hdr::peakCode()))<.15,"HDR Y is not linear");
-        const auto p3=hdr::p3(linear);
-        const auto *px=reinterpret_cast<const qfloat16 *>(hdrFrame.edr.constBits())+4*i;
-        for(int k=0;k<3;k++)check(std::abs(px[k]*hdr::white()-p3[k])<.65,"EDR preview differs from scope");
-    }
-    for(int mode:{0,1,2})for(bool filtered:{false,true}) {
-        bool gpu=false;
-        const auto metal=waveImage(hdrFrame,{257,165},false,mode,filtered,&gpu);
-        if(gpu) {
-            qputenv("ORIGIN_WAVEFORM_CPU","1");
-            auto cpu=waveImage(hdrFrame,{257,165},false,mode,filtered);
-            qunsetenv("ORIGIN_WAVEFORM_CPU");
-            check(difference(metal,cpu)<=2,"HDR waveform CPU and Metal differ");
-        } else check(!qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SCOPES_METAL"),"HDR waveform fallback");
+    if(hdrOutputEnabled) {
+        auto hdrFilm=film;
+        hdrFilm.values["ev"]=2;
+        auto hdrFrame=raw.renderFit(hdrFilm,c,hdr::Target,native,RenderMode::Preview);
+        check(hdrFrame.edr.size()==native,"Missing half-float fit buffer");
+        check(hdrFrame.metal || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"HDR preview fallback");
+        const auto samples=hdrFrame.scopeValues();
+        check(samples.size()==size_t(native.width()*native.height()),"Wrong HDR grid");
+        for(size_t i=0;i<samples.size();i+=71) {
+            const auto &s=samples[i].display;
+            const auto linear=hdr::linear2020({s[0],s[1],s[2]});
+            check(std::abs(hdr::y2020(linear)-hdr::nits(s[3]*hdr::peakCode()))<.15,"HDR Y is not linear");
+            const auto p3=hdr::p3(linear);
+            const auto *px=reinterpret_cast<const qfloat16 *>(hdrFrame.edr.constBits())+4*i;
+            for(int k=0;k<3;k++)check(std::abs(px[k]*hdr::white()-p3[k])<.65,"EDR preview differs from scope");
+        }
+        for(int mode:{0,1,2})for(bool filtered:{false,true}) {
+            bool gpu=false;
+            const auto metal=waveImage(hdrFrame,{257,165},false,mode,filtered,&gpu);
+            if(gpu) {
+                qputenv("ORIGIN_WAVEFORM_CPU","1");
+                auto cpu=waveImage(hdrFrame,{257,165},false,mode,filtered);
+                qunsetenv("ORIGIN_WAVEFORM_CPU");
+                check(difference(metal,cpu)<=2,"HDR waveform CPU and Metal differ");
+            } else check(!qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SCOPES_METAL"),"HDR waveform fallback");
+        }
+    } else {
+        bool rejected=false;
+        try {raw.renderFit(film,c,hdr::Target,native,RenderMode::Preview);}
+        catch(const std::exception &ex) {rejected=QString::fromUtf8(ex.what()).contains("HDR PQ");}
+        check(rejected,"Explicit HDR preview accepted on an SDR-only build");
     }
     film.film.enabled=false;
     check(raw.renderFit(film,c,0,native,RenderMode::Preview).pixels==before.pixels,"Film bypass");
@@ -667,7 +674,7 @@ void integration(const Catalog &c) {
         check(result.pixels!=automatic.pixels,"Lost manual Display curve");
         verify(raw,e,c,native,0);
         verify(raw,e,c,{389,247},1);
-        verify(raw,e,c,{389,247},hdr::Target);
+        if(hdrOutputEnabled)verify(raw,e,c,{389,247},hdr::Target);
         auto path=temp.filePath(mode==AutoCurve::PerChannel?"A.tif":"B.tif");
         ExportOptions options;
         options.gpu=false;options.zip=false;

@@ -274,6 +274,8 @@ See [file layout, tests and codec setup](research/preview/export.md).
 
 ## HDR photographs
 
+**HDR preview and export are available only on macOS.** An SDR-only build opens a photo saved with HDR PQ in sRGB and uses sRGB for that photo in batch exports. Other edits preserve the original HDR choice in the source sidecar. To replace it, select **sRGB** or **Display P3** explicitly. JPEG XL and AVIF still support SDR when their encoders are installed.
+
 Open a RAW file and select **Out color space → HDR PQ · 1000 nits**. In **Export**, choose **JPEG XL** or **AVIF** and check that **HDR PQ** is selected. In single-photo Export, choosing a display TIFF, JPEG or PNG switches an HDR photo to sRGB. The scene TIFF and Linear DNG keep their own processing paths. The rendered example gallery only supports SDR.
 
 OpenDRT 1.1.0 Standard renders a 1,000-nit Rec.2100 PQ master with P3-D65 colors in BT.2020. The 203-nit guide marks reference white. OpenDRT determines the actual exposure mapping. An ungraded linear AP1 neutral at 0.18 lands near 14.3 nits and 1.0 near 147.7 nits. Manual Display curves and Auto Curves operate in that order across 0–1,000 nits of PQ. The exporter encodes absolute ST 2084, where 1,000 nits maps to about 0.7518.

@@ -45,7 +45,8 @@ inline const QStringList switchableSections=gradingSections+filmSections+QString
 // Stable names in edit sidecars, in output selector order.
 inline const QStringList outputSpaces{"sRGB","Display P3","HDR PQ"};
 struct Edit {
-    int outputSpace=0;
+    int outputSpace=0; // Saved intent, including HDR grades opened on another platform.
+    int displayTarget() const;
     Geometry geometry;
     FilmSettings film;
     QMap<QString, double> values;

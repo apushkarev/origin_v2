@@ -27,7 +27,7 @@ After conversion, adjust exposure, contrast, shadows, highlights, saturation and
 | ACES AP1 / ACEScct | Scene-referred 16-bit TIFF for further grading |
 | sRGB | Standard web and SDR delivery |
 | Display P3 | Wide-gamut SDR delivery |
-| HDR PQ | ST 2084 at 1,000 nits, P3-D65 colors in a Rec. 2020 container, exported as JPEG XL or AVIF |
+| HDR PQ (macOS only) | ST 2084 at 1,000 nits, P3-D65 colors in a Rec. 2020 container, exported as JPEG XL or AVIF |
 
 [Export](MANUAL.md#export) also offers conversion-only Linear DNG in XYZ D50.
 

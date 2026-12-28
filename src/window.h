@@ -77,6 +77,7 @@ private:
     std::shared_ptr<PublishSource> publishCache;
     Frame publishBefore;
     void setOutputSpace(int space);
+    void chooseOutputSpace(int space);
     void configureViewer();
     void renderPublish();
     std::optional<Edit> previewEdit;

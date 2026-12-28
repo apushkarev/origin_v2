@@ -30,7 +30,7 @@ int develop(const QCommandLineParser &parser) {
             if(!ok || o.longEdge==0)origin::fail("Use --fit with 1920, 2560 or 3840.");
         }
         o.tiffBits=parser.value("bits").toInt();
-        const bool pq=parser.isSet("hdr");
+        const bool pq=origin::hdrOutputEnabled && parser.isSet("hdr");
         if(pq && (parser.isSet("p3") || (o.format!=F::Avif && o.format!=F::Jxl)))
             origin::fail("Use --hdr with JPEG XL or AVIF and without --p3.");
         const int target=pq?origin::hdr::Target:int(parser.isSet("p3"));
@@ -113,7 +113,7 @@ int main(int argc,char **argv) {
     parser.addOption({"lamp","Select a scene light for export, e.g. D50, Sun-50, P4570 or Custom.","id"});
     parser.addOption({"profile-ev","Pre-profile exposure for export.","stops","0"});
     parser.addOption({"exposure","Scene exposure for export.","stops","0"});
-    parser.addOption({"hdr","Rec.2100 PQ, 1000 nits, P3-D65 limited. JPEG XL defaults to 12-bit."});
+    if(origin::hdrOutputEnabled)parser.addOption({"hdr","Rec.2100 PQ, 1000 nits, P3-D65 limited. JPEG XL defaults to 12-bit."});
     parser.addOption({"speed","AVIF speed, 0 to 10.","speed","7"});
     parser.addOption({"p3","Use Display P3 for export."});
     parser.addOption({"acescct","Export a 16-bit AP1 / ACEScct TIFF before the display transform."});

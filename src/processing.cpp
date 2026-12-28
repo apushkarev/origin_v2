@@ -1,4 +1,5 @@
 #include "processing.h"
+#include "output.h"
 #include "profile.h"
 #include "hdr_kernel.h"
 #include "film.h"
@@ -149,6 +150,11 @@ bool Edit::setNeutral(double r,double g,double b) {
     sampled=std::array{g/r,1.,g/b};
     wb="Sampled";
     return true;
+}
+
+int Edit::displayTarget() const {
+    // Editing an unrelated slider on an SDR build must not rewrite the Mac's HDR choice.
+    return !hdrOutputEnabled && outputSpace==hdr::Target ? 0 : outputSpace;
 }
 
 QJsonObject Edit::json() const {

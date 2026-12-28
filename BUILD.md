@@ -27,6 +27,8 @@ The development app uses the Qt SDK. For a movable bundle, deploy Qt with `macde
 
 ## Verification
 
+HDR PQ output defaults to on for macOS and is unavailable on other platforms. To exercise the Windows output restrictions on a Mac, configure a separate build with `-DORIGIN_HDR_OUTPUT=OFF`. Run the same tests in that build. They check the SDR-only selectors, saved HDR edits, mixed batch exports and rejection of explicit HDR requests. This checks the output restrictions independently of Windows compilation and display drivers.
+
 The default tests use the installed camera library, generated Linear DNGs, numerical fixtures and temporary projects. To exercise the source copy, unset `ORIGIN_DATA` and `ORIGIN_TRICHROMATE` and avoid adjacent data overrides.
 
 - `native_ui` checks model selection through LibRaw, including regional aliases, similar model names and matrix-only fallbacks. Synthetic metadata checks cannot certify every camera’s native compression modes.

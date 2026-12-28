@@ -116,6 +116,7 @@ QSlider *ExportDialog::slider(QString name,int low,int high,int value,int scale)
 
 ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const ExportOptions &o,bool mixedSpaces)
     :QDialog(parent),displaySpace(space),tiffAces(o.tiffAces) {
+    if(!hdrOutputEnabled && space==hdr::Target)space=displaySpace=0;
     setObjectName("exportDialog");
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle("Export");
@@ -149,8 +150,10 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         initial=ExportOptions::hasJxl()?FileFormat::Jxl:FileFormat::Avif;
     format->setCurrentIndex(std::max(0,format->findData(int(initial))));
     line("Format",format);
-    color=new Segments("exportColor",{"sRGB","Display P3","AP1 / ACEScct","HDR PQ"},space==hdr::Target?3:space);
-    color->option(3)->setToolTip("Rec.2100 PQ · P3-D65 limited · 1,000 nits · 203-nit white guide");
+    QStringList spaces{"sRGB","Display P3","AP1 / ACEScct"};
+    if(hdrOutputEnabled)spaces.append("HDR PQ");
+    color=new Segments("exportColor",spaces,space==hdr::Target?3:space);
+    if(hdrOutputEnabled)color->option(3)->setToolTip("Rec.2100 PQ · P3-D65 limited · 1,000 nits · 203-nit white guide");
     color->option(2)->setToolTip("16-bit scene TIFF including film and scene edits, before OpenDRT and display curves.");
     perPhoto=new QCheckBox("Use each photo’s saved color space");
     perPhoto->setObjectName("exportPerPhoto");
@@ -218,7 +221,7 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         if(displaySpace==hdr::Target && (jpeg || f==FileFormat::Png || (tiff && !tiffAces))) {
             selectSpace(0);
         }
-        color->option(3)->setVisible(jxl || avif);
+        if(hdrOutputEnabled)color->option(3)->setVisible(jxl || avif);
         jxlDepthLine->setVisible(jxl);
         avifDepth->setVisible(avif);
         avifQuality->parentWidget()->parentWidget()->setVisible(avif);

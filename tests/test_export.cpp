@@ -341,16 +341,18 @@ void verifyFit(const Catalog &c,const Edit &grade) {
     compare(before,clean);
     o.tiffBits=16;
     o.gpu=true;
+    if(hdrOutputEnabled) {
 #ifdef ORIGIN_HAS_JXL
-    o.format=FileFormat::Jxl;o.jxlBits=12;o.effort=2;
-    const auto codes=decodePQ(run("fit.jxl",hdr::Target),expected,12);
-    auto peak=*std::max_element(codes.begin(),codes.end());
-    check(peak>0 && peak<=std::round(hdr::peakCode()*4095),"Fit HDR range");
+        o.format=FileFormat::Jxl;o.jxlBits=12;o.effort=2;
+        const auto codes=decodePQ(run("fit.jxl",hdr::Target),expected,12);
+        auto peak=*std::max_element(codes.begin(),codes.end());
+        check(peak>0 && peak<=std::round(hdr::peakCode()*4095),"Fit HDR range");
 #endif
 #ifdef ORIGIN_HAS_AVIF
-    o.format=FileFormat::Avif;
-    verifyAvif(run("fit.avif",hdr::Target),expected,0);
+        o.format=FileFormat::Avif;
+        verifyAvif(run("fit.avif",hdr::Target),expected,0);
 #endif
+    }
     o.format=FileFormat::Dng;
     run("fit.dng",1);
     auto dng=RawPhoto::open(temp.filePath("fit.dng"));
@@ -400,7 +402,22 @@ void verify() {
     bool rejected=false;
     try {run("bad.tif",hdr::Target);}catch(const std::exception &){rejected=true;}
     check(rejected && !QFile::exists(temp.filePath("bad.tif")),"HDR written as SDR TIFF");
-    if(ExportOptions::hasJxl()) {
+    if(!hdrOutputEnabled) {
+        for(auto format:{FileFormat::Jxl,FileFormat::Avif}) {
+            ExportOptions options;
+            options.format=format;
+            const auto path=temp.filePath("blocked"+options.suffix());
+            bool blocked=false;
+            try {raw.exportImage(path,e,c,hdr::Target,options);}
+            catch(const std::exception &ex) {blocked=QString::fromUtf8(ex.what()).contains("HDR PQ");}
+            check(blocked && !QFile::exists(path) && !QFile::exists(path+".edits.json"),"HDR escaped SDR-only export guard");
+            if(format==FileFormat::Avif ? ExportOptions::hasAvif() : ExportOptions::hasJxl()) {
+                auto record=raw.exportImage(path,e,c,0,options);
+                check(record["target"]=="sRGB" && QFile::exists(path),"SDR codec was disabled with HDR");
+            }
+        }
+    }
+    if(hdrOutputEnabled && ExportOptions::hasJxl()) {
         ExportOptions scratch=o;
         o.format=FileFormat::Jxl;o.effort=2;
         std::vector<uint16_t> reference;
@@ -424,7 +441,7 @@ void verify() {
         }
         o=scratch;
     }
-    if(ExportOptions::hasAvif()) {
+    if(hdrOutputEnabled && ExportOptions::hasAvif()) {
         ExportOptions scratch=o;
         o.format=FileFormat::Avif;o.avifSpeed=10;
         for(int sampling:{0,1}) {

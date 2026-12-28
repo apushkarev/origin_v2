@@ -7,6 +7,14 @@
 #include <span>
 
 namespace origin {
+// Only the macOS display and export paths are validated for HDR.
+#if defined(Q_OS_MACOS) && defined(ORIGIN_HDR_OUTPUT)
+inline constexpr bool hdrOutputEnabled=true;
+#else
+inline constexpr bool hdrOutputEnabled=false;
+#endif
+void validateDisplayTarget(int target);
+
 struct ScenePixel;
 enum class FileFormat { Tiff, Jpeg, Jxl, Dng, Png, Recipe, Avif };
 

@@ -72,10 +72,15 @@ QString ExportOptions::filter() const {
     }
     fail("Unknown export format.");
 }
+void validateDisplayTarget(int target) {
+    if(target<0 || target>hdr::Target)fail("Unknown output color space.");
+    if(!hdrOutputEnabled && target==hdr::Target)fail("HDR PQ output is only available on macOS with HDR enabled.");
+}
+
 void ExportOptions::validate(int target) const {
     if(longEdge!=0 && longEdge!=1920 && longEdge!=2560 && longEdge!=3840)
         fail("Choose Original, 1920, 2560 or 3840 px for the long edge.");
-    if(target<0 || target>hdr::Target)fail("Unknown output color space.");
+    validateDisplayTarget(target);
     if(target==hdr::Target && format!=FileFormat::Jxl && format!=FileFormat::Avif &&
        format!=FileFormat::Dng && format!=FileFormat::Recipe && !acesCct())
         fail("Use JPEG XL or AVIF for HDR PQ output.");
@@ -314,9 +319,9 @@ void tiff(QSaveFile &out,QSize size,const QByteArray &pixels,const QByteArray &i
 
 void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int target,
                const QByteArray &pixels,QJsonObject &record) {
+    options.validate(target);
     QSaveFile out(file);
     if(!out.open(QIODevice::WriteOnly))fail(out.errorString());
-    options.validate(target);
     const bool pq=target==hdr::Target;
     const auto space=options.acesCct() || pq?QColorSpace():targetSpace(target);
     const auto icc=space.iccProfile();
