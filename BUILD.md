@@ -2,7 +2,7 @@
 
 [Overview](README.md) · [User manual](MANUAL.md) · [Implementation plan](PLAN.md) · [Interface reference](mockup.html) · [Task log and glossary](agent_tasks.md)
 
-[macOS build](#build-on-macos) · [Windows x64 build](#build-on-windows-x64) · [Verify](#verification) · [Camera import](#import-raw-to-aces-camera-measurements) · [Profiling](#on-demand-camera-profiling) · [CLI](#command-line-and-verification) · [Licenses](#dependencies-and-licenses)
+[macOS build](#build-on-macos) · [Windows x64 build](#build-on-windows-x64) · [Release packages](#github-release-packages) · [Verify](#verification) · [Camera import](#import-raw-to-aces-camera-measurements) · [Profiling](#on-demand-camera-profiling) · [CLI](#command-line-and-verification) · [Licenses](#dependencies-and-licenses)
 
 ## Build on macOS
 
@@ -128,6 +128,56 @@ set "QT_QPA_FONTDIR=%SystemRoot%\Fonts"
 start "" /wait "out\Origin 2 Direct3D Plus\Origin 2.exe" --gallery --snapshot windows.png
 start "" /wait "out\Origin 2 Direct3D Plus\Origin 2.exe" --wb source --lamp Honeycomb-4690 --fit 1920 --bits 16 --no-zip --tiff windows.tif DSC_9435.dng
 ```
+
+## GitHub release packages
+
+Both builds use the version in [CMakeLists.txt](CMakeLists.txt) and write local files into `build/release`. Each package has a matching `.sha256` file. The commands leave GitHub, tags and the installed app untouched.
+
+| File | Installation |
+| --- | --- |
+| `Origin-<version>-macos-arm64.dmg` | On Apple silicon, open the image and drag Origin 2 into Applications. The app targets macOS 13.3 or later. |
+| `Origin-<version>-windows-x64-setup.exe` | Run the per-user installer. It defaults to `%LOCALAPPDATA%\Programs\Origin 2` and creates a Start menu shortcut. The desktop shortcut is optional. |
+| `Origin-<version>-windows-x64-portable.zip` | Extract the entire `Origin 2` folder and run `Origin 2.exe`. Extract each new version into a fresh folder. |
+
+The Mac app has a local ad hoc signature. The DMG has no Apple notarization and the Windows binaries have no publisher signature. Downloaded builds can trigger OS security warnings. A checksum verifies a copy against the supplied digest. It does not establish publisher identity.
+
+### Make the DMG and matching Windows inputs
+
+Use the [Mac prerequisites](#build-on-macos) with Apple silicon, an SDK containing `macdeployqt`, Xcode Command Line Tools and Python 3.11 or later. Run from the project root on the build Mac. Create the isolated [dmgbuild](https://pypi.org/project/dmgbuild/) environment once.
+
+```sh
+python3 -m venv build/dmg-tools
+build/dmg-tools/bin/python -m pip install --only-binary=:all: -r tools/dmg-requirements.txt
+```
+
+For each release, run both commands with the same film library.
+
+```sh
+qt="$PWD/../trichromate_dev_v2/build/qt-sdk/6.11.1/macos"
+build/dmg-tools/bin/python tools/package_macos.py "$qt"
+python3 tools/pack_windows.py build/origin-windows-source.tgz --film build/macos-arm64/film
+```
+
+[The Mac packager](tools/package_macos.py) builds in `build/macos-arm64`, runs CTest, deploys Qt to a temporary bundle, checks linked libraries and verifies the signed app on the mounted image. It briefly opens the gallery. The first run builds a [separate static codec SDK](cmake/build-macos-codecs.sh) from checksum-pinned sources. Reuse it for later builds. If codec versions or deployment targets change, move the old `build/macos-arm64/sdk` out of the build tree before rebuilding.
+
+### Make the Windows installer and portable ZIP
+
+Transfer `build/origin-windows-source.tgz` to the [Windows build machine](#compile-and-deploy). This is a private build input. Keep it outside the public release assets. Extract it in a dedicated workspace. Use Inno Setup 7 on PATH or run the optional [portable compiler setup](cmake/InnoSetup.cmake) once. It verifies the pinned [Inno Setup](https://jrsoftware.org/isdl.php) download and places the compiler in `build\deps\inno`.
+
+```bat
+tar -xf origin-windows-source.tgz
+cmake -P cmake/InnoSetup.cmake
+tools\build_windows.cmd C:\Qt\6.11.1\msvc2022_64 --release
+```
+
+[Windows packaging](cmake/WindowsRelease.cmake) requires the Direct3D Release build. After CTest, it launches the staged app offscreen with the development SDKs removed from PATH. It feeds the same clean folder to the ZIP writer and [Inno Setup](cmake/Origin.iss). The installer keeps the same application ID across updates. Omitting `--release` keeps the usual development deployment and needs no Inno Setup compiler.
+
+### Before publishing
+
+1. Set a new version for each release, including changes limited to film data. Both packages validate [camera and film checksums](cmake/ReleaseData.cmake). List changed film and paper combinations in the release notes because existing edits can render differently. Check for [local library overrides](MANUAL.md#updating-cameras-and-film-simulations) when testing the packaged data.
+2. Collect the three packages and their checksum files in the same folder. From that folder on macOS, run `shasum -a 256 -c Origin-*.sha256`. On Windows use `Get-FileHash` with `-Algorithm SHA256` and compare against the corresponding file. Test a RAW export from each copy away from the source tree. Check installer upgrades and removal on a clean user account.
+3. To provide a single checksum download, combine only this version’s three checksum files from `build/release`. For example, `cat Origin-0.24.0-*.sha256 > Origin-0.24.0-SHA256SUMS.txt`. Check it with `shasum -a 256 -c Origin-0.24.0-SHA256SUMS.txt`.
+4. Review [distribution permissions and notices](#dependencies-and-licenses). For a draft GitHub Release tagged `v<version>`, select only the intended packages, checksums and required source materials. Automatic update feeds are outside this packaging step.
 
 ## Verification
 

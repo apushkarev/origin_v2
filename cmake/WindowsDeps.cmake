@@ -33,6 +33,3 @@ endif()
 file(DOWNLOAD "https://raw.githubusercontent.com/OpenMathLib/OpenBLAS/v0.3.34/LICENSE"
      "${deps}/openblas/LICENSE" TLS_VERIFY ON
      EXPECTED_HASH SHA256=190b5a9c8d9723fe958ad33916bd7346d96fab3c5ea90832bb02d854f620fcff)
-file(DOWNLOAD "https://raw.githubusercontent.com/qt/qtbase/v6.11.1/LICENSES/LGPL-3.0-only.txt"
-     "${deps}/Qt-LGPL.txt" TLS_VERIFY ON
-     EXPECTED_HASH SHA256=da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768)

@@ -1,6 +1,6 @@
 # Origin v2
 
-[User manual](MANUAL.md) · [Build and verification](BUILD.md)
+[User manual](MANUAL.md) · [Build and verification](BUILD.md) · [Release packaging](BUILD.md#github-release-packages)
 
 Origin is a Qt 6 Widgets RAW developer. It accelerates previews and exports with Metal on macOS and Direct3D 12 on [Windows x64](BUILD.md#build-on-windows-x64), with CPU fallback. The camera’s spectral sensitivity functions (SSFs) determine the development profile for the selected light. Choose a Planckian temperature, D50, measured daylight, blue sky, fluorescent light or LED.
 

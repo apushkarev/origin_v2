@@ -4,13 +4,19 @@ pushd "%~dp0.." || exit /b 1
 rem Match CMake's MSVC include-prefix detection to Ninja on localized Windows.
 for /f "tokens=2 delims=:" %%C in ('chcp') do set "ORIGINAL_CP=%%C"
 chcp 65001 >nul
-call :build "%~1"
+call :build "%~1" "%~2"
 set "RESULT=%ERRORLEVEL%"
 if defined ORIGINAL_CP chcp %ORIGINAL_CP% >nul
 popd
 exit /b %RESULT%
 
 :build
+set "PACKAGE=WindowsPackage"
+if /i "%~2"=="--release" set "PACKAGE=WindowsRelease"
+if not "%~2"=="" if /i not "%~2"=="--release" (
+    echo Usage: tools\build_windows.cmd [QtPath] [--release]
+    exit /b 1
+)
 if not "%~1"=="" set "QTDIR=%~f1"
 if not exist "%QTDIR%\bin\windeployqt.exe" (
     echo Supply the Qt MSVC 2022 x64 installation directory as the first argument.
@@ -43,5 +49,5 @@ cmake -S . -B build/win64 -G Ninja -DCMAKE_BUILD_TYPE=Release ^
     "-DLIBRAW_SOURCE_DIR=%CD%\build\inputs\LibRaw" "-DORIGIN_FILM_BUNDLE=%CD%\build\inputs\film" || exit /b 1
 cmake --build build/win64 --parallel 12 || exit /b 1
 ctest --test-dir build/win64 --output-on-failure -j 3 || exit /b 1
-cmake -P cmake/WindowsPackage.cmake || exit /b 1
+cmake -P cmake/%PACKAGE%.cmake || exit /b 1
 exit /b 0

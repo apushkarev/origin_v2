@@ -32,6 +32,8 @@ with tarfile.open(args.archive, 'w:gz', compresslevel=3) as archive:
                         'config/data/d3500-reference.json', 'research/shadows/study.cpp'))
     sources.update(['assets/Origin.ico', 'cmake/Origin.rc.in', 'cmake/WindowsDeps.cmake',
                     'cmake/WindowsPackage.cmake', 'tools/build_windows.cmd',
+                    'cmake/ReleaseData.cmake', 'cmake/WindowsRelease.cmake',
+                    'cmake/Origin.iss', 'cmake/InnoSetup.cmake', 'licenses/Qt-LGPL.txt',
                     'cmake/FilmHlsl.cmake', 'src/direct_compute.h', 'src/direct_spatial.cpp', 'src/spatial.hlsl',
                     'src/direct_film.cpp', 'src/film.hlsl', 'src/display_pass.hlsli', 'src/direct_export.cpp',
                     'src/export.hlsl', 'src/publish.hlsl', 'src/dng.h', 'src/dng.hlsl',

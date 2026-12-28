@@ -2,18 +2,13 @@
 # Optional private static JPEG XL build for the macOS app. Run from the repo root.
 set -euo pipefail
 test -f cmake/Codecs.cmake
-if test -e build/codecs; then echo "build/codecs already exists" >&2; exit 1; fi
-lcms=$(brew --prefix lcms2)
+dest=${1:-build/codecs}
+if test -e "$dest"; then echo "$dest already exists" >&2; exit 1; fi
+lcms=${ORIGIN_LCMS_DIR:-$(brew --prefix lcms2)}
 test -f "$lcms/lib/liblcms2.a"
-B=$(mktemp -d "${TMPDIR:-/tmp}/origin-codecs.XXXXXXXX")
+B=$(mktemp -d "${ORIGIN_CODEC_TEMP:-${TMPDIR:-/tmp}}/origin-codecs.XXXXXXXX")
 echo "Working in $B"
-fetch_source() {
-    local url=$1 hash=$2 target=$3
-    curl --fail -LsS "$url" -o "$B/source.tar.gz"
-    printf '%s  %s\n' "$hash" "$B/source.tar.gz" | shasum -a 256 -c -
-    mkdir -p "$target"
-    tar -xzf "$B/source.tar.gz" -C "$target" --strip-components 1
-}
+source cmake/codec-source.sh
 src="$B/libjxl-0.11.2"
 fetch_source https://codeload.github.com/libjxl/libjxl/tar.gz/refs/tags/v0.11.2 \
     ab38928f7f6248e2a98cc184956021acb927b16a0dee71b4d260dc040a4320ea "$src"
@@ -47,6 +42,6 @@ cmake --build "$B/jxlbuild" --target jxl jxl_threads --parallel 8
 mkdir -p "$B/codecs/include" "$B/codecs/lib"
 cp -RL "$B/jxlbuild/lib/include/jxl" "$B/codecs/include/"
 cp "$B/jxlbuild/lib/"*.a "$B/jxlbuild/third_party/brotli/"*.a "$B/jxlbuild/third_party/highway/libhwy.a" "$lcms"/lib/liblcms2.a "$B/codecs/lib"
-mkdir -p build
-mv "$B/codecs" build/codecs
-echo "Installed in build/codecs. The temporary source and build tree is in $B."
+mkdir -p "$(dirname "$dest")"
+mv "$B/codecs" "$dest"
+echo "Installed in $dest. The temporary source and build tree is in $B."
