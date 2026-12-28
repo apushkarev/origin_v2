@@ -1,4 +1,7 @@
 #include "raw.h"
+#ifdef ORIGIN_D3D12
+#include "preview.h"
+#endif
 #include "recovery_kernel.h"
 #include <QCryptographicHash>
 #include <QFile>
@@ -18,6 +21,13 @@
 namespace origin {
 namespace {
 const QStringList extensions={"arw","cr2","cr3","dng","nef","orf","raf","rw2"};
+int openRaw(LibRaw &decoder,const QString &path) {
+#ifdef Q_OS_WIN
+    return decoder.open_file(QDir::toNativeSeparators(path).toStdWString().c_str());
+#else
+    return decoder.open_file(QFile::encodeName(path).constData());
+#endif
+}
 bool olympus(const libraw_iparams_t &id) {
     const auto make=QString::fromLatin1(id.make).simplified().toUpper();
     return make.startsWith("OLYMPUS") || make.startsWith("OM DIGITAL SOLUTIONS") || make=="OM SYSTEM";
@@ -128,7 +138,7 @@ QSize matchingCrop(const QString &path,const libraw_data_t &d) {
             QString candidate=dir.filePath(file.completeBaseName()+suffix);
             if(!QFileInfo(candidate).isFile())continue;
             auto raw=std::make_unique<LibRaw>();
-            if(raw->open_file(QFile::encodeName(candidate).constData()))continue;
+            if(openRaw(*raw,candidate))continue;
             auto &other=raw->imgdata;
             if(qstricmp(d.idata.model,other.idata.model) || qstricmp(d.idata.make,other.idata.make))continue;
             if(d.other.timestamp && other.other.timestamp && d.other.timestamp!=other.other.timestamp)continue;
@@ -312,7 +322,7 @@ QImage RawPhoto::thumbnail(const QString &path,Edit &base,QStringList &lights,QS
     auto decoder=std::make_unique<LibRaw>();
     const auto size=QFileInfo(path).size();
     if(size<=0 || size>512ll*1024*1024)fail("Cannot read RAW input or it exceeds 512 MB.");
-    const auto code=decoder->open_file(QFile::encodeName(path).constData());
+    const auto code=openRaw(*decoder,path);
     if(code!=LIBRAW_SUCCESS)fail("LibRaw · "+QString::fromUtf8(libraw_strerror(code)));
     const auto &d=decoder->imgdata;
     const auto key=cameraKey(d.idata);
@@ -353,6 +363,38 @@ QImage RawPhoto::thumbnail(const QString &path,Edit &base,QStringList &lights,QS
     }
     const int flip=d.sizes.flip;
     return thumb.transformed(QTransform().rotate(flip==6?90:flip==5?-90:flip==3?180:0));
+}
+
+// Keep the byte mask available to sample pickers and the connected-region
+// pass. Counts include the active Linear DNG crop and all decoded Bayer sites.
+void RawPhoto::classifySites() {
+    const int w=sensorSize.width(),h=sensorSize.height();
+    flags.resize(size_t(w)*h);
+#ifdef ORIGIN_D3D12
+    source.reset();
+    if(!qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU") && !qEnvironmentVariableIsSet("ORIGIN_SENSOR_CPU") &&
+       !qEnvironmentVariableIsSet("ORIGIN_PROFILE_CPU") && classifyDirect(source,*this))return;
+#endif
+    clipped=underBlack=0;
+    for(int y=0;y<h;++y)for(int x=0;x<w;++x) {
+        int i=y*w+x;
+        if(linear) {
+            unsigned mask=0;
+            const bool inside=crop.contains(x,y);
+            for(int c=0;c<3;++c) {
+                const auto value=pixels[3*i+c];
+                if(value>=limit[c])mask|=1<<c;
+                underBlack+=inside && value<black[c];
+            }
+            flags[i]=quint8(mask);
+            clipped+=inside && mask!=0;
+        } else {
+            int k=site(x,y);
+            flags[i]=pixels[i]>=limit[k]?(1<<channels[k]):0;
+            clipped+=flags[i]!=0;
+            underBlack+=pixels[i]<black[k];
+        }
+    }
 }
 
 // Find broad, isolated areas where a single change in intensity explains
@@ -525,7 +567,6 @@ std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Fram
     r.white=int(color.maximum);
     auto *b=color.cblack;
     const int count=width*s.height;
-    r.flags.resize(count);
     if(r.linear) {
         // LibRaw may pad an RGB sample with a fourth word. Rows also have their
         // own byte pitch. Neither the padding nor an even CFA extent is image data.
@@ -545,16 +586,9 @@ std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Fram
         r.pixels.resize(count*3);
         for(int y=0;y<s.height;++y) {
             const auto *line=base+size_t(y+s.top_margin)*(s.raw_pitch/2)+s.left_margin*stride;
-            for(int x=0;x<width;++x) {
-                int i=y*width+x;
-                for(int c=0;c<3;++c) {
-                    const auto value=line[x*stride+c];
-                    r.pixels[3*i+c]=value;
-                    if(value>=r.limit[c])r.flags[i]|=1<<c;
-                    r.underBlack+=value<r.black[c] && r.crop.contains(x,y);
-                }
-                r.clipped+=r.flags[i]!=0 && r.crop.contains(x,y);
-            }
+            auto *dest=r.pixels.data()+size_t(y)*width*3;
+            if(stride==3)std::copy_n(line,width*3,dest);
+            else for(int x=0;x<width;++x)std::copy_n(line+x*stride,3,dest+3*x);
         }
     } else {
         if (b[4]>2 || b[5]>2 || ((b[4]==0)!=(b[5]==0)))fail("Unsupported camera black pattern.");
@@ -584,14 +618,10 @@ std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Fram
         r.pixels.resize(count);
         for(int y=0;y<s.height;++y) {
             const auto *line=d.rawdata.raw_image+(y+s.top_margin)*(s.raw_pitch/2)+s.left_margin;
-            for(int x=0;x<width;++x) {
-                int i=y*width+x,k=site(x,y);
-                r.pixels[i]=line[x];
-                r.flags[i]=line[x]>=r.limit[k]?(1<<r.channels[k]):0;
-                r.clipped+=r.flags[i]!=0;r.underBlack+=line[x]<r.black[k];
-            }
+            std::copy_n(line,width,r.pixels.data()+size_t(y)*width);
         }
     }
+    r.classifySites();
     r.buildHighlightMap();
     auto sensorHash=[&]{
         return sha256(QByteArray::fromRawData(reinterpret_cast<const char *>(r.pixels.data()),r.pixels.size()*2));

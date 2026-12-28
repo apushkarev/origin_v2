@@ -2,7 +2,7 @@
 
 [User manual](MANUAL.md) · [Build and verification](BUILD.md)
 
-Origin is a macOS RAW developer built with Qt 6 Widgets and Metal. It uses the camera’s spectral sensitivity functions (SSFs) to build a development profile for the selected light. Choose a Planckian temperature, D50, measured daylight, blue sky, fluorescent light or LED.
+Origin is a Qt 6 Widgets RAW developer. It accelerates previews and exports with Metal on macOS and Direct3D 12 on [Windows x64](BUILD.md#build-on-windows-x64), with CPU fallback. The camera’s spectral sensitivity functions (SSFs) determine the development profile for the selected light. Choose a Planckian temperature, D50, measured daylight, blue sky, fluorescent light or LED.
 
 > **Choosing Scene light**
 >
@@ -18,7 +18,7 @@ Origin is a macOS RAW developer built with Qt 6 Widgets and Metal. It uses the c
 - A **C² Polyharmonic Spline** models the remaining color error using 864 patches from the [CMP chart](https://www.cmp-color.fr/eng%20digital%20target.html) and 100 spectra from the [NIST skin reflectance dataset](https://catalog.data.gov/dataset/reference-data-set-of-human-skin-reflectance).
 - A **33³ JzAzBz LUT** stores that correction for the selected camera and light. Origin computes it on demand and reuses it while you edit.
 
-After conversion, adjust exposure, contrast, shadows, highlights, saturation and local detail in scene-referred color. **Trichromate** simulates film and print combinations with a shaper and an Oklab LUT. Its spectral model was developed independently of Spectrafilm.
+After conversion, adjust exposure, contrast, shadows, highlights, saturation and local detail in scene-referred color. **Trichromate** simulates film and print combinations with a shaper and an Oklab LUT. Its spectral model was developed independently of Spektrafilm.
 
 ## Output color spaces
 

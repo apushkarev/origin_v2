@@ -1,0 +1,17 @@
+# Translate the generated Trichromate scalar kernel, keeping the photo
+# renderer in sync with updates of the CPU source and the look catalog.
+file(READ "${types}" layout)
+string(REGEX REPLACE " = [0-9.f]+" "" layout "${layout}")
+file(WRITE "${dest}/film_types.hlsli" "${layout}")
+file(READ "${source}" kernel)
+string(FIND "${kernel}" "__DEVICE__ float3 Renderer::transform(" end)
+if(end LESS 0)
+    message(FATAL_ERROR "Missing Trichromate photo kernel boundary")
+endif()
+string(SUBSTRING "${kernel}" 0 ${end} kernel)
+string(REPLACE "Renderer::" "" kernel "${kernel}")
+string(REPLACE ") const" ")" kernel "${kernel}")
+string(REPLACE "double" "float" kernel "${kernel}")
+string(REGEX REPLACE "([^A-Za-z0-9_])out([^A-Za-z0-9_])" "\\1tonedY\\2" kernel "${kernel}")
+string(REPLACE "int& ood" "out int ood" kernel "${kernel}")
+file(WRITE "${dest}/film_look.hlsli" "${kernel}")

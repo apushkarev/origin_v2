@@ -75,10 +75,10 @@ std::shared_ptr<MetalInput> spatialMetal(const std::shared_ptr<MetalInput> &inpu
             auto plane=allocate(bytes);
             BoxParams p{w,h,radius,0};
             if(!a){a=allocate(2*bytes);b=allocate(2*bytes);}
-            for(;p.pass<4;p.pass++) {
-                int width=p.pass%2?h:w,height=p.pass%2?w:h;
+            for(;p.axisPass<4;p.axisPass++) {
+                int width=p.axisPass%2?h:w,height=p.axisPass%2?w:h;
                 batch.pass(program.box,p,width*((height+kRows-1)/kRows),
-                           {cache->stops,p.pass%2?a:b,p.pass%2?b:a,plane});
+                           {cache->stops,p.axisPass%2?a:b,p.axisPass%2?b:a,plane});
             }
             if(bases.size()==2)bases.erase(bases.begin());
             bases.push_back({radius,plane});

@@ -1,7 +1,11 @@
-// Shared CPU / Metal web sharpening. All distances are in final output pixels.
+// Shared CPU / Metal / Direct3D web sharpening. All distances are in final output pixels.
 // The inputs are display signals. PQ uses the same normalized 1000-nit range
 // as the display curves until packExport converts it to absolute PQ.
-#ifndef __METAL_VERSION__
+#ifdef ORIGIN_HLSL
+namespace hdr { typedef float3 RGB; }
+#define PUB_IMAGE StructuredBuffer<float3>
+#define PUB_MASK StructuredBuffer<float>
+#elif !defined(__METAL_VERSION__)
 #pragma once
 #include "preview.h"
 #include "hdr_kernel.h"
@@ -14,16 +18,20 @@ using PublishPixel=packed_float3;
 #define PUB_READ device
 #endif
 
+#ifndef ORIGIN_HLSL
+#define PUB_IMAGE PUB_READ const PublishPixel *
+#define PUB_MASK PUB_READ const float *
+#endif
 struct PublishParams {
     int width,height,target,bits,step,monitor;
-    float high,light,dark,texture,global;
+    float high,light,dark,textureStrength,amount;
 };
 
 inline int pubIndex(int x,int y,int w,int h) {
     return clamp(y,0,h-1)*w+clamp(x,0,w-1);
 }
-inline hdr::RGB pubRead(PUB_READ const PublishPixel *src,int i) {
-#ifdef __METAL_VERSION__
+inline hdr::RGB pubRead(PUB_IMAGE src,int i) {
+#if defined(__METAL_VERSION__) || defined(ORIGIN_HLSL)
     return float3(src[i]);
 #else
     return src[i].rgb();
@@ -35,7 +43,7 @@ inline float pubRamp(float a,float b,float v) {
 }
 // Approximate Find Edges on the green selection. The second pass smooths
 // this mask at 1 px and remaps its output levels to [64,255].
-inline float pubEdge(PUB_READ const PublishPixel *src,PublishParams p,int x,int y) {
+inline float pubEdge(PUB_IMAGE src,PublishParams p,int x,int y) {
     float lo=1,hi=0;
     for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++) {
         float g=pubRead(src,pubIndex(x+i,y+j,p.width,p.height)).y;
@@ -60,12 +68,12 @@ inline float pubTexture(float difference) {
                      pubSpline((x-141.f)/114.f,134.f,140.f,13.68f,0.f);
     return (y-127.f)*(2.f/255.f);
 }
-inline hdr::RGB pubSharpen(PUB_READ const PublishPixel *src,PUB_READ const float *edge,
+inline hdr::RGB pubSharpen(PUB_IMAGE src,PUB_MASK edge,
                             PublishParams p,int x,int y) {
     const int index=y*p.width+x;
     hdr::RGB center=pubRead(src,index);
-    if(p.global==0)return center;
-    hdr::RGB hp={},surface={},darker={},lighter={};
+    if(p.amount==0)return center;
+    hdr::RGB hp={0,0,0},surface=hp,darker=hp,lighter=hp;
     float mask=0,support=0,span=0;
     for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++) {
         int k=pubIndex(x+i,y+j,p.width,p.height);
@@ -97,18 +105,24 @@ inline hdr::RGB pubSharpen(PUB_READ const PublishPixel *src,PUB_READ const float
         float base=center[c];
         float v=base+dark*max(-base,min(0.f,5.f*float(darker[c])))
                     +light*min(1.f-base,max(0.f,5.f*float(lighter[c])));
-        v=clamp(v+p.texture*pubTexture(surface[c]/support),0.f,1.f);
+        v=clamp(v+p.textureStrength*pubTexture(surface[c]/support),0.f,1.f);
         // Overlay of the 1 px high pass at the recorded 50% opacity.
         v+=p.high*min(v,1.f-v)*clamp(float(hp[c]),-.5f,.5f);
         float change=(v-base)*guard;
-        result[c]=base+p.global*change/(1.f+8.f*abs(change));
+        result[c]=base+p.amount*change/(1.f+8.f*abs(change));
     }
-    return p.target==hdr::Target?hdr::limit(result):result;
-}
-#undef PUB_READ
-#ifndef __METAL_VERSION__
-} // namespace origin
+#ifdef ORIGIN_HLSL
+    return result; // SDR
 #else
+    return p.target==hdr::Target?hdr::limit(result):result;
+#endif
+}
+#undef PUB_IMAGE
+#undef PUB_MASK
+#undef PUB_READ
+#if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
+} // namespace origin
+#elif defined(__METAL_VERSION__)
 kernel void publishEdges(constant PublishParams &p [[buffer(0)]],
                          device const packed_float3 *input [[buffer(1)]],
                          device float *edges [[buffer(2)]],

@@ -203,7 +203,11 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     auto *modeLine=line("Compression",mode);
     distance=slider("Distance",1,100,qRound(o.distance*10),10);
     effort=slider("Effort",1,9,o.effort);
+#ifdef ORIGIN_D3D12
+    processor=new Segments("exportRenderer",{"Direct3D · Auto","CPU"},!o.gpu);
+#else
     processor=new Segments("exportRenderer",{"Metal · Auto","CPU"},!o.gpu);
+#endif
     auto *backendLine=line("Renderer",processor);
     divider();
     auto *footer=row(nullptr,0,8);
@@ -246,7 +250,7 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         modeLine->setVisible(jxl);
         distance->parentWidget()->parentWidget()->setVisible(jxl && mode->index()==1);
         effort->parentWidget()->parentWidget()->setVisible(jxl);
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(ORIGIN_D3D12)
         backendLine->setVisible(raw && f!=FileFormat::Recipe);
 #else
         backendLine->hide();

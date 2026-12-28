@@ -183,6 +183,12 @@ static void checkLooks(const Catalog &catalog) {
         auto gpu=pass.run({},chart);
         result=gpu.pixels;
         if(gpu.buffer)++accelerated;
+#elif defined(ORIGIN_D3D12)
+        std::vector<ScenePixel> direct(chart.size());
+        if(pass.runDirect({},chart,direct)) {
+            result=direct;
+            ++accelerated;
+        }
 #endif
         for(size_t i=0;i<chart.size();++i) {
             auto ref=pass.apply(chart[i].rgb());
@@ -190,17 +196,18 @@ static void checkLooks(const Catalog &catalog) {
                 check(std::isfinite(ref[c]),"Non-finite reference");
                 if(result.empty())continue;
                 double x=result[i].rgb()[c];
-                check(std::isfinite(x),"Non-finite Metal output");
+                check(std::isfinite(x),"Non-finite GPU output");
                 double diff=std::abs(x-ref[c])/(1+std::abs(ref[c]));
                 peak=std::max(peak,diff);mean+=diff;
             }
         }
     }
     mean/=3*chart.size()*count;
-    printf("%d/%d looks on Metal, AP1 error / (1 + abs(reference)) max %.8g mean %.8g\n",
+    printf("%d/%d looks on GPU, AP1 error / (1 + abs(reference)) max %.8g mean %.8g\n",
         accelerated,count,peak,mean);
     check(!qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL") || accelerated==count,"Film Metal unavailable");
-    check(peak<.0001 && mean<.000003,"Film Metal parity");
+    check(!qEnvironmentVariableIsSet("ORIGIN_REQUIRE_FILM_D3D12") || accelerated==count,"Film Direct3D unavailable");
+    check(peak<.0001 && mean<.000003,"Film GPU parity");
 }
 
 int main(int argc,char **argv) {

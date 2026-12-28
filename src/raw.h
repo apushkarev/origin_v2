@@ -43,6 +43,7 @@ struct RawPhoto {
     std::vector<quint8> flags;
     // Camera RGB ratios per upright tile. Empty when no highlight qualifies.
     std::vector<float> highlightMap;
+    void classifySites();
     void buildHighlightMap();
     QSize size() const;
     QSize outputSize(const Edit &edit) const {return edit.geometry.pixels(size()).size();}
@@ -64,7 +65,7 @@ struct RawPhoto {
 private:
     QJsonObject developOutput(const QString &,const Edit &,const Catalog &,int,const ExportOptions &,PublishSource *) const;
     friend struct SceneBuffer;
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(ORIGIN_D3D12)
     mutable std::shared_ptr<struct SensorSource> source;
 #endif
     std::shared_ptr<const SceneBuffer> sceneBuffer(const Edit &,const Catalog &,QSize raster,
@@ -76,6 +77,6 @@ private:
     mutable std::optional<Edit> analyzed;
     mutable int analyzedTarget=-1;
     mutable AutoLevels endpoints;
-    mutable bool analysisPreview=false,analysisMetal=false;
+    mutable bool analysisPreview=false,analysisGpu=false;
 };
 }

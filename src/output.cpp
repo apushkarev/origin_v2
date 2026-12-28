@@ -1,4 +1,5 @@
 #include "output.h"
+#include "dng.h"
 #include "hdr_kernel.h"
 #ifdef ORIGIN_HAS_AVIF
 #include <avif/avif.h>
@@ -360,36 +361,54 @@ void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int t
     if(!out.commit())fail(out.errorString());
 }
 
-void encodeDng(const QString &file,QSize size,std::span<const ScenePixel> xyz,QJsonObject &record) {
+QSize dngThumbSize(QSize size) {
+    return size.scaled(QSize(256,256).boundedTo(size),Qt::KeepAspectRatio).expandedTo({1,1});
+}
+
+DngScale DngScale::fromRange(double low,double high) {
     // Fit negative noise below BlackLevel and highlights above unity into
     // integer LinearRaw. A single scale for XYZ preserves chromaticities.
-    const quint32 w=size.width(),h=size.height();
-    if(xyz.empty() || xyz.size()!=size_t(w)*h || xyz.size_bytes()/2+1024*1024>UINT32_MAX)
-        fail("Invalid DNG dimensions.");
-    double low=0,high=1;
-    for(const auto &p:xyz) {
-        if(!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b))fail("Invalid DNG sample.");
-        low=std::min(low,double(std::min({p.r,p.g,p.b})));
-        high=std::max(high,double(std::max({p.r,p.g,p.b})));
-    }
     const int ev=int(std::ceil(std::log2(high)));
     const double ceiling=std::exp2(ev);
     const int zero=int(std::ceil(-low*65535/(ceiling-low)));
     if(zero>=65535 || ev>30)fail("XYZ range exceeds 16-bit DNG capacity.");
     const double step=(65535-zero)/ceiling;
+    return {ev,zero,step};
+}
+
+void encodeDng(const QString &file,QSize size,std::span<const ScenePixel> xyz,QJsonObject &record,
+               const PackedDng *packed) {
+    const quint32 w=size.width(),h=size.height();
+    const size_t n=size_t(w)*h;
+    const auto thumbSize=dngThumbSize(size);
+    if(size.isEmpty() || n>(UINT32_MAX-1024*1024)/6 ||
+       (packed?(packed->pixels.size()!=qsizetype(n*6) ||
+                packed->thumbnail.size()!=size_t(thumbSize.width()*thumbSize.height())):xyz.size()!=n))
+        fail("Invalid DNG dimensions.");
+    DngScale scale{};
+    if(packed)scale=packed->scale;
+    else {
+        double low=0,high=1;
+        for(const auto &p:xyz) {
+            if(!std::isfinite(p.r) || !std::isfinite(p.g) || !std::isfinite(p.b))fail("Invalid DNG sample.");
+            low=std::min(low,double(std::min({p.r,p.g,p.b})));
+            high=std::max(high,double(std::max({p.r,p.g,p.b})));
+        }
+        scale=DngScale::fromRange(low,high);
+    }
+    const auto [ev,zero,step]=scale;
     record["blackLevel"]=zero;
     record["baselineExposure"]=ev;
     record["whiteLevel"]=65535;
 
     // A separate sRGB thumbnail remains readable in basic TIFF browsers.
-    const auto thumbSize=size.scaled(QSize(256,256).boundedTo(size),Qt::KeepAspectRatio)
-                             .expandedTo({1,1});
     const int tw=thumbSize.width(),th=thumbSize.height();
     QByteArray thumb(tw*th*3,Qt::Uninitialized);
     constexpr Matrix srgb{{3.1338561,-1.6168667,-.4906146},{-.9787684,1.9161415,.0334540},
                           {.0719453,-.2289914,1.4052427}};
     for(int y=0;y<th;++y)for(int x=0;x<tw;++x) {
-        Vec rgb=srgb*xyz[size_t(y*h/th)*w+x*w/tw].rgb();
+        const auto &sample=packed?packed->thumbnail[y*tw+x]:xyz[(size_t(y)*h/th)*w+size_t(x)*w/tw];
+        Vec rgb=srgb*sample.rgb();
         for(int c=0;c<3;++c) {
             const double v=std::clamp(rgb[c],0.,1.);
             thumb[3*(y*tw+x)+c]=char(qRound(255*(v<=.0031308?12.92*v:1.055*std::pow(v,1./2.4)-.055)));
@@ -407,7 +426,7 @@ void encodeDng(const QString &file,QSize size,std::span<const ScenePixel> xyz,QJ
     main.fractions(50730,{quint32(ev),1},true);
     main.longs(51089,{w,h});
     main.longs(51110,{1}); // No automatic black subtraction
-    Directory raw(size,16,quint32(xyz.size()*6),34892);
+    Directory raw(size,16,quint32(n*6),34892);
     raw.longs(254,{0});raw.shorts(50713,{1,1});
     const auto black=quint16(zero);
     raw.shorts(50714,{black,black,black});raw.longs(50717,{65535,65535,65535});
@@ -421,17 +440,20 @@ void encodeDng(const QString &file,QSize size,std::span<const ScenePixel> xyz,QJ
     QSaveFile out(file);
     if(!out.open(QIODevice::WriteOnly))fail(out.errorString());
     write(out,tiffStart);write(out,main.serialize(8));write(out,raw.serialize(sub));write(out,thumb);
-    constexpr int batch=65536;
-    QByteArray block(batch*6,Qt::Uninitialized);
-    for(size_t top=0;top<xyz.size();top+=batch) {
-        const int count=int(std::min<size_t>(batch,xyz.size()-top));
-        auto *dst=block.data();
-        for(int j=0;j<count;++j) {
-            const Vec value=xyz[top+j].rgb();
-            for(int c=0;c<3;++c)
-                qToLittleEndian<quint16>(std::clamp(qRound(zero+step*value[c]),0,65535),dst+6*j+2*c);
+    if(packed)write(out,packed->pixels);
+    else {
+        constexpr int batch=65536;
+        QByteArray block(batch*6,Qt::Uninitialized);
+        for(size_t top=0;top<xyz.size();top+=batch) {
+            const int count=int(std::min<size_t>(batch,xyz.size()-top));
+            auto *dst=block.data();
+            for(int j=0;j<count;++j) {
+                const Vec value=xyz[top+j].rgb();
+                for(int c=0;c<3;++c)
+                    qToLittleEndian<quint16>(std::clamp(qRound(zero+step*value[c]),0,65535),dst+6*j+2*c);
+            }
+            write(out,QByteArrayView(block).first(count*6));
         }
-        write(out,QByteArrayView(block).first(count*6));
     }
     if(!out.commit())fail(out.errorString());
 }

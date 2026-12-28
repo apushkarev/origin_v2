@@ -472,7 +472,7 @@ QWidget *Window::header() {
     top->setFixedHeight(56);
     auto *h=row(top,16,6);
     h->addWidget(logo());
-    auto *brand=new QLabel("Origin <span style='font-size:14px;color:#a4a6ad'>2</span>");
+    auto *brand=new QLabel("Origin <span style='color:#a4a6ad'>2</span>");
     brand->setObjectName("brand");
     h->addWidget(brand);h->addSpacing(9);h->addWidget(divider());
     auto *open=button("open","Open","folder","Open RAW photos or a folder");
@@ -986,6 +986,18 @@ void Window::describeRaw() {
     const bool metal=f.metal && (!zoomed || f.detail.metal);
     const bool camera=f.metalCamera && (!zoomed || f.detail.metalCamera);
     QString renderer="CPU";
+    if(f.direct3d && (!zoomed || f.detail.direct3d)) {
+        if(f.direct3dCamera && (!zoomed || f.detail.direct3dCamera)) {
+            renderer="Direct3D 12 · camera, scene and display";
+            renderer+=f.direct3dSensor && (!zoomed || f.detail.direct3dSensor)?
+                "<br>Reconstruction · Direct3D 12":"<br>Reconstruction · CPU";
+        } else renderer="Direct3D 12 · scene and display<br>Reconstruction and camera · CPU";
+        if(LocalTone(edit.values,edit.toneFilter).enabled() || Equalizer(edit.values).enabled)
+            renderer+=f.direct3dSpatial && (!zoomed || f.detail.direct3dSpatial)?
+                "<br>Spatial filters · Direct3D 12":"<br>Spatial filters · CPU";
+        if(edit.autoCurve!=AutoCurve::Off)
+            renderer+=f.direct3dAuto?"<br>Auto Curves · Direct3D 12 + CPU":"<br>Auto Curves · CPU";
+    }
     if(metal) {
         renderer=camera?"Metal · camera, scene and display":"Metal · scene and display";
         const auto &visible=zoomed?f.detail:f;
@@ -997,8 +1009,11 @@ void Window::describeRaw() {
         if(edit.autoCurve!=AutoCurve::Off)
             renderer+=f.metalAuto?"<br>Auto Curves · Metal + CPU":"<br>Auto Curves · CPU";
     }
-    if(edit.film.enabled)renderer+=f.metalFilm && (!zoomed || f.detail.metalFilm)?
-        "<br>Trichromate · Metal":"<br>Trichromate · CPU";
+    if(edit.film.enabled) {
+        if(f.direct3dFilm && (!zoomed || f.detail.direct3dFilm))renderer+="<br>Trichromate · Direct3D 12";
+        else if(f.metalFilm && (!zoomed || f.detail.metalFilm))renderer+="<br>Trichromate · Metal";
+        else renderer+="<br>Trichromate · CPU";
+    }
     QString profileLabel=r.matrixOnly()?r.profile->id:"SSF Works · NN-B + C² PHS";
     if(!r.profile->testSource.isEmpty())
         profileLabel+="<br>Test SSF from "+r.profile->testSource.toHtmlEscaped();
@@ -1121,7 +1136,7 @@ void Window::renderPublish() {
             }
             result.reference=before.pixels.isNull() || before.monitor!=monitor?
                 base->preview(settings,monitor,true):before;
-            result.edited=base->params(settings).global?base->preview(settings,monitor):result.reference;
+            result.edited=base->params(settings).amount?base->preview(settings,monitor):result.reference;
             if(before.pixels.isNull())result.thumbnail=Thumbnail::prepare(result.reference.screen);
         } catch(const std::exception &ex) {result.edited.error=QString::fromUtf8(ex.what());}
         return result;
@@ -1564,7 +1579,7 @@ void saveExample(const QString &source,const QString &name,const Edit &edit,cons
     if(options.longEdge) {
         PublishSource base;
         base.fromGallery(result,target,options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU"));
-        record["publishApplied"]=base.params(edit).global>0;
+        record["publishApplied"]=base.params(edit).amount>0;
         record["longEdge"]=options.longEdge;
         result=base.preview(edit,SkinView::Off);
     }

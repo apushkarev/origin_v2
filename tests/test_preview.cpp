@@ -6,6 +6,8 @@
 #include "skin_kernel.h"
 #include "edits.h"
 #include <QCoreApplication>
+#include <QElapsedTimer>
+#include <algorithm>
 #include <QtEndian>
 #include <QTemporaryDir>
 #include <QFile>
@@ -65,13 +67,18 @@ int difference(const QImage &x,const QImage &y) {
 }
 
 // Ordinary CI also exercises CPU fallback. For a hardware check, set
-// ORIGIN_REQUIRE_METAL=1 and ORIGIN_REQUIRE_CAMERA_METAL=1 to require both passes.
+// ORIGIN_REQUIRE_D3D12=1 on Windows or ORIGIN_REQUIRE_METAL=1 on macOS.
 void compare(const Frame &cpu,const Frame &gpu,bool signedStress=false) {
-    check(!cpu.metal,"Reference used the preview renderer");
+    check(!cpu.gpuPreview(),"Reference used the preview renderer");
+    check(gpu.direct3d || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_D3D12"),"Expected a Direct3D 12 preview");
     check(gpu.metal || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"Expected a Metal preview");
     check(gpu.metalCamera || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"),"Expected Metal camera conversion");
     check(gpu.metalSensor || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"),"Expected Metal sensor reconstruction");
-    check(!cpu.metalCamera,"Camera cache leaked into CPU reference");
+    check(gpu.direct3dCamera || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_D3D12"),"Missing Direct3D camera conversion");
+    check(gpu.direct3dSensor || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_D3D12"),"Missing Direct3D sensor reconstruction");
+    if(qEnvironmentVariableIsSet("ORIGIN_SENSOR_CPU"))
+        check(!gpu.direct3dSensor && !gpu.metalSensor,"CPU sensor override ignored");
+    check(!cpu.gpuCamera() && !cpu.direct3dSensor && !cpu.metalSensor,"Camera cache leaked into CPU reference");
     check(cpu.sensorMask==gpu.sensorMask && cpu.levels.json()==gpu.levels.json(),"Preview metadata mismatch");
     check(std::abs(cpu.extensionFraction-gpu.extensionFraction)<.0001,"Profile extension count");
     const auto reference=cpu.scopeValues(),preview=gpu.scopeValues();
@@ -91,14 +98,19 @@ void compare(const Frame &cpu,const Frame &gpu,bool signedStress=false) {
                 auto linear=[](double x){return .18*std::exp2(x*12-8);};
                 nearZero=std::max(nearZero,std::abs(linear(a.scene[c])-linear(b.scene[c])));
                 check(nearZero<1e-4 && delta<.004,"Excessive near-zero AP1 error");
-            } else check(delta<.001,"Preview and CPU scene scopes differ");
+            } else if(delta>=.001) {
+                std::fprintf(stderr,"Scope sample %zu channel %d, delta %.8g, CPU (%g %g %g %g), preview (%g %g %g %g)\n",
+                             j,c,delta,a.scene[0],a.scene[1],a.scene[2],a.scene[3],
+                             b.scene[0],b.scene[1],b.scene[2],b.scene[3]);
+                fail("Preview and CPU scene scopes differ");
+            }
             scene=std::max(scene,delta);
             display=std::max(display,std::abs(double(a.display[c])-b.display[c]));
         }
     }
     const int peak=difference(cpu.pixels,gpu.pixels);
     std::printf("%s %dx%d   max RGB %d   scene %.8g   display %.8g\n",
-                gpu.metal?"Metal":"CPU",cpu.pixels.width(),cpu.pixels.height(),peak,scene,display);
+                gpu.direct3d?"D3D12":gpu.metal?"Metal":"CPU",cpu.pixels.width(),cpu.pixels.height(),peak,scene,display);
     if(nearZero>0)std::printf("HDR stress ramp, near-zero channel max linear error %.8g\n",nearZero);
     check(peak<=1 && display<.001,"Preview and CPU output differ");
 }
@@ -128,11 +140,11 @@ void signedInputs(const Catalog &catalog) {
         compare(ref,frame,true);
         // Isolate the grading passes on exactly the same linear camera input.
         // Enforce the original log tolerance for every sample, including HDR.
-        if(frame.metalCamera) {
+        if(frame.gpuCamera()) {
             qputenv("ORIGIN_PROFILE_CPU","1");
             const auto graded=raw.renderFit(e,catalog,target,raw.size(),RenderMode::Preview);
             qunsetenv("ORIGIN_PROFILE_CPU");
-            check(graded.metal && !graded.metalCamera,"Missing shared-input Metal grade");
+            check(graded.gpuPreview() && !graded.gpuCamera(),"Missing shared-input GPU grade");
             const auto a=ref.scopeValues(),b=graded.scopeValues();
             check(a.size()==b.size(),"Missing shared-input samples");
             for(size_t j=0;j<a.size();++j)for(int c=0;c<4;++c)
@@ -159,7 +171,7 @@ void signedInputs(const Catalog &catalog) {
         qputenv("ORIGIN_PREVIEW_CPU","1");
         auto forced=raw.renderFit(e,catalog,1,raw.size(),RenderMode::Preview);
         qunsetenv("ORIGIN_PREVIEW_CPU");
-        check(!forced.metal && forced.pixels==raw.renderFit(e,catalog,1,raw.size()).pixels,"CPU override");
+        check(!forced.gpuPreview() && !forced.gpuCamera() && forced.pixels==raw.renderFit(e,catalog,1,raw.size()).pixels,"CPU override");
     }
 }
 
@@ -200,6 +212,50 @@ void cameraChanges(const Catalog &catalog) {
     }
     e=raw.defaults(catalog);
     check(run()==initial,"Changing camera inputs left stale pixels");
+}
+
+// The first row touches the sensor edge. The crop ends one site before
+// the right and bottom edges, so both mirrored and real donors contribute.
+void bayerPreviews(const Catalog &catalog) {
+    const auto profile=std::make_shared<Profile>(Profile::installed(dataRoot()));
+    constexpr int width=129,height=105;
+    for(const auto &phase:std::array<std::array<int,4>,4>{{{0,1,1,2},{2,1,1,0},{1,0,2,1},{1,2,0,1}}}) {
+        RawPhoto raw;
+        raw.profile=profile;
+        raw.sensorSize={width,height};
+        raw.crop=QRect(0,0,width-1,height-1);
+        raw.scale=.85;
+        raw.asShot={1.65,1,1.28};
+        raw.channels=phase;
+        raw.black={490,512,530,506};
+        raw.limit={15800,15800,15800,15800};
+        raw.normalizer=15873.5;
+        raw.clipStart={.96,.96,.96};
+        for(int y=0;y<height;++y)for(int x=0;x<width;++x) {
+            const int k=2*(y&1)+(x&1),c=phase[k];
+            bool clipped=(x<7 && y<9) || (c==0 && x>49 && x<60 && y>39 && y<57) ||
+                         (x==width-1 && y==height-1);
+            raw.pixels.push_back(clipped?16383:400+(x*83+y*127+533*c)%10300);
+            raw.flags.push_back(clipped?1<<c:0);
+        }
+        auto e=raw.defaults(catalog);
+        for(auto mode:{"Off","Conservative","Guided"}) {
+            e.recovery=mode;
+            for(auto raster:{raw.size(),raw.size()/4,QSize(53,47)}) {
+                const auto cpu=raw.renderFit(e,catalog,0,raster);
+                auto frame=raw.renderFit(e,catalog,0,raster,RenderMode::Preview);
+                compare(cpu,frame);
+                if(raster!=raw.size())continue;
+                for(QRect region:{QRect(0,0,73,59),QRect(40,32,73,59),QRect(55,45,73,59)}) {
+                    raw.refine(frame,e,catalog,0,{raster,region});
+                    check(frame.detail.direct3dSensor==frame.direct3dSensor &&
+                          frame.detail.metalSensor==frame.metalSensor,"Sensor renderer changed during pan");
+                    check(frame.detail.pixels==frame.pixels.copy(region) &&
+                          frame.detail.sensorMask==frame.sensorMask.copy(region),"Bayer pan seam");
+                }
+            }
+        }
+    }
 }
 
 void skinAngles() {
@@ -245,38 +301,48 @@ void waveformColors() {
 }
 
 void scopes(const Frame &gpu) {
-    if(!gpu.metal || qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU"))return;
-    const bool required=qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SCOPES_METAL");
-    bool metal=false;
-    const auto bins=histogramBins(gpu,&metal);
-    check(metal || !required,"Missing histogram shader");
+    if(!gpu.gpuPreview() || qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU"))return;
+    const bool required=qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SCOPES_METAL") || qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SCOPES_D3D12");
+    bool accelerated=false;
+    const auto bins=histogramBins(gpu,&accelerated);
+    check(accelerated || !required,"Missing histogram shader");
     qputenv("ORIGIN_SCOPES_CPU","1");
     auto reference=histogramBins(gpu);
     qunsetenv("ORIGIN_SCOPES_CPU");
     check(bins==reference,"Scope histogram disagreement");
     if(!qEnvironmentVariableIsSet("ORIGIN_WAVEFORM_CPU")) {
-        auto wave=waveImage(gpu,{245,156},false,0,true,&metal);
-        check(metal || !required,"Missing mapped waveform");
+        auto wave=waveImage(gpu,{245,156},false,0,true,&accelerated);
+        check(accelerated || !required,"Missing mapped waveform");
         qputenv("ORIGIN_WAVEFORM_CPU","1");
         auto referenceWave=waveImage(gpu,{245,156},false,0,true);
         qunsetenv("ORIGIN_WAVEFORM_CPU");
         check(difference(wave,referenceWave)<=1,"Mapped waveform disagreement");
     }
     for(bool scene:{false,true})for(int gain:{1,2,4})for(bool filtered:{false,true}) {
-        auto isolated=vectorImage(gpu,281,scene,gain,filtered,&metal,true);
-        check(metal || !required,"Missing Metal skin vectorscope");
+        auto isolated=vectorImage(gpu,281,scene,gain,filtered,&accelerated,true);
+        check(accelerated || !required,"Missing skin vectorscope");
         qputenv("ORIGIN_SCOPES_CPU","1");
         auto referenceSkin=vectorImage(gpu,281,scene,gain,filtered,nullptr,true);
         qunsetenv("ORIGIN_SCOPES_CPU");
         check(difference(isolated,referenceSkin)<=1,"Skin vectorscope color disagreement");
         for(int y=0;y<isolated.height();++y)for(int x=0;x<isolated.width();++x)
             check(qAlpha(isolated.pixel(x,y))==qAlpha(referenceSkin.pixel(x,y)),"Skin trace coverage disagreement");
-        auto cloud=vectorImage(gpu,281,scene,gain,filtered,&metal);
-        check(metal || !required,"Missing vectorscope shader");
+        auto cloud=vectorImage(gpu,281,scene,gain,filtered,&accelerated);
+        check(accelerated || !required,"Missing vectorscope shader");
         qputenv("ORIGIN_SCOPES_CPU","1");
         const auto expected=vectorImage(gpu,281,scene,gain,filtered);
         qunsetenv("ORIGIN_SCOPES_CPU");
-        check(difference(cloud,expected)<=1,"Vectorscope disagreement");
+        if(difference(cloud,expected)>1) {
+            for(int y=0;y<cloud.height();++y)for(int x=0;x<cloud.width();++x) {
+                auto a=cloud.pixel(x,y),b=expected.pixel(x,y);
+                if(qAlpha(a)!=qAlpha(b) || std::abs(qRed(a)-qRed(b))>1 ||
+                   std::abs(qGreen(a)-qGreen(b))>1 || std::abs(qBlue(a)-qBlue(b))>1) {
+                    std::fprintf(stderr,"Vector scene %d gain %d filtered %d at %d,%d GPU %08x CPU %08x\n",
+                                 scene,gain,filtered,x,y,a,b);
+                    check(false,"Vectorscope disagreement");
+                }
+            }
+        }
         for(int y=0;y<cloud.height();++y)for(int x=0;x<cloud.width();++x)
             check(qAlpha(cloud.pixel(x,y))==qAlpha(expected.pixel(x,y)),"Vectorscope density disagreement");
     }
@@ -287,8 +353,11 @@ void verify(const RawPhoto &raw,Edit e,const Catalog &catalog,QSize raster,int t
     auto gpu=raw.renderFit(e,catalog,target,raster,RenderMode::Preview);
     compare(proof,gpu);
     scopes(gpu);
+    check(gpu.direct3dAuto || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_AUTO_D3D12"),"Missing Direct3D Auto Curves");
+    if(qEnvironmentVariableIsSet("ORIGIN_AUTO_CPU"))check(!gpu.direct3dAuto && !gpu.metalAuto,"CPU Auto override ignored");
     check(gpu.metalAuto || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_AUTO_METAL"),"Missing Auto Curves shader");
     check(gpu.metalSpatial || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SPATIAL_METAL"),"Missing Metal filter");
+    check(gpu.direct3dSpatial || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SPATIAL_D3D12"),"Missing Direct3D filter");
     auto view=raw.renderFit(e,catalog,target,{301,207},RenderMode::Preview);
     check(view.levels.json()==proof.levels.json(),"Resize changed automatic endpoints");
     const auto whole=view.pixels.cacheKey();
@@ -296,9 +365,11 @@ void verify(const RawPhoto &raw,Edit e,const Catalog &catalog,QSize raster,int t
         auto overlap=view.viewport.area.intersected(part);
         int count=part.width()*part.height()-overlap.width()*overlap.height();
         raw.refine(view,e,catalog,target,{raster,part});
-        check(view.detail.metalSensor==gpu.metalSensor,"Unexpected detail sensor backend");
-        check(view.detail.metalCamera==gpu.metalCamera,"Unexpected detail camera backend");
-        check(view.detail.metal==gpu.metal,"Unexpected detail backend");
+        check(view.detail.metalSensor==gpu.metalSensor && view.detail.direct3dSensor==gpu.direct3dSensor,
+              "Unexpected detail sensor backend");
+        check(view.detail.metalCamera==gpu.metalCamera && view.detail.direct3dCamera==gpu.direct3dCamera,
+              "Unexpected detail camera backend");
+        check(view.detail.metal==gpu.metal && view.detail.direct3d==gpu.direct3d,"Unexpected detail backend");
         check(view.newPixels==count,"Regenerated unchanged pixels");
         check(view.pixels.cacheKey()==whole && view.levels.json()==proof.levels.json(),"Pan changed Fit preview");
         check(difference(view.detail.pixels,proof.pixels.copy(part))<=1,"Tile edge mismatch");
@@ -350,7 +421,7 @@ void bypass(const RawPhoto &raw,const Catalog &c,Edit grade) {
         auto actual=raw.render(grade,c,0,true,mode);
         check(actual.pixels==expected.pixels && actual.levels.json()==expected.levels.json(),
               "Bypassed preview differs from conversion");
-        check(!actual.metalAuto && !actual.metalSpatial,"Bypassed filter still ran");
+        check(!actual.metalAuto && !actual.direct3dAuto && !actual.metalSpatial && !actual.direct3dSpatial,"Bypassed filter still ran");
         const QRect part(11,27,145,167);
         raw.refine(actual,grade,c,0,{raw.size(),part});
         check(difference(actual.detail.pixels,reference.pixels.copy(part))<=1,"Zoom applied disabled grade");
@@ -382,12 +453,14 @@ void skinPreview(const RawPhoto &raw,Edit e,const Catalog &c) {
             auto gpu=raw.renderFit(e,c,target,raw.size(),RenderMode::Preview,mode);
             const auto cpu=raw.renderFit(e,c,target,raw.size(),RenderMode::Reference,mode);
             check(gpu.metal || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"Skin view fell back to CPU");
+            check(gpu.direct3d || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_D3D12"),"Skin view fell back to CPU");
             check(clean.pixels==gpu.pixels && clean.screen==gpu.screen &&
                   clean.levels.json()==gpu.levels.json(),"Skin monitoring changed the grade");
             check(gpu.skin!=gpu.pixels && gpu.skin.size()==gpu.pixels.size(),"Missing skin view");
-            check(difference(cpu.skin,gpu.skin)<=4,"CPU and Metal skin view mismatch");
+            check(difference(cpu.skin,gpu.skin)<=4,"CPU and GPU skin view mismatch");
             for(QRect part:{QRect(58,12,255,132),QRect(79,18,255,132)}) {
                 raw.refine(gpu,e,c,target,{raw.size(),part});
+                check(gpu.detail.direct3d==gpu.direct3d,"Skin zoom backend changed");
                 check(difference(gpu.detail.skin,gpu.skin.copy(part))<=1,"Skin monitor changed across zoom or pan");
             }
         }
@@ -467,7 +540,11 @@ void filmOrder(const RawPhoto &raw,const Catalog &catalog,Edit e) {
         const Vec expected=cat*v;
         for(int c=0;c<3;++c) {
             const double x=std::clamp((std::log2(std::max(.000703125,expected[c])/.18)+8)/12,0.,1.);
-            check(std::abs(adapted[i].scene[c]-x)<.001,"Post-CAT must follow the manual Scene curve");
+            if(std::abs(adapted[i].scene[c]-x)>=.001) {
+                std::fprintf(stderr,"Post-CAT sample %zu (%g %g %g), channel %d expected %.8g, got %.8g\n",
+                             i,s[0],s[1],s[2],c,x,adapted[i].scene[c]);
+                fail("Post-CAT must follow the manual Scene curve");
+            }
         }
         ++matched;
     }
@@ -558,6 +635,149 @@ void hdrReferences() {
     check(std::abs(waveNits(&sample,spec,0).v[2]-26.27)<.01,"Y nit scale");
 }
 
+// Measure complete synchronous RAW renders, including scope data, readback
+// and Qt canvas conversion. The optional input is read without its sidecar.
+void benchmark(const Catalog &catalog,const QString &path) {
+    QElapsedTimer clock;
+    clock.start();
+    const auto raw=RawPhoto::open(path);
+    const auto decode=clock.nsecsElapsed()/1e6;
+    auto e=raw->defaults(catalog);
+    const QSize raster=raw->size().scaled(1728,1152,Qt::KeepAspectRatio);
+    auto render=[&](RenderMode mode){return raw->renderFit(e,catalog,0,raster,mode);};
+    clock.restart();
+    auto gpu=render(RenderMode::Preview);
+    check(gpu.gpuPreview(),"Benchmark needs a hardware preview");
+    std::printf("RAW decode %.2f ms, first preview %.2f ms, scope bytes %zu\n",
+                decode,clock.nsecsElapsed()/1e6,gpu.scopeValues().size_bytes());
+    compare(render(RenderMode::Reference),gpu);
+    auto measure=[&](RenderMode mode,const char *key,const char *backend,bool camera) {
+        const bool wb=key==QStringLiteral("wb");
+        const bool filters=key==QStringLiteral("shadowAmount");
+        const bool film=key==QStringLiteral("densityOffset");
+        // A CPU reference must never evict the live GPU image in the app.
+        // Give each timed path its own warmed cache for a fair comparison.
+        raw->clearCache();
+        e=raw->defaults(catalog);
+        if(filters) {
+            e.values["shadowAmount"]=.4;e.values["highlightAmount"]=-.65;
+            e.values["shadowRadius"]=3;e.values["highlightRadius"]=1.5;
+            for(auto band:{"eq005","eq01","eq016","eq03","eq055","eq1"})
+                e.values[band]=17;
+        }
+        if(film) {
+            e.film.enabled=true;
+            e.film.before[0]={{0,0},{.45,.51},{1,1}};
+            e.values["preTemp"]=7200;
+        }
+        auto next=render(mode);
+        std::array<double,24> times;
+        for(size_t i=0;i<times.size();++i) {
+            if(wb) {
+                // Guided repair depends on white balance. Changing a sampled
+                // gain forces fresh reconstruction from the same source.
+                e.wb="Sampled";
+                e.recovery="Guided";
+                e.sampled={{raw->asShot.x*(.88+.01*i),raw->asShot.y,raw->asShot.z}};
+            } else if(filters)e.values[key]=.1+.03*i;
+            else if(film)e.values[key]=(double(i)-12)*.01;
+            else e.values[key]=(double(i)-12)*.05;
+            clock.restart();
+            next=render(mode);
+            times[i]=clock.nsecsElapsed()/1e6;
+            check(next.gpuPreview()==(mode==RenderMode::Preview) && next.gpuCamera()==camera,
+                  "Benchmark backend changed");
+            if(filters)check(next.direct3dSpatial!=qEnvironmentVariableIsSet("ORIGIN_SPATIAL_CPU"),
+                             "Unexpected spatial renderer");
+            if(film)check(next.direct3dFilm!=qEnvironmentVariableIsSet("ORIGIN_FILM_CPU"),
+                          "Unexpected film renderer");
+            if(wb)check(next.direct3dSensor!=qEnvironmentVariableIsSet("ORIGIN_SENSOR_CPU"),
+                        "Unexpected sensor renderer");
+        }
+        std::sort(times.begin(),times.end());
+        std::printf("%s %s, %zu frames, median %.2f ms, p95 %.2f ms\n",
+                    backend,wb?"Guided WB":filters?"Shadows + six EQ bands":film?"Film density":
+                    key==QStringLiteral("ev")?"Scene Exposure":"Profile EV",times.size(),
+                    .5*(times[11]+times[12]),times[22]);
+        return next;
+    };
+    const auto preview=gpu.direct3d?"D3D12":"Metal";
+    if(gpu.direct3dSensor) {
+        gpu=measure(RenderMode::Preview,"wb",preview,true);
+        compare(render(RenderMode::Reference),gpu);
+        qputenv("ORIGIN_SENSOR_CPU","1");
+        auto previous=measure(RenderMode::Preview,"wb","CPU sensor + GPU camera and display",true);
+        qunsetenv("ORIGIN_SENSOR_CPU");
+        check(difference(previous.pixels,gpu.pixels)<=1 && previous.sensorMask==gpu.sensorMask,
+              "Guided white balance comparison failed");
+    }
+    gpu=measure(RenderMode::Preview,"ev",preview,gpu.gpuCamera());
+    compare(measure(RenderMode::Reference,"ev","CPU",false),gpu);
+    if(gpu.gpuCamera()) {
+        gpu=measure(RenderMode::Preview,"place",preview,true);
+        compare(render(RenderMode::Reference),gpu);
+        qputenv("ORIGIN_PROFILE_CPU","1");
+        auto previous=measure(RenderMode::Preview,"place","CPU camera + GPU display",false);
+        qunsetenv("ORIGIN_PROFILE_CPU");
+        check(difference(previous.pixels,gpu.pixels)<=1,"Profile EV comparison failed");
+    }
+    if(gpu.direct3dCamera) {
+        // Include dispatch and readback for the same warmed sample grid.
+        for(bool useGpu:{true,false}) {
+            if(!useGpu) {
+                qputenv("ORIGIN_WAVEFORM_CPU","1");
+                qputenv("ORIGIN_SCOPES_CPU","1");
+                qputenv("ORIGIN_AUTO_CPU","1");
+            }
+            raw->clearCache();
+            e=raw->defaults(catalog);
+            e.autoCurve=AutoCurve::DarkLight;
+            auto sample=render(RenderMode::Preview);
+            auto timed=[&](const char *name,auto run) {
+                std::array<double,9> times;
+                for(int i=-1;i<int(times.size());i++) {
+                    bool onGpu=false;
+                    clock.restart();
+                    run(i,onGpu);
+                    if(i>=0)times[i]=clock.nsecsElapsed()/1e6;
+                    check(onGpu==useGpu,"Analysis benchmark renderer changed");
+                }
+                std::sort(times.begin(),times.end());
+                std::printf("%s %s, %zu frames, median %.2f ms\n",useGpu?"D3D12":"CPU",name,times.size(),times[4]);
+            };
+            timed("RGB waveform 640x360",[&](int,bool &onGpu) {
+                waveImage(sample,{640,360},false,0,true,&onGpu);
+            });
+            timed("Vectorscope 360",[&](int,bool &onGpu) {
+                vectorImage(sample,360,false,2,true,&onGpu);
+            });
+            timed("Dark/light + preview",[&](int i,bool &onGpu) {
+                e.values["ev"]=.05*i;
+                auto next=render(RenderMode::Preview);
+                onGpu=next.direct3dAuto;
+                check(next.direct3d,"Display changed in Auto benchmark");
+            });
+            if(!useGpu) {
+                qunsetenv("ORIGIN_WAVEFORM_CPU");
+                qunsetenv("ORIGIN_SCOPES_CPU");
+                qunsetenv("ORIGIN_AUTO_CPU");
+            }
+        }
+        // Isolate the cost of the stage under test. Both runs keep the same
+        // camera and display path and vary one slider over 24 warmed frames.
+        for(bool film:{false,true}) {
+            const char *key=film?"densityOffset":"shadowAmount";
+            const char *option=film?"ORIGIN_FILM_CPU":"ORIGIN_SPATIAL_CPU";
+            gpu=measure(RenderMode::Preview,key,preview,true);
+            qputenv(option,"1");
+            const auto previous=measure(RenderMode::Preview,key,film?"CPU film":"CPU spatial",true);
+            qunsetenv(option);
+            check(difference(previous.pixels,gpu.pixels)<=1,"Grade comparison failed");
+            compare(render(RenderMode::Reference),gpu);
+        }
+    }
+}
+
 void integration(const Catalog &c) {
     hdrReferences();
     QTemporaryDir temp;
@@ -597,10 +817,14 @@ void integration(const Catalog &c) {
     check(!before.preFilm.isEmpty() && before.preFilm.size()==printed.preFilm.size(),"Missing film input histogram");
     check(printed.pixels!=before.pixels,"Missing simulation");
     check(printed.metalFilm || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"),"Film fell back to CPU");
+    if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_FILM_D3D12")) {
+        check(printed.direct3dFilm,"Film fell back to CPU");
+        check(printed.direct3dSpatial,"Missing spatial filters before film");
+    }
     compare(raw.renderFit(film,c,0,native),printed);
     raw.refine(printed,film,c,0,{native,{31,27,303,200}});
     check(difference(printed.pixels.copy(31,27,303,200),printed.detail.pixels)<=1,"Film tile mismatch");
-    check(printed.detail.metalFilm==printed.metalFilm,"Film zoom renderer");
+    check(printed.detail.metalFilm==printed.metalFilm && printed.detail.direct3dFilm==printed.direct3dFilm,"Film zoom renderer");
     filmOrder(raw,c,film);
     if(hdrOutputEnabled) {
         auto hdrFilm=film;
@@ -646,6 +870,7 @@ void integration(const Catalog &c) {
         const auto gpu=raw.renderFit(filter,c,0,native,RenderMode::Preview);
         compare(raw.renderFit(filter,c,0,native),gpu);
         check(gpu.metalSpatial || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SPATIAL_METAL"),"Spatial fallback");
+        check(gpu.direct3dSpatial || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SPATIAL_D3D12"),"Spatial fallback");
     };
     trial();
     filter.values["shadowAmount"]=.93;filter.values["highlightWidth"]=2.4;trial();
@@ -698,6 +923,11 @@ void integration(const Catalog &c) {
 
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    try {Catalog c;skinAngles();waveformColors();endpoints(c);galleryOrder(c);signedInputs(c);cameraChanges(c);integration(c);}
+    try {
+        Catalog c;
+        const auto path=qEnvironmentVariable("ORIGIN_PREVIEW_BENCHMARK");
+        if(!path.isEmpty())benchmark(c,path);
+        skinAngles();waveformColors();endpoints(c);galleryOrder(c);signedInputs(c);cameraChanges(c);bayerPreviews(c);integration(c);
+    }
     catch(const std::exception &e) {fprintf(stderr,"%s\n",e.what());return 1;}
 }

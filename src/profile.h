@@ -46,6 +46,7 @@ struct Anchor {
     Matrix linear,to65,to50,toAP1;
     std::array<std::array<double,19>,3> coefficients;
     std::vector<float> cube;
+    bool direct3dFit=false;
     Vec xyz(Vec balanced,bool *extended=nullptr) const;
     Vec ap1(Vec balanced,bool *extended=nullptr) const {return toAP1*xyz(balanced,extended);}
 };

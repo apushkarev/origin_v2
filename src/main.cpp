@@ -24,6 +24,10 @@ int develop(const QCommandLineParser &parser) {
             else if(ext!="tif" && ext!="tiff")origin::fail("Unknown output extension.");
         }
         o.gpu=!parser.isSet("cpu-export");
+        if(!o.gpu) {
+            qputenv("ORIGIN_FIT_CPU","1");
+            qputenv("ORIGIN_SENSOR_CPU","1");
+        }
         if(parser.isSet("fit")) {
             bool ok=false;
             o.longEdge=parser.value("fit").toInt(&ok);

@@ -6,6 +6,15 @@
 
 using namespace origin;
 
+static bool stagePhoto(const QString &source,const QString &destination) {
+#ifdef Q_OS_WIN
+    // QFile::link creates a shell shortcut on Windows. LibRaw needs image bytes.
+    return QFile::copy(source,destination);
+#else
+    return QFile::link(source,destination);
+#endif
+}
+
 // Small uncompressed RGB LinearRaw input. No image assets or external decoder
 // are required to exercise import, export and sidecar behavior in every build.
 static bool makeDng(const QString &path,quint16 red=6500,bool rgbPreview=false,
@@ -565,12 +574,12 @@ private slots:
 
     void localFileAndExport() {
         QTemporaryDir dir;
-        auto source=dir.filePath("source.DnG"), png=dir.filePath("out.png"),json=dir.filePath("out.json");
+        auto source=dir.filePath("Фото 東京.DnG"), png=dir.filePath("out.png"),json=dir.filePath("out.json");
         QVERIFY(makeDng(source));
         w=std::make_unique<Window>();w->resize(1440,950);w->show();
         QImage still(40,40,QImage::Format_RGB32);still.fill(Qt::gray);
         QVERIFY(still.save(png));
-        auto jpg=dir.filePath("source.JPG");
+        auto jpg=dir.filePath("Фото 東京.JPG");
         QVERIFY(still.save(jpg));
         for(const auto &suffix:{"jpg","JPEG","png","tif","TIFF","heic","webp","json"})
             QVERIFY(!RawPhoto::accepts("photo."+QString(suffix)));
@@ -582,7 +591,7 @@ private slots:
         QDragEnterEvent drag({1,1},Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
         QApplication::sendEvent(w.get(),&drag);QVERIFY(!drag.isAccepted());
         w->openFiles({jpg,source,png});QTRY_VERIFY(w->ready());
-        QCOMPARE(btn("filename")->text(),"source.DnG");
+        QCOMPARE(btn("filename")->text(),QFileInfo(source).fileName());
         QCOMPARE(item<QLabel>("count")->text(),"01 / 1");
         QCOMPARE(item<QComboBox>("family")->currentText(),"Embedded DNG");
         QVERIFY(!item<QComboBox>("family")->isEnabled());
@@ -1107,7 +1116,7 @@ private slots:
         if(folder.isEmpty())QSKIP("Set ORIGIN_TEST_FOLDER for the Publish photo test.");
         QTemporaryDir dir;
         const auto file=dir.filePath("DSC_5630.NEF");
-        QVERIFY(QFile::link(folder+"/DSC_5630.NEF",file));
+        QVERIFY(stagePhoto(folder+"/DSC_5630.NEF",file));
         QSettings prefs;
         prefs.remove("export");prefs.remove("outputSpace");
         w=std::make_unique<Window>();w->resize(1440,950);w->show();w->openFiles({file});
@@ -1498,6 +1507,15 @@ private slots:
         auto button=[&](QString key){return dialog->findChild<QPushButton *>(key);};
         QVERIFY(button("save")->text().contains("2 photos"));
         QVERIFY(!dialog->findChild<QLabel *>("paragraph"));
+#ifdef ORIGIN_D3D12
+        auto *automatic=button("exportRenderer0"),*cpu=button("exportRenderer1");
+        QVERIFY(automatic && cpu && automatic->isVisible() && cpu->isVisible());
+        QVERIFY(automatic->text().contains("Direct3D"));
+        cpu->click();
+        QVERIFY(!editor.findChild<ExportDialog *>()->options().gpu);
+        automatic->click();
+        QVERIFY(editor.findChild<ExportDialog *>()->options().gpu);
+#endif
         auto shot=[&](QString name) {
             QCoreApplication::processEvents();
             auto path=qEnvironmentVariable("ORIGIN_TEST_SHOTS");
@@ -1559,6 +1577,8 @@ private slots:
             QVERIFY(saved["progressive"].toBool());
             if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL"))
                 QCOMPARE(saved["renderer"].toString(),"Metal");
+            if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_D3D12"))
+                QCOMPARE(saved["renderer"].toString(),"Direct3D 12");
         }
         QVERIFY(!QFileInfo::exists(out.filePath("skip-origin.jpg")));
         options.format=FileFormat::Dng;
@@ -1704,7 +1724,7 @@ private slots:
         if(capture.isEmpty()) {
             QVERIFY(makeDng(file));
         } else {
-            QVERIFY(QFile::link(capture,file));
+            QVERIFY(stagePhoto(capture,file));
             if(QFile::exists(capture+".origin.json"))QVERIFY(QFile::copy(capture+".origin.json",file+".origin.json"));
         }
         w=std::make_unique<Window>();w->resize(1440,950);w->show();w->openFiles({file});
@@ -1727,6 +1747,7 @@ private slots:
         const QImage high=frame.pixels;
         QVERIFY(high!=low);
         QVERIFY(frame.metalFilm || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"));
+        QVERIFY(frame.direct3dFilm || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_FILM_D3D12"));
 
         // Keep a newer edit pending as each worker completes. A drag must
         // show intermediate frames, then settle on the last requested value.
@@ -1794,7 +1815,7 @@ private slots:
         QTemporaryDir dir;
         const auto file=dir.filePath("film-test.dng");
         const auto capture=qEnvironmentVariable("ORIGIN_FILM_DNG");
-        QVERIFY(capture.isEmpty()?makeDng(file):QFile::link(capture,file));
+        QVERIFY(capture.isEmpty()?makeDng(file):stagePhoto(capture,file));
         w=std::make_unique<Window>();w->resize(1440,950);w->show();w->openFiles({file});
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         auto *inspector=w->findChild<Inspector *>();
@@ -1854,6 +1875,7 @@ private slots:
         checkMaster(true);
         QVERIFY(frame.pixels!=initial);
         QVERIFY(frame.metalFilm || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"));
+        QVERIFY(frame.direct3dFilm || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_FILM_D3D12"));
         snapshot("filmActive");
         const auto printed=frame.pixels;
         num("preTemp")->setValue(8350);num("preTint")->setValue(33);
@@ -1910,7 +1932,7 @@ private slots:
         btn("filmTab")->click();
         QTRY_VERIFY(w->ready());QCOMPARE(frame.pixels,initial);
         checkMaster(false);
-        QVERIFY(!frame.metalFilm && !btn("trimsOn")->isChecked());
+        QVERIFY(!frame.metalFilm && !frame.direct3dFilm && !btn("trimsOn")->isChecked());
         btn("filmOn")->click();
         QTRY_VERIFY(w->ready());QCOMPARE(frame.pixels,tuned);
         checkMaster(true);
@@ -2029,7 +2051,8 @@ private slots:
         for(int mode=0;mode<3;++mode) {
             bool accelerated=false;
             auto actual=waveImage(f,{212,128},mode==2,mode,true,&accelerated);
-            if(!mode)qInfo()<<"Waveform renderer"<<(accelerated?"Metal":"CPU");
+            if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SCOPES_D3D12"))QVERIFY(accelerated);
+            if(!mode)qInfo()<<"Waveform renderer"<<(accelerated?"GPU":"CPU");
             qputenv("ORIGIN_WAVEFORM_CPU","1");
             auto expected=waveImage(f,{212,128},mode==2,mode,true);
             qunsetenv("ORIGIN_WAVEFORM_CPU");
@@ -2047,7 +2070,7 @@ private slots:
         if(source.isEmpty())QSKIP("Set ORIGIN_TEST_FOLDER for the DSC_5630 test.");
         QTemporaryDir folder;
         for(int i=0;i<3;++i)
-            QVERIFY(QFile::link(source+"/DSC_5630.NEF",folder.filePath(QString::number(i)+".NEF")));
+            QVERIFY(stagePhoto(source+"/DSC_5630.NEF",folder.filePath(QString::number(i)+".NEF")));
         w=std::make_unique<Window>();w->show();w->openFolder(folder.path());
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         // Sample a broad region inside the image to tolerate different Fit
@@ -2115,7 +2138,7 @@ private slots:
         // The exposure, WB sample and navigation below refer to this specific pair.
         // Keep the order stable as other shots are added to the source folder.
         for(const auto &file:{"DSC_5630.NEF","DSC_5776.NEF","_ldng/DSC_5630.dng","_ldng/DSC_5776.dng"})
-            QVERIFY(QFile::link(source+"/"+file,folder+"/"+file));
+            QVERIFY(stagePhoto(source+"/"+file,folder+"/"+file));
         w=std::make_unique<Window>();w->resize(1440,950);w->show();
         BatchDialogs dialogs;
         qApp->installEventFilter(&dialogs);
@@ -2264,8 +2287,8 @@ private slots:
         for(const auto &name:originals) {
             const auto base=QFileInfo(name).completeBaseName();
             const auto dng="_ldng/"+base+".dng";
-            QVERIFY(QFile::link(source+"/"+name,dir.filePath(name)));
-            QVERIFY(QFile::link(source+"/"+dng,dir.filePath(dng)));
+            QVERIFY(stagePhoto(source+"/"+name,dir.filePath(name)));
+            QVERIFY(stagePhoto(source+"/"+dng,dir.filePath(dng)));
             for(const auto &suffix:{".JPG",".tif",".png",".HEIC"})
                 QVERIFY(QFile(dir.filePath(base+suffix)).open(QIODevice::WriteOnly));
             auto edits=dng+".origin.json";
@@ -2314,7 +2337,7 @@ private slots:
         if(path.isEmpty())QSKIP("Supply an XZ-2 ORF");
         QTemporaryDir dir;
         auto alias=dir.filePath("test.orf");
-        QVERIFY(QFile::link(path,alias));
+        QVERIFY(stagePhoto(path,alias));
         w=std::make_unique<Window>();w->resize(1440,950);w->show();
         QFileOpenEvent finder(alias);
         QApplication::sendEvent(qApp,&finder);
@@ -2353,7 +2376,7 @@ private slots:
         if(path.isEmpty())QSKIP("Supply the D3500 chart");
         QTemporaryDir dir;
         auto file=dir.filePath(QFileInfo(path).fileName());
-        QVERIFY(QFile::link(path,file));
+        QVERIFY(stagePhoto(path,file));
         w=std::make_unique<Window>();w->resize(1440,950);w->show();
         w->openFiles({file});
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
@@ -2362,6 +2385,9 @@ private slots:
         auto backend=[&]{return item<QLabel>("photoMetadata")->text();};
         QVERIFY(backend().contains("Preview renderer") && !backend().contains("%31"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(backend().contains("Metal"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_D3D12"))QVERIFY(backend().contains("Direct3D 12"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_D3D12"))QVERIFY(backend().contains("Direct3D 12 · camera"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_D3D12"))QVERIFY(backend().contains("Reconstruction · Direct3D 12"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"))QVERIFY(backend().contains("Metal · camera"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"))QVERIFY(backend().contains("Reconstruction · Metal"));
         if(qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU"))QVERIFY(backend().contains("CPU"));
@@ -2416,6 +2442,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QVERIFY(before.area!=view->visiblePixels().area);
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))QVERIFY(backend().contains("Metal"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_D3D12"))QVERIFY(backend().contains("Direct3D 12"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_D3D12"))QVERIFY(backend().contains("Direct3D 12 · camera"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_D3D12"))QVERIFY(backend().contains("Reconstruction · Direct3D 12"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_CAMERA_METAL"))QVERIFY(backend().contains("Metal · camera"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"))QVERIFY(backend().contains("Reconstruction · Metal"));
         QCOMPARE(measured(),levels);
@@ -2442,9 +2471,9 @@ private slots:
         const QString nikon=qEnvironmentVariable("ORIGIN_D3500_TEST");
         if(folder.isEmpty() || nikon.isEmpty())QSKIP("Supply D3500 and Stylus fixtures");
         QTemporaryDir dir;
-        QVERIFY(QFile::link(nikon,dir.filePath("1.dng")));
-        QVERIFY(QFile::link(folder+"/can-1.ORF",dir.filePath("2.ORF")));
-        QVERIFY(QFile::link(folder+"/can-1_ldng.dng",dir.filePath("3.dng")));
+        QVERIFY(stagePhoto(nikon,dir.filePath("1.dng")));
+        QVERIFY(stagePhoto(folder+"/can-1.ORF",dir.filePath("2.ORF")));
+        QVERIFY(stagePhoto(folder+"/can-1_ldng.dng",dir.filePath("3.dng")));
         w=std::make_unique<Window>();w->resize(1440,950);w->show();
         w->openFolder(dir.path());QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(item<QLabel>("count")->text(),"01 / 3");
@@ -2482,7 +2511,7 @@ private slots:
         if(path.isEmpty())QSKIP("Set ORIGIN_D3500_DIR to exercise the RAW window");
         w=std::make_unique<Window>(true);w->resize(1440,950);w->show();
         auto alias=scratch.filePath("DSC_9435.dng");
-        QVERIFY(QFile::link(path,alias));
+        QVERIFY(stagePhoto(path,alias));
         w->openFiles({alias});
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         auto *family=item<QComboBox>("family");
@@ -2992,6 +3021,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         auto &frame=w->findChild<Inspector *>()->displayedFrame();
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"))QVERIFY(frame.metalSensor);
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_D3D12"))QVERIFY(frame.direct3dSensor);
         snapshot("rawCorrected");
         btn("crop")->click();
         QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
@@ -3008,6 +3038,8 @@ private slots:
         QVERIFY(metadata->text().contains("5952 × 2325"));
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"))
             QVERIFY(metadata->text().contains("Reconstruction · Metal"));
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_D3D12"))
+            QVERIFY(metadata->text().contains("Reconstruction · Direct3D 12"));
         item<QDialog>("photoInfo")->close();
         btn("publishTab")->click();QTRY_VERIFY_WITH_TIMEOUT(w->ready(),30000);
         auto *size=item<QComboBox>("publishSize");

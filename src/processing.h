@@ -93,6 +93,9 @@ struct Sample {
 struct MetalInput;
 using ScopeBins=std::array<std::array<int,256>,8>;
 struct ScopeStorage {
+#ifdef ORIGIN_D3D12
+    std::shared_ptr<struct DirectImage> direct;
+#endif
     std::shared_ptr<MetalInput> buffer;
     std::span<const Sample> values;
     std::once_flag once;
@@ -106,6 +109,9 @@ struct Viewport {
 };
 enum class SkinView { Off, Display, Scene };
 struct Rendered {
+    bool direct3d=false,direct3dCamera=false,direct3dSensor=false,direct3dSpatial=false,direct3dFilm=false;
+    bool gpuCamera() const {return metalCamera || direct3dCamera;}
+    bool gpuPreview() const {return metal || direct3d;}
     bool metal=false,metalCamera=false,metalSpatial=false,metalSensor=false,metalFilm=false;
     QImage edr; // HDR only. Linear P3 half floats, 1.0 = 203 nits. The raster copy is an SDR proof.
     QImage skin; // optional inspection overlay, separate from output and thumbnails
@@ -113,7 +119,7 @@ struct Rendered {
 };
 struct Frame : Rendered {
     SkinView monitor=SkinView::Off;
-    bool metalAuto=false;
+    bool metalAuto=false,direct3dAuto=false;
     Rendered detail;
     Viewport viewport;
     int newPixels=0;
@@ -121,7 +127,7 @@ struct Frame : Rendered {
     QVector<Sample> samples,preFilm;
     std::shared_ptr<ScopeStorage> scope;
     std::span<const Sample> scopeValues() const {
-        if(scope)return scope->values;
+        if(scope && !scope->values.empty())return scope->values;
         return {samples.constData(),size_t(samples.size())};
     }
     int sampleColumns=0;

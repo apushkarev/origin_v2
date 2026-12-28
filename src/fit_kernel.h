@@ -1,6 +1,6 @@
-// The CPU computes normalized sample weights once per axis. Metal and C++
+// The CPU computes normalized sample weights once per axis. The GPU and C++
 // read identical tables. All row coordinates refer to the whole crop.
-#ifndef __METAL_VERSION__
+#if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
 #pragma once
 #include "hdr_kernel.h"
 namespace origin {
@@ -9,11 +9,12 @@ struct FitTaps {int first,count,offset;};
 struct FitBand {int top,rows,sourceTop,sourceRows,width,xyz;};
 
 inline float fitLinear(float value) {
-#ifndef __METAL_VERSION__
+#if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
     using std::pow;
 #endif
     return value<=.04045f?value/12.92f:pow((value+.055f)/1.055f,2.4f);
 }
+#ifndef ORIGIN_HLSL
 inline hdr::RGB linearLight(hdr::RGB rgb,int target) {
     if(target==hdr::Target)return hdr::p3(hdr::linear2020(rgb));
     return {fitLinear(rgb.x),fitLinear(rgb.y),fitLinear(rgb.z)};
@@ -22,7 +23,7 @@ inline hdr::RGB displaySignal(hdr::RGB light,int target,bool absolute=true) {
     if(target==hdr::Target)return hdr::fromP3(light)*(absolute?hdr::peakCode():1.f);
     return {hdr::srgb(light.x),hdr::srgb(light.y),hdr::srgb(light.z)};
 }
-#ifndef __METAL_VERSION__
+#if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
 } // namespace origin
 #else
 // Grade at native resolution, then average light rather than gamma or PQ
@@ -81,4 +82,5 @@ kernel void fitVertical(constant const FitPass &p [[buffer(0)]],
     } else v=displaySignal(v,p.target,p.bits!=0);
     packExport(v,p.bits,output,tid);
 }
+#endif
 #endif

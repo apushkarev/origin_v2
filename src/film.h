@@ -24,6 +24,11 @@ struct FilmPass {
     std::array<Curve,4> before;
     explicit FilmPass(const FilmKey &key);
     Vec apply(Vec ap1) const;
+#ifdef ORIGIN_D3D12
+    std::shared_ptr<DirectImage> runDirect(const std::shared_ptr<DirectImage> &input,
+        std::span<const ScenePixel> pixels,std::span<ScenePixel> result,const SceneTone *tone=nullptr,
+        Matrix preCat={},const std::shared_ptr<DirectImage> &gains={},std::span<ScenePixel> graded={}) const;
+#endif
 #ifdef Q_OS_MACOS
     MetalPixels run(const std::shared_ptr<MetalInput> &input,std::span<const ScenePixel> pixels) const;
 #endif

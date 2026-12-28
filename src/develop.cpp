@@ -1,4 +1,7 @@
 #include "raw.h"
+#ifdef ORIGIN_D3D12
+#include "dng.h"
+#endif
 #include "skin_kernel.h"
 #include "sensor_kernel.h"
 #include "preview.h"
@@ -151,6 +154,8 @@ struct SceneGrade {
     std::vector<float> detail(const SceneBuffer &scene) const;
 #ifdef Q_OS_MACOS
     std::shared_ptr<MetalInput> spatialGains(const SceneBuffer &scene) const;
+#elif defined(ORIGIN_D3D12)
+    std::shared_ptr<DirectImage> directGains(const SceneBuffer &scene) const;
 #endif
 };
 
@@ -170,7 +175,7 @@ struct Output : SceneGrade {
         for(int k=0;k<2;++k)for(int c=0;c<3;++c)
             active[k][c]=edit.curves[k][0]!=line || edit.curves[k][c+1]!=line;
     }
-    bool preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
+    bool preview(const RawPhoto &raw,const Catalog &catalog,const SceneBuffer &scene,bool &filtered,QRect area,
                  Rendered &image,SkinView monitor,QPoint dest,int sx=0,int sy=0,Frame *overview=nullptr) const;
     Vec scene(ScenePixel clean,float local=1) const {
         Vec v=edit.film.enabled?clean.rgb():adjust(clean,local);
@@ -204,11 +209,13 @@ struct InputKey {
     Recovery recovery;
     bool cameraPass;
     GeometryMap mapping;
+    bool cpuSensor=false;
     bool sameGains(const InputKey &b) const {
         return wb.x==b.wb.x && wb.y==b.wb.y && wb.z==b.wb.z;
     }
     bool sameSamples(const InputKey &b) const {
-        return mapping==b.mapping && raster==b.raster && area==b.area && recovery==b.recovery &&
+        return mapping==b.mapping && raster==b.raster && area==b.area &&
+               cpuSensor==b.cpuSensor && recovery==b.recovery &&
                (recovery==Recovery::Off || sameGains(b));
     }
     bool operator==(const InputKey &b) const {
@@ -259,16 +266,21 @@ struct SceneBuffer {
     int width,height;
     std::vector<ScenePixel> reference;
     std::span<const ScenePixel> clean; // owned by reference or by the Metal AP1 buffer
-    bool metalCamera=false,metalSensor=false;
+    bool metalCamera=false,metalSensor=false,direct3dCamera=false,direct3dSensor=false;
+    bool gpuCamera() const {return metalCamera || direct3dCamera;}
     QImage mask;
     mutable ToneCache toneCache;
+#ifdef ORIGIN_D3D12
+    std::shared_ptr<DirectImage> directSensor;
+    mutable std::shared_ptr<DirectImage> direct;
+#endif
 #ifdef Q_OS_MACOS
     MetalPixels sensor;
     mutable std::shared_ptr<MetalInput> metal;
 #endif
     double extended=0;
     int firstRow,rowCount;
-    bool metalFilm=false,metalSpatial=false;
+    bool metalFilm=false,metalSpatial=false,direct3dSpatial=false,direct3dFilm=false;
     mutable std::optional<FilmKey> filmKey;
     mutable std::shared_ptr<const SceneBuffer> simulation;
     QVector<Sample> preFilm;
@@ -286,7 +298,8 @@ struct SceneBuffer {
     // every upstream adjustment, before the film's own RGB and channel curves.
     SceneBuffer(const SceneBuffer &source,const SceneGrade &grade,const FilmPass &film,bool gpu)
         :key(source.key),width(source.width),height(source.height),metalCamera(source.metalCamera),
-         metalSensor(source.metalSensor),mask(source.mask),extended(source.extended),
+         metalSensor(source.metalSensor),direct3dCamera(source.direct3dCamera),direct3dSensor(source.direct3dSensor),
+         mask(source.mask),extended(source.extended),
          firstRow(source.firstRow),rowCount(source.rowCount) {
         auto input=source.clean;
         bool needGrade=grade.needed();
@@ -304,6 +317,27 @@ struct SceneBuffer {
                 }
             }
         }
+#elif defined(ORIGIN_D3D12)
+        if(gpu && source.direct && !qEnvironmentVariableIsSet("ORIGIN_FILM_CPU")) {
+            auto gains=grade.directGains(source);
+            if(!grade.spatial() || gains) {
+                // Only the overview needs a copy of the pre-film histogram input.
+                std::vector<ScenePixel> graded(needGrade && !source.preFilm.isEmpty()?input.size():0);
+                reference.resize(input.size());
+                direct=film.runDirect(source.direct,input,reference,needGrade?&grade.tone:nullptr,
+                                      grade.preCat,gains,graded);
+                if(direct) {
+                    if(!source.preFilm.isEmpty())sampleFilmInput(needGrade?std::span<const ScenePixel>(graded):input);
+                    direct3dFilm=true;
+                    direct3dSpatial=bool(gains);
+                    clean=reference;
+                    return;
+                }
+            }
+        }
+        // A device-only strip has no CPU mirror. Signal failure to the
+        // strip loop so it restarts the entire image on the CPU.
+        if(input.empty())return;
 #endif
         if(needGrade) {
             const auto gains=grade.detail(source);
@@ -352,7 +386,7 @@ struct SceneBuffer {
             } else {
                 sensor=cameraInput(n);
                 if(sensor.buffer) {
-                    if(!qEnvironmentVariableIsSet("ORIGIN_SENSOR_CPU"))
+                    if(!k.cpuSensor)
                         metalSensor=sampleMetal(raw.source,raw,k.raster,k.area,k.recovery,convert.wb,sensor,mask,&k.mapping);
                     if(!metalSensor)sample(raw,convert,sensor.pixels,true);
                 }
@@ -370,6 +404,36 @@ struct SceneBuffer {
                 }
                 sensor={};metalSensor=false;
             }
+        }
+#elif defined(ORIGIN_D3D12)
+        // Keep unbalanced camera samples for Profile EV, lamp and tint
+        // changes. Recovery can depend on WB, accounted for by sameSamples.
+        if(k.cameraPass && n<=directPixelLimit) {
+            // Only the export loop supplies a row count. RGB strips need
+            // just the extension count on the host until final packing.
+            const bool strip=count>0;
+            if(!strip || (convert.xyz && !directDoublePrecision()))reference.resize(n);
+            if(previous && previous->directSensor && key.sameSamples(previous->key)) {
+                directSensor=previous->directSensor;
+                direct3dSensor=previous->direct3dSensor;
+                mask=previous->mask;
+            } else {
+                if(!k.cpuSensor)
+                    directSensor=sampleDirect(raw.source,raw,k.raster,k.area,k.recovery,convert.wb,
+                                              mask,&k.mapping,{},!strip);
+                if(strip && !directSensor)return;
+                direct3dSensor=bool(directSensor);
+                if(!directSensor)sample(raw,convert,reference,true);
+            }
+            direct=cameraDirect(directSensor,reference,convert.lamp,convert.multiplier,convert.tint,extended,{},
+                                convert.xyz,firstRow*width,rowCount*width);
+            if(direct) {
+                direct3dCamera=true;
+                clean=reference;
+                return;
+            }
+            directSensor.reset();direct3dSensor=false;
+            if(strip)return;
         }
 #endif
         // Fallback uses the original double-precision sensor and profile path.
@@ -491,18 +555,59 @@ std::shared_ptr<MetalInput> SceneGrade::spatialGains(const SceneBuffer &scene) c
     const int length=std::max(scene.key.raster.width(),scene.key.raster.height());
     return spatialMetal(scene.metal,scene.width,scene.height,length,tone,localTone,equalizer);
 }
+#elif defined(ORIGIN_D3D12)
+std::shared_ptr<DirectImage> SceneGrade::directGains(const SceneBuffer &scene) const {
+    if(!spatial() || !scene.direct3dCamera || !scene.direct || qEnvironmentVariableIsSet("ORIGIN_SPATIAL_CPU"))return {};
+    const int length=std::max(scene.key.raster.width(),scene.key.raster.height());
+    return spatialDirect(scene.direct,scene.width,scene.height,length,tone,localTone,equalizer);
+}
 #endif
 
-bool Output::preview(const SceneBuffer &scene,bool &metalSpatial,QRect area,
+bool Output::preview(const RawPhoto &raw,const Catalog &catalog,const SceneBuffer &scene,bool &filtered,QRect area,
                      Rendered &image,SkinView monitor,QPoint dest,int sx,int sy,Frame *overview) const {
 #ifdef Q_OS_MACOS
     std::vector<float> gains;
     auto gpuGains=spatialGains(scene);
     if(spatial() && !gpuGains)gains=detail(scene);
-    metalSpatial=scene.metalSpatial || bool(gpuGains);
+    filtered=scene.metalSpatial || bool(gpuGains);
     const PreviewPass pass{scene.clean,gains,gpuGains,scene.width,area,edit,tone,postCat,levels,
                            target,sx,sy,overview,monitor,&image.skin,&image.edr};
     return renderMetal(scene.metal,pass,image.pixels,dest);
+#elif defined(ORIGIN_D3D12)
+    if(qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU"))return false;
+    auto spatialPlane=directGains(scene);
+    auto gains=spatialPlane?std::vector<float>{}:detail(scene);
+    filtered=scene.direct3dSpatial || bool(spatialPlane);
+    PreviewPass pass{scene.clean,gains,{},scene.width,area,edit,tone,postCat,levels,
+                     target,sx,sy,overview,monitor,&image.skin};
+    pass.directGains=spatialPlane;
+    std::vector<int> recheck;
+    if(!renderDirect(scene.direct,pass,image.pixels,dest,recheck))return false;
+    if(!overview || recheck.empty())return true;
+    // Recheck only ill-conditioned log scope samples. Include the camera
+    // transform when its rounding could be amplified by a signed CAT sum.
+    // A film print is already in AP1 and must retain the simulation.
+    std::optional<CameraTransform> camera;
+    std::optional<SceneBuffer::Sampler> sampler;
+    if(scene.direct3dCamera && !edit.film.enabled) {
+        camera.emplace(raw,edit,catalog);
+        sampler.emplace(raw,*camera,scene.key);
+    }
+    if(spatialPlane)gains=detail(scene);
+    for(int j:recheck) {
+        const int x=area.x()+j%overview->sampleColumns*sx;
+        const int y=area.y()+j/overview->sampleColumns*sy;
+        const int i=y*scene.width+x;
+        auto input=scene.clean[i];
+        if(sampler) {
+            bool hit=false,extended;
+            const Footprint row(y,scene.key.mapping.frame.height(),scene.key.raster.height());
+            input=(*camera)(sampler->at(x,y,row,hit),extended);
+        }
+        const auto v=this->scene(input,gains.empty()?1:gains[i]);
+        overview->samples[j].scene={stops(v.x),stops(v.y),stops(v.z),stops(ap1xyz.b.dot(v))};
+    }
+    return true;
 #else
     return false;
 #endif
@@ -528,7 +633,7 @@ std::vector<float> SceneGrade::detail(const SceneBuffer &scene) const {
 void RawPhoto::clearCache() const {
     QMutexLocker guard(&cacheLock);
     cache.reset();regionCache.reset();analysisCache.reset();analyzed.reset();
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(ORIGIN_D3D12)
     source.reset();
 #endif
 }
@@ -543,12 +648,13 @@ std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const 
     if(raster.isEmpty() || raster.width()>mapping.frame.width() || raster.height()>mapping.frame.height() || !all.contains(area))
         fail("Invalid preview dimensions.");
     bool cameraPass=false;
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(ORIGIN_D3D12)
     cameraPass=mode==RenderMode::Preview && !qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU")
                && !qEnvironmentVariableIsSet("ORIGIN_PROFILE_CPU");
 #endif
     const InputKey key{edit.lamp,convert.wb,edit.values["place"],edit.values["rawTint"],
-                       raster,area,convert.recovery,cameraPass,mapping};
+                       raster,area,convert.recovery,cameraPass,mapping,
+                       cameraPass && qEnvironmentVariableIsSet("ORIGIN_SENSOR_CPU")};
     QMutexLocker guard(&cacheLock);
     auto &slot=analysis?analysisCache:partial?regionCache:cache;
     if(!slot || !(slot->key==key)) {
@@ -558,7 +664,7 @@ std::shared_ptr<const SceneBuffer> RawPhoto::sceneBuffer(const Edit &edit,const 
             return frame;
         };
         // Exports can read a CPU reference without evicting the interactive buffers.
-        if(!cameraPass && slot && slot->metalCamera) {
+        if(!cameraPass && slot && slot->gpuCamera()) {
             auto cpu=camera(nullptr);
             if(!edit.film.enabled)return cpu;
             return std::make_shared<SceneBuffer>(*cpu,SceneGrade(edit,catalog),FilmPass(FilmKey(edit)),false);
@@ -579,14 +685,14 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
     if(edit.autoCurve==AutoCurve::Off)return {};
     // All effective curves affect endpoint selection, including Display.
     bool preview=false;
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(ORIGIN_D3D12)
     preview=accelerated && !qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU") &&
             !qEnvironmentVariableIsSet("ORIGIN_AUTO_CPU");
 #endif
     {
         QMutexLocker guard(&cacheLock);
         if(analyzed && *analyzed==edit && analyzedTarget==target && preview==analysisPreview) {
-            if(accelerated)*accelerated=analysisMetal;
+            if(accelerated)*accelerated=analysisGpu;
             return endpoints;
         }
     }
@@ -602,12 +708,16 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
     const int population=int(clean->clean.size());
     std::vector<unsigned> selected;
     bool tails=false;
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(ORIGIN_D3D12)
     if(preview) {
         const PreviewPass pass{clean->clean,gains,{},clean->width,QRect(QPoint(),grid),edit,
                                output.tone,output.postCat,output.levels,target,0,0,nullptr};
+#ifdef ORIGIN_D3D12
+        tails=autoCandidatesDirect(clean->direct,pass,selected);
+#else
         tails=autoCandidates(clean->metal,pass,selected);
-        if(!tails && clean->metalCamera) {
+#endif
+        if(!tails && clean->gpuCamera()) {
             clean=sceneBuffer(edit,catalog,grid,{},RenderMode::Reference,true);
             gains=output.detail(*clean);
         }
@@ -625,7 +735,7 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
             auto rgb=clean->clean[i];
             // Film candidates are already in post-simulation AP1. Replacing
             // them with a camera-only resample would drop the look.
-            if(clean->metalCamera && !edit.film.enabled) {
+            if(clean->gpuCamera() && !edit.film.enabled) {
                 bool hit=false,extended;
                 const int y=i/grid.width();
                 const Footprint row(y,clean->key.mapping.frame.height(),grid.height());
@@ -639,7 +749,7 @@ AutoLevels RawPhoto::autoLevels(const Edit &edit,const Catalog &catalog,int targ
     for(const auto &p:codes)histogram.add(p.rgb());
     QMutexLocker guard(&cacheLock);
     analyzed=edit;analyzedTarget=target;
-    analysisPreview=preview;analysisMetal=tails;
+    analysisPreview=preview;analysisGpu=tails;
     if(accelerated)*accelerated=tails;
     endpoints=histogram.levels(population);
     return endpoints;
@@ -677,7 +787,12 @@ Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,Q
     const auto edit=catalog.effective(stored);
     Output output(edit,catalog,target);
     Frame frame;
-    output.levels=autoLevels(edit,catalog,target,mode==RenderMode::Preview?&frame.metalAuto:nullptr);
+#ifdef ORIGIN_D3D12
+    auto &gpuAuto=frame.direct3dAuto;
+#else
+    auto &gpuAuto=frame.metalAuto;
+#endif
+    output.levels=autoLevels(edit,catalog,target,mode==RenderMode::Preview?&gpuAuto:nullptr);
     const auto clean=sceneBuffer(edit,catalog,raster,{},mode);
     const int w=clean->width,h=clean->height;
     frame.levels=output.levels;
@@ -694,21 +809,33 @@ Frame RawPhoto::renderFit(const Edit &stored,const Catalog &catalog,int target,Q
     const int sx=std::max(1,(w+1799)/1800),sy=std::max(1,(h+749)/750);
     const int cols=(w+sx-1)/sx;
     frame.sampleColumns=cols;
-    frame.metal=mode==RenderMode::Preview &&
-        output.preview(*clean,frame.metalSpatial,frame.pixels.rect(),frame,monitor,{},sx,sy,&frame);
-    if(clean->metalCamera && !frame.metal)
+    if(mode==RenderMode::Preview) {
+        bool filtered=false;
+        const bool accelerated=output.preview(*this,catalog,*clean,filtered,frame.pixels.rect(),frame,monitor,{},sx,sy,&frame);
+#ifdef ORIGIN_D3D12
+        frame.direct3d=accelerated;
+        frame.direct3dSpatial=accelerated && filtered;
+#else
+        frame.metal=accelerated;
+        frame.metalSpatial=accelerated && filtered;
+#endif
+    }
+    if(clean->gpuCamera() && !frame.gpuPreview())
         return renderFit(edit,catalog,target,raster,RenderMode::Reference,monitor);
+    frame.direct3dCamera=clean->direct3dCamera;
+    frame.direct3dSensor=clean->direct3dSensor;
     frame.metalCamera=clean->metalCamera;
     frame.metalSensor=clean->metalSensor;
     frame.metalFilm=clean->metalFilm;
+    frame.direct3dFilm=clean->direct3dFilm;
     frame.preFilm=clean->preFilm;
-    const auto gains=frame.metal?std::vector<float>{}:output.detail(*clean);
-    if(!frame.metal)frame.samples.resize(cols*((h+sy-1)/sy));
+    const auto gains=frame.gpuPreview()?std::vector<float>{}:output.detail(*clean);
+    if(!frame.gpuPreview())frame.samples.resize(cols*((h+sy-1)/sy));
     auto *trace=frame.samples.data();
     auto *overlay=reinterpret_cast<QRgb *>(frame.skin.bits());
     auto *edr=reinterpret_cast<qfloat16 *>(frame.edr.bits());
     auto *start=frame.pixels.bits();const auto pitch=frame.pixels.bytesPerLine();
-    if(!frame.metal)rows(h,[&](int y){
+    if(!frame.gpuPreview())rows(h,[&](int y){
         auto *line=reinterpret_cast<QRgb *>(start+y*pitch);
         for(int x=0;x<w;++x) {
             const auto ap1=output.scene(clean->clean[y*w+x],gains.empty()?1:gains[y*w+x]);
@@ -756,11 +883,16 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
     if(tile.pixels.isNull() || tile.sensorMask.isNull())fail("Could not allocate zoom tile.");
     allocateEDR(tile,target);
     tile.pixels.setColorSpace(targetSpace(target));
+    tile.direct3d=frame.direct3d;
+    tile.direct3dCamera=frame.direct3dCamera;
+    tile.direct3dSensor=frame.direct3dSensor;
     tile.metal=frame.metal;
     tile.metalCamera=frame.metalCamera;
     tile.metalSensor=frame.metalSensor;
+    tile.direct3dSpatial=grade.spatial() && frame.direct3d;
     tile.metalSpatial=grade.spatial() && frame.metal;
     tile.metalFilm=frame.metalFilm;
+    tile.direct3dFilm=frame.direct3dFilm;
     QRegion missing(view.area);
     const auto old=frame.viewport;
     if(old.raster==view.raster && old.area.intersects(view.area)) {
@@ -776,10 +908,15 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
         QPainter(&tile.sensorMask).drawImage(offset,frame.detail.sensorMask);
         if(!tile.skin.isNull())QPainter(&tile.skin).drawImage(offset,frame.detail.skin);
         missing-=overlap;
+        tile.direct3d=tile.direct3d && frame.detail.direct3d;
+        tile.direct3dCamera=tile.direct3dCamera && frame.detail.direct3dCamera;
+        tile.direct3dSensor=tile.direct3dSensor && frame.detail.direct3dSensor;
         tile.metal=tile.metal && frame.detail.metal;
         tile.metalCamera=tile.metalCamera && frame.detail.metalCamera;
         tile.metalSensor=tile.metalSensor && frame.detail.metalSensor;
         tile.metalFilm=tile.metalFilm && frame.detail.metalFilm;
+        tile.direct3dFilm=tile.direct3dFilm && frame.detail.direct3dFilm;
+        tile.direct3dSpatial=tile.direct3dSpatial && frame.detail.direct3dSpatial;
         tile.metalSpatial=tile.metalSpatial && frame.detail.metalSpatial;
     }
     auto *overlay=reinterpret_cast<QRgb *>(tile.skin.bits());
@@ -791,25 +928,30 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
         halo.setLeft(halo.left()/stride*stride);
         halo.setTop(halo.top()/stride*stride);
         auto clean=sceneBuffer(edit,catalog,view.raster,halo,
-                               tile.metalCamera?RenderMode::Preview:RenderMode::Reference);
+                               tile.gpuCamera()?RenderMode::Preview:RenderMode::Reference);
+        tile.direct3dCamera=tile.direct3dCamera && clean->direct3dCamera;
+        tile.direct3dSensor=tile.direct3dSensor && clean->direct3dSensor;
         tile.metalCamera=tile.metalCamera && clean->metalCamera;
         tile.metalSensor=tile.metalSensor && clean->metalSensor;
         tile.metalFilm=tile.metalFilm && clean->metalFilm;
+        tile.direct3dFilm=tile.direct3dFilm && clean->direct3dFilm;
         frame.newPixels+=part.width()*part.height();
         const auto src=part.translated(-halo.topLeft());
         const auto dest=part.topLeft()-view.area.topLeft();
         bool filtered=false;
-        if(tile.metal && output.preview(*clean,filtered,src,tile,frame.monitor,dest)) {
+        if(tile.gpuPreview() && output.preview(*this,catalog,*clean,filtered,src,tile,frame.monitor,dest)) {
+            tile.direct3dSpatial=tile.direct3dSpatial && filtered;
             tile.metalSpatial=tile.metalSpatial && filtered;
             for(int y=0;y<part.height();++y)
                 std::memcpy(tile.sensorMask.scanLine(dest.y()+y)+dest.x(),
                             clean->mask.constScanLine(src.y()+y)+src.x(),part.width());
             continue;
         }
-        if(clean->metalCamera) {
+        if(clean->gpuCamera()) {
             clean=sceneBuffer(edit,catalog,view.raster,halo);
         }
         auto gains=output.detail(*clean);
+        tile.direct3d=tile.direct3dCamera=tile.direct3dSensor=tile.direct3dSpatial=tile.direct3dFilm=false;
         tile.metal=tile.metalCamera=tile.metalSpatial=tile.metalFilm=tile.metalSensor=false;
         rows(part.height(),[&](int dy){
             const int y=part.y()+dy,row=y-view.area.y();
@@ -832,13 +974,15 @@ void RawPhoto::refine(Frame &frame,const Edit &stored,const Catalog &catalog,int
     frame.viewport=view;
 }
 
-void PublishSource::allocate(QSize extent,int space,bool metal) {
+void PublishSource::allocate(QSize extent,int space,bool useGpu) {
     size=extent;
     target=space;
     const size_t count=size_t(size.width())*size.height();
     gpu.reset();
-#ifdef Q_OS_MACOS
-    if(metal) {
+#ifdef ORIGIN_D3D12
+    direct.reset();
+#elif defined(Q_OS_MACOS)
+    if(useGpu) {
         auto shared=cameraInput(count);
         if(shared.buffer) {
             gpu=shared.buffer;
@@ -851,10 +995,14 @@ void PublishSource::allocate(QSize extent,int space,bool metal) {
     signal=storage;
 }
 
-void PublishSource::fromGallery(const Frame &frame,int space,bool metal) {
+void PublishSource::fromGallery(const Frame &frame,int space,bool useGpu) {
     // Gallery examples are already smaller than the smallest Fit preset.
-    allocate(frame.pixels.size(),space,metal);
+    allocate(frame.pixels.size(),space,useGpu);
+#ifdef ORIGIN_D3D12
+    accelerated=useGpu;
+#else
     accelerated=bool(gpu);
+#endif
     scene=frame;
     auto samples=frame.scopeValues();
     if(samples.size()!=signal.size())fail("Missing image samples for Publish.");
@@ -870,14 +1018,14 @@ PublishParams PublishSource::params(const Edit &edit) const {
     };
     PublishParams p{size.width(),size.height(),target,0,step,0,strength("pubHigh"),strength("pubLight"),
                     strength("pubDark"),strength("pubTexture"),strength("pubGlobal",50)};
-    if(edit.bypassed.contains("publish") || !(p.high || p.light || p.dark || p.texture))p.global=0;
+    if(edit.bypassed.contains("publish") || !(p.high || p.light || p.dark || p.textureStrength))p.amount=0;
     return p;
 }
 
 namespace {
 template<class Write> void publishCpu(const ScenePixel *src,PublishParams p,Write write) {
     std::vector<float> mask;
-    if(p.global) {
+    if(p.amount) {
         mask.resize(size_t(p.width)*p.height);
         rows(p.height,[&](int y){
             for(int x=0;x<p.width;++x)mask[y*p.width+x]=pubEdge(src,p,x,y);
@@ -894,6 +1042,8 @@ bool PublishSource::pack(const Edit &edit,int bits,QByteArray &dest) const {
     p.bits=bits;
 #ifdef Q_OS_MACOS
     if(accelerated)return publishMetal(*this,p,nullptr,&dest);
+#elif defined(ORIGIN_D3D12)
+    if(accelerated)return publishDirect(*this,p,nullptr,&dest);
 #endif
     auto *out=reinterpret_cast<uchar *>(dest.data());
     publishCpu(signal.data(),p,[&](int x,int y,Vec rgb){
@@ -910,7 +1060,7 @@ bool PublishSource::pack(const Edit &edit,int bits,QByteArray &dest) const {
 
 Frame PublishSource::preview(const Edit &edit,SkinView monitor,bool before) const {
     auto p=params(edit);
-    if(before)p.global=0;
+    if(before)p.amount=0;
     p.monitor=int(monitor);
     Frame frame;
     frame.sampleColumns=(p.width+step-1)/step;
@@ -937,7 +1087,7 @@ Frame PublishSource::preview(const Edit &edit,SkinView monitor,bool before) cons
         auto *edr=reinterpret_cast<qfloat16 *>(frame.edr.bits());
         auto *skin=reinterpret_cast<QRgb *>(frame.skin.bits());
         const auto weights=target?Vec{.22897,.69174,.07929}:Vec{.2126,.7152,.0722};
-        publishCpu(signal.data(),p,[&](int x,int y,Vec rgb){
+        auto write=[&](int x,int y,Vec rgb){
             const int i=y*p.width+x,j=(y/step)*frame.sampleColumns+x/step;
             float luma=weights.dot(rgb);
             const auto proof=edr?writeEDR(edr+4*i,rgb,&luma):rgb;
@@ -951,7 +1101,17 @@ Frame PublishSource::preview(const Edit &edit,SkinView monitor,bool before) cons
                 samples[j].x=(x+.5f)/p.width;
                 samples[j].display={float(rgb.x),float(rgb.y),float(rgb.z),luma};
             }
-        });
+        };
+#ifdef ORIGIN_D3D12
+        std::vector<ScenePixel> result(accelerated?signal.size():0);
+        if(accelerated && publishDirect(*this,p,result.data(),nullptr)) {
+            frame.direct3d=true;
+            rows(p.height,[&](int y) {
+                for(int x=0;x<p.width;++x)write(x,y,result[y*p.width+x].rgb());
+            });
+        } else
+#endif
+        publishCpu(signal.data(),p,write);
     }
     frame.screen=forCanvas(frame.pixels);
     return frame;
@@ -1018,7 +1178,7 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
     const CameraTransform convert(*this,edit,catalog,xyz);
     Output output(edit,catalog,target);
     bool gpu=options.gpu && (preview || !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU"));
-#ifndef Q_OS_MACOS
+#if !defined(Q_OS_MACOS) && !defined(ORIGIN_D3D12)
     gpu=false;
 #endif
     bool gpuAnalysis=false;
@@ -1036,12 +1196,16 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
         if(!out.open(QIODevice::WriteOnly) || out.write(bytes)!=bytes.size() || !out.commit())fail(out.errorString());
         return settings;
     }
-    std::vector<ScenePixel> linear(xyz?n:0);
+    std::vector<ScenePixel> linear;
+    const PackedDng *packed=nullptr;
+#ifdef ORIGIN_D3D12
+    std::optional<DirectDng> dng;
+#endif
     PublishSource forFile;
     PublishSource *publish=preview;
     if(options.longEdge && !xyz && !aces) {
         report["longEdge"]=options.longEdge;
-        bool enabled=forFile.params(stored).global>0;
+        bool enabled=forFile.params(stored).amount>0;
         report["publishApplied"]=enabled;
         if(!preview && enabled)publish=&forFile;
     }
@@ -1055,49 +1219,98 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
     const int stride=spatial?grade.equalizer.alignment(length):1;
     const int pad=spatial?std::max(grade.localTone.padding(length),3*(stride-1)):0;
     const int batch=std::max(1,int(qint64(std::max(512,2*pad))*dh/h));
+    auto bandFor=[&](int start,int count) {
+        return fit?fit->band(start,count,xyz):FitBand{start,count,start,count,dw,xyz};
+    };
     double extended=0;
     qint64 outOfRange=0;
-    auto renderStrips=[&](bool metal) {
+    auto renderStrips=[&](bool useGpu) {
         extended=0;
         outOfRange=0;
-        for(int destTop=0;destTop<dh;destTop+=batch) {
-            const int count=std::min(batch,dh-destTop);
-            const auto band=fit?fit->band(destTop,count,xyz):FitBand{destTop,count,destTop,count,dw,xyz};
+        if(xyz) {
+#ifdef ORIGIN_D3D12
+            dng.reset();
+            if(useGpu && directDoublePrecision())dng.emplace(destSize);
+            else
+#endif
+            linear.resize(n);
+        }
+        int count;
+        for(int destTop=0;destTop<dh;destTop+=count) {
+            count=std::min(batch,dh-destTop);
+            auto band=bandFor(destTop,count);
+            const int y0=std::max(0,band.sourceTop-pad)/stride*stride;
+#ifdef ORIGIN_D3D12
+            if(useGpu) {
+                // A middle strip can be much taller than the first one.
+                // Keep the entire filter halo, bicubic support and EQ phase.
+                // Only shrink the number of output rows. The start is fixed.
+                const int last=y0+int(directPixelLimit/w);
+                if(last<h && band.sourceTop+band.sourceRows+pad>last) {
+                    int lo=0,hi=count;
+                    while(lo+1<hi) {
+                        const int mid=(lo+hi)/2;
+                        auto test=bandFor(destTop,mid);
+                        if(test.sourceTop+test.sourceRows+pad<=last)lo=mid;
+                        else hi=mid;
+                    }
+                    if(!lo)return false;
+                    count=lo;
+                    band=bandFor(destTop,count);
+                }
+            }
+#endif
             // Filter support may cross a strip boundary. Include those rows
             // before adding spatial padding, but count each sensor row once.
             const int top=int(qint64(destTop)*h/dh);
             const int rowsOut=int(qint64(destTop+count)*h/dh)-top;
-            const int y0=std::max(0,band.sourceTop-pad)/stride*stride;
             const QRect area(0,y0,w,std::min(h,band.sourceTop+band.sourceRows+pad)-y0);
             const QRect part(0,band.sourceTop-y0,w,band.sourceRows);
             const InputKey key{edit.lamp,convert.wb,edit.values["place"],edit.values["rawTint"],
-                               native,area,convert.recovery,metal,mapping};
+                               native,area,convert.recovery,useGpu,mapping,qEnvironmentVariableIsSet("ORIGIN_SENSOR_CPU")};
             // Export strips do not evict the active preview. Protect the one
             // shared sensor upload against concurrent preview work.
             auto camera=[&]{
                 QMutexLocker guard(&cacheLock);
                 return SceneBuffer(*this,convert,key,nullptr,top-y0,rowsOut);
             }();
-            if(metal && (!camera.metalCamera || !camera.metalSensor))return false;
+            if(useGpu && (!camera.gpuCamera() || !(camera.metalSensor || camera.direct3dSensor)))return false;
             extended+=camera.extended*rowsOut;
+#ifdef ORIGIN_D3D12
+            if(dng) {
+                if(!dng->add(camera.direct,fit?&*fit:nullptr,band,w))return false;
+                continue;
+            }
+#endif
             if(xyz && !fit) {
                 std::copy(camera.clean.begin(),camera.clean.end(),linear.begin()+qsizetype(top)*w);
                 continue;
             }
             std::optional<SceneBuffer> printed;
-            if(film)printed.emplace(camera,grade,*film,metal);
+            if(film)printed.emplace(camera,grade,*film,useGpu);
             const auto &strip=printed?*printed:camera;
-            if(metal && film && (!strip.metalFilm || (spatial && !strip.metalSpatial)))return false;
+            if(useGpu && film && (!(strip.metalFilm || strip.direct3dFilm) ||
+                    (spatial && !(strip.metalSpatial || strip.direct3dSpatial))))return false;
             auto *dst=publish?reinterpret_cast<uchar *>(publish->signal.data()+qsizetype(destTop)*dw):
                 xyz?reinterpret_cast<uchar *>(linear.data()+qsizetype(destTop)*dw):
                 reinterpret_cast<uchar *>(pixels.data())+qsizetype(destTop)*dw*3*options.channelBytes();
 #ifdef Q_OS_MACOS
-            if(metal) {
+            if(useGpu) {
                 auto gains=xyz?nullptr:output.spatialGains(strip);
                 if(!xyz && output.spatial() && !gains)return false;
                 PreviewPass pass{strip.clean,{},gains,w,part,edit,output.tone,output.postCat,
                                  output.levels,target,0,0,nullptr};
                 if(!exportMetal(strip.metal,pass,options,dst,outOfRange,fit?&*fit:nullptr,band,publish!=nullptr))return false;
+                continue;
+            }
+#elif defined(ORIGIN_D3D12)
+            if(useGpu) {
+                auto gains=xyz?nullptr:output.directGains(strip);
+                if(!xyz && output.spatial() && !gains)return false;
+                PreviewPass pass{strip.clean,{},{},w,part,edit,output.tone,output.postCat,
+                                 output.levels,target,0,0,nullptr};
+                pass.directGains=gains;
+                if(!exportDirect(strip.direct,pass,options,dst,outOfRange,fit?&*fit:nullptr,band,publish!=nullptr))return false;
                 continue;
             }
 #endif
@@ -1157,9 +1370,15 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
             });
             outOfRange+=clipped.load();
         }
+#ifdef ORIGIN_D3D12
+        if(dng) {
+            if(!dng->finish())return false;
+            packed=&dng->packed();
+        }
+#endif
         // All strips are ready before any neighborhood reads across them.
         if(publish) {
-            publish->accelerated=metal;
+            publish->accelerated=useGpu;
             if(!preview)return publish->pack(stored,bits,pixels);
         }
         return true;
@@ -1174,7 +1393,11 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
         renderStrips(false);
     }
     if(preview)return report;
+#ifdef ORIGIN_D3D12
+    report["renderer"]=gpu?"Direct3D 12":"CPU";
+#else
     report["renderer"]=gpu?"Metal":"CPU";
+#endif
     report["bits"]=bits;
     report["outputFormat"]=options.suffix().mid(1);
     report["rangeExtensionFraction"]=extended/h;
@@ -1186,7 +1409,8 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
     }
     if(xyz) {
         report["conversionOnly"]=true;
-        encodeDng(dest,destSize,linear,report);
+        if(packed)report["packing"]="Direct3D 12";
+        encodeDng(dest,destSize,linear,report,packed);
     } else {
         report["settings"]=stored.json();
         encodeRGB(dest,options,destSize,target,pixels,report);

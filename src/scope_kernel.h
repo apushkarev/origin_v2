@@ -1,11 +1,11 @@
-#ifndef __METAL_VERSION__
+#if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
 #pragma once
 namespace origin {
 #endif
 struct ScopeParams {int count,side,gain,isolate,scene;};
-#ifndef __METAL_VERSION__
+#if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
 }
-#else
+#elif defined(__METAL_VERSION__)
 #include <metal_stdlib>
 using namespace metal;
 // Compiled after wave_kernel.h. Both displays use the same filtered RGB grid.

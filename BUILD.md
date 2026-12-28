@@ -2,7 +2,7 @@
 
 [Overview](README.md) · [User manual](MANUAL.md) · [Implementation plan](PLAN.md) · [Interface reference](mockup.html) · [Task log and glossary](agent_tasks.md)
 
-[Build](#build-on-macos) · [Verify](#verification) · [Camera import](#import-raw-to-aces-camera-measurements) · [Profiling](#on-demand-camera-profiling) · [CLI](#command-line-and-verification) · [Licenses](#dependencies-and-licenses)
+[macOS build](#build-on-macos) · [Windows x64 build](#build-on-windows-x64) · [Verify](#verification) · [Camera import](#import-raw-to-aces-camera-measurements) · [Profiling](#on-demand-camera-profiling) · [CLI](#command-line-and-verification) · [Licenses](#dependencies-and-licenses)
 
 ## Build on macOS
 
@@ -24,6 +24,110 @@ open "build/dev/Origin 2.app"
 ```
 
 The development app uses the Qt SDK. For a movable bundle, deploy Qt with `macdeployqt` from the same SDK, verify the codec dependencies and sign the finished bundle. CMake stages the camera library and Trichromate data under `Contents/Resources/config/data`. Check [library search order and updates](MANUAL.md#updating-cameras-and-film-simulations) before testing a standalone copy. Set `ORIGIN_EDR_OFF=1` to check the SDR proof on a Mac with EDR.
+
+## Build on Windows x64
+
+The Windows release uses Direct3D 12 for RAW preview and export, the C++ CPU renderer for reference and fallback, Qt Widgets, LibRaw, [OpenBLAS](https://github.com/OpenMathLib/OpenBLAS/releases/tag/v0.3.34) and the same camera and Trichromate data as the Mac. HDR PQ remains macOS-only. The Windows viewer uses an sRGB canvas. Display P3 files retain their P3 profile.
+
+### Prepare the source snapshot on macOS
+
+Build the Mac version first so the film data and kernels match the current Trichromate checkout. Run these commands from the Origin project folder.
+
+```sh
+cmake --build build/dev --target origin --parallel 6
+python3 tools/pack_windows.py build/origin-windows-source.tgz
+```
+
+[The packer](tools/pack_windows.py) reads the working copies of tracked Origin build inputs, including the bundled gallery, tests and camera library. It includes the adjacent LibRaw source and the three Trichromate renderer files with the generated kernels and film looks. Git history, external test photographs and local edit files stay out of the archive. Use `--film`, `--libraw` and `--trichromate` for other input locations.
+
+### Compile and deploy
+
+Use Windows x64 with Visual Studio 2022 Desktop development with C++, the Windows SDK including the x64 DirectX Shader Compiler (`dxc.exe`), CMake, Ninja, Git and Qt for MSVC 2022 x64 including Qt Test. Tested with Qt 6.11.1. Copy the source archive to the PC. In Command Prompt, change to a dedicated project directory containing the archive and run the following.
+
+```bat
+tar -xf origin-windows-source.tgz
+tools\build_windows.cmd C:\Qt\6.11.1\msvc2022_64
+```
+
+[The build script](tools/build_windows.cmd) selects MSVC x64 and uses UTF-8 for localized compiler diagnostics and Ninja header tracking. [Dependency setup](cmake/WindowsDeps.cmake) uses a pinned [vcpkg](https://github.com/microsoft/vcpkg) checkout in `build\deps` for TurboJPEG, zlib, JPEG XL and AVIF with libaom. The separate OpenBLAS binary uses **LP64** with 32-bit LAPACK indices. The first run requires network access. The script builds Release in `build\win64` and runs CTest. Set `ORIGIN_D3500_TEST` to a local DSC_9435 DNG path before running the script to include the optional UI checks.
+
+[Deployment](cmake/WindowsPackage.cmake) puts the app, runtime DLLs, Qt plugins, licenses and both data libraries in `out\Origin 2 Direct3D Plus`. Launch `Origin 2.exe` from that folder. Copy the entire folder to move the app. The PC needs neither a Trichromate installation nor a Python environment. Close Origin before updating the package.
+
+### Windows preview checks
+
+The build embeds Shader Model 6.0 compute shaders for sensor clipping and reconstruction, camera profiles, spatial filters, film simulation, display, Auto Curves, scopes and export in the executable. The [film build step](cmake/FilmHlsl.cmake) translates the generated Trichromate photo kernel included in the snapshot. It needs the matching film tables and shader types. The app tries hardware adapters in high-performance order and reverts to CPU when Direct3D is unavailable. To build the CPU edition without DXC, set `ORIGIN_D3D12=OFF` before running the build script. That edition goes to `out\Origin 2`. Set it back to `ON` for the GPU build.
+
+Set the `ORIGIN_REQUIRE_*` variables below before running the build script to make the hardware tests fail on CPU fallback. The fit and DNG requirements need hardware double precision. On other adapters, leave those two requirements unset. The renderer keeps using Direct3D for the supported stages. The scope tests compare eight histograms, the waveform and the normal and isolated vectorscope. The DNG tests compare complete files from identical XYZ samples, including odd strip sizes and a forced spill to system memory. The `sensor_direct3d` suite checks signed camera RGB before the profile, Bayer and Linear DNG reconstruction, local and broad clipped highlights, orientation, tiling and the original clipping mask. The `camera_direct3d` suite uses the same camera inputs and error bounds as Metal and checks each extension flag against the CPU. The `film_pipeline` suite compares each installed stock and paper combination to C++. The `full_export` suite covers odd-width packing, spatial and film edits, strip boundaries, CPU retry, conversion-only XYZ, ACEScct and Publish preview versus export. For a standalone comparison after building, use a developer Command Prompt with Qt on PATH, from the project directory. Substitute your chart path. Omit both benchmark variables to run only the generated test cases.
+
+```bat
+set "ORIGIN_REQUIRE_D3D12=1"
+set "ORIGIN_REQUIRE_CAMERA_D3D12=1"
+set "ORIGIN_REQUIRE_SENSOR_D3D12=1"
+set "ORIGIN_REQUIRE_SPATIAL_D3D12=1"
+set "ORIGIN_REQUIRE_FILM_D3D12=1"
+set "ORIGIN_REQUIRE_EXPORT_D3D12=1"
+set "ORIGIN_REQUIRE_FIT_D3D12=1"
+set "ORIGIN_REQUIRE_AUTO_D3D12=1"
+set "ORIGIN_REQUIRE_SCOPES_D3D12=1"
+set "ORIGIN_REQUIRE_DNG_D3D12=1"
+build\win64\profiling_tests.exe
+set "ORIGIN_REQUIRE_FIT_D3D12="
+build\win64\film_tests.exe
+set "ORIGIN_EXPORT_BENCHMARK=%CD%\DSC_9435.dng"
+build\win64\export_tests.exe
+set "ORIGIN_EXPORT_BENCHMARK="
+set "ORIGIN_REQUIRE_EXPORT_D3D12="
+set "ORIGIN_REQUIRE_DNG_D3D12="
+build\win64\sensor_direct3d_tests.exe
+build\win64\camera_direct3d_tests.exe
+set "ORIGIN_PREVIEW_BENCHMARK=%CD%\DSC_9435.dng"
+set "ORIGIN_PREVIEW_TRACE=1"
+build\win64\preview_tests.exe
+set "ORIGIN_PREVIEW_BENCHMARK="
+set "ORIGIN_PREVIEW_TRACE="
+set "ORIGIN_REQUIRE_SPATIAL_D3D12="
+set "ORIGIN_REQUIRE_FILM_D3D12="
+set "ORIGIN_REQUIRE_AUTO_D3D12="
+set "ORIGIN_REQUIRE_SCOPES_D3D12="
+set "ORIGIN_FIT_CPU=1"
+set "ORIGIN_AUTO_CPU=1"
+set "ORIGIN_SCOPES_CPU=1"
+set "ORIGIN_WAVEFORM_CPU=1"
+build\win64\preview_tests.exe
+set "ORIGIN_FIT_CPU="
+set "ORIGIN_AUTO_CPU="
+set "ORIGIN_SCOPES_CPU="
+set "ORIGIN_WAVEFORM_CPU="
+set "ORIGIN_SPATIAL_CPU=1"
+build\win64\preview_tests.exe
+set "ORIGIN_SPATIAL_CPU="
+set "ORIGIN_FILM_CPU=1"
+build\win64\preview_tests.exe
+set "ORIGIN_FILM_CPU="
+set "ORIGIN_REQUIRE_SENSOR_D3D12="
+set "ORIGIN_SENSOR_CPU=1"
+build\win64\preview_tests.exe
+set "ORIGIN_SENSOR_CPU="
+set "ORIGIN_REQUIRE_CAMERA_D3D12="
+set "ORIGIN_PROFILE_CPU=1"
+build\win64\preview_tests.exe
+set "ORIGIN_PROFILE_CPU="
+set "ORIGIN_REQUIRE_D3D12="
+set "ORIGIN_PREVIEW_CPU=1"
+build\win64\preview_tests.exe
+set "ORIGIN_PREVIEW_CPU="
+```
+
+The [benchmark results](research/preview/direct3d.md) cover the render call through Qt canvas conversion. Guided WB varies the sampled red gain. This forces reconstruction for each frame and keeps the camera and display passes on Direct3D in both runs. Profile EV compares GPU camera conversion to CPU camera conversion with GPU display in both runs. Scene Exposure compares CPU and GPU grading on already converted images. The spatial and film runs vary Shadows and Density with identical camera and display paths. The Windows run also times nine redraws of each filtered scope and nine exposure changes with Dark/light analysis and the same Direct3D viewer. The optional export benchmark writes temporary uncompressed TIFFs with film and spatial edits at native resolution and Fit 1920. It checks every 16-bit channel and includes encoding and writing in the timing. Click the RAW filename to check the active renderer in the app. Launch with `--cpu-preview` to compare a grade on the same PC.
+
+To test headlessly, use the commands below in a separate Command Prompt. Use a new destination for each export. Check `renderer` in the command-line report. Repeat with `--cpu-export` and a different filename to compare on the same PC.
+
+```bat
+set "QT_QPA_PLATFORM=offscreen"
+set "QT_QPA_FONTDIR=%SystemRoot%\Fonts"
+start "" /wait "out\Origin 2 Direct3D Plus\Origin 2.exe" --gallery --snapshot windows.png
+start "" /wait "out\Origin 2 Direct3D Plus\Origin 2.exe" --wb source --lamp Honeycomb-4690 --fit 1920 --bits 16 --no-zip --tiff windows.tif DSC_9435.dng
+```
 
 ## Verification
 
@@ -84,6 +188,8 @@ Origin reads [camera measurements](config/data/cameras/index.json) exported by S
 
 [profile.cpp](src/profile.cpp) verifies identifiers, spectral grids and file and sample checksums. [profiling.cpp](src/profiling.cpp) integrates the selected spectrum against the SSF and 864 CMP patches plus 100 NIST skin spectra. It computes neutral gains and M13 normalization, solves the 19-term NN-B matrix and signed linear fallback, then models the remaining color error in normalized JzAzBz with a C² polyharmonic spline. The cubic kernel uses an affine tail, a 0.0001 ridge and distance damping beyond 0.35. The Planckian family shares a domain derived from 14 reference lights. The selected temperature determines the actual SPD.
 
+On Windows, OpenBLAS solves the double-precision system. On capable adapters, [the Direct3D shader](src/profiling.hlsl) then evaluates all 964 radial terms per node in double precision, including the affine tail and distance damping. Set `ORIGIN_FIT_CPU=1` before launch to use the CPU evaluator. The 33³ table is shared with the renderer.
+
 The multithreaded CPU solver uses Accelerate, Grand Central Dispatch and double-precision SIMD on Apple Silicon. It samples a 33³ float grid for the current light. CPU and Metal rendering share this grid, Catmull–Rom interpolation, the signed range extension and the D50 XYZ to AP1 transform. No camera LUTs or fitted matrices are written to disk. White balance can be calculated directly from the spectra without waiting for a fit.
 
 Origin keeps the 12 most recent fits per sensor revision in memory and retains four recently opened camera revisions. Concurrent exports of the same combination share one solve. An active render keeps its own reference through cache eviction. Changes to WB mode, tint, Profile EV, framing, output space and subsequent grading reuse the fit. [develop.cpp](src/develop.cpp) also caches the clean linear AP1 image for downstream edits.
@@ -134,6 +240,7 @@ The [GNU GPL v3.0 only](LICENSE) applies to the original Origin source. The rend
 | --- | --- |
 | OpenDRT | Display rendering under the [GNU GPL v3](licenses/OpenDRT-GPLv3.txt) |
 | Qt 6 | Dynamically linked Widgets, Core, Gui and Concurrent modules. See [Qt’s LGPL v3 terms](https://www.qt.io/development/open-source-lgpl-obligations) for the open-source build. |
+| OpenBLAS | Windows CBLAS and LAPACK from [OpenBLAS 0.3.34](https://github.com/OpenMathLib/OpenBLAS/tree/v0.3.34). The Windows package includes its [license](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/LICENSE) in `licenses/OpenBLAS.txt`. |
 | LibRaw | Sensor decoding under the [LGPL 2.1](licenses/LibRaw-LGPL.txt) option. See [LibRaw and dcraw credits](licenses/LibRaw-COPYRIGHT.txt). |
 | RAW-to-ACES | Camera measurements under [Apache 2.0](licenses/RAW-to-ACES-data.txt). Each imported file records the original source and checksum. |
 | Spectral references | [CMP, NIST skin reflectances, CIE illuminants and outdoor daylight credits](licenses/Spectral-reference.txt). The outdoor spectra are credited to Morimoto, Zhang, Fukuda and Uchikawa under CC BY 4.0. |

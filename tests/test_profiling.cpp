@@ -82,6 +82,21 @@ void caching() {
         requests.emplace_back(std::async(std::launch::async,[&]{return p.resolve("P4570");}));
     auto first=requests.front().get();
     for(size_t i=1;i<requests.size();++i)verify(requests[i].get()==first,"Duplicate concurrent fit");
+    if(first->direct3dFit) {
+        auto reference=Profile::installed(dataRoot());
+        double peak=0;
+        for(auto id:{"P4570","Sun-50","D50"}) {
+            auto gpu=p.resolve(id);
+            qputenv("ORIGIN_FIT_CPU","1");
+            auto cpu=reference.resolve(id);
+            qunsetenv("ORIGIN_FIT_CPU");
+            verify(!cpu->direct3dFit && gpu->direct3dFit,"Unable to compare spline evaluation backends");
+            for(size_t j=0;j<gpu->cube.size();j++)
+                peak=std::max(peak,std::abs(double(gpu->cube[j])-cpu->cube[j]));
+        }
+        std::printf("Direct3D vs CPU cube peak %.8g across three illuminants\n",peak);
+        verify(peak<=1.2e-7,"Direct3D spline differs from CPU");
+    }
     auto warm=p.resolve("P4570");
     verify(warm==first,"Expected a shared fit");
     for(int i=0;i<16;++i)p.resolve("P"+QString::number(4571+i));
@@ -145,6 +160,7 @@ void reference(int measured) {
         QElapsedTimer elapsed;elapsed.start();
         auto anchor=p.resolve(id);
         times.push_back(elapsed.nsecsElapsed()/1e6);
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_FIT_D3D12"))verify(anchor->direct3dFit,"Missing Direct3D camera fit");
         int i=2;
         auto check=[&](Vec v,double tolerance) {
             for(int k=0;k<3;++k) {

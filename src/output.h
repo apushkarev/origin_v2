@@ -49,5 +49,7 @@ QString nextExportPath(const QString &folder,const QString &source,const ExportO
                        QSet<QString> *reserved=nullptr);
 void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int target,
                const QByteArray &pixels,QJsonObject &record);
-void encodeDng(const QString &file,QSize size,std::span<const ScenePixel> xyz,QJsonObject &record);
+struct PackedDng;
+void encodeDng(const QString &file,QSize size,std::span<const ScenePixel> xyz,QJsonObject &record,
+               const PackedDng *packed=nullptr);
 }

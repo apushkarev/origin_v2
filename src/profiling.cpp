@@ -1,6 +1,10 @@
 // Camera profiling from measured RGB sensitivities and a scene SPD.
 // Solve the NN-B matrix, then fit the remaining D50 error in normalized JzAzBz.
 #include "profiling.h"
+#ifdef ORIGIN_D3D12
+#include "direct_compute.h"
+#include "fitCube_dxil.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <future>
@@ -19,6 +23,9 @@
 #include <dispatch/dispatch.h>
 #else
 #include <cblas.h>
+#ifdef _WIN32
+static_assert(sizeof(blasint)==sizeof(int),"Use the LP64 build of OpenBLAS");
+#endif
 // LP64 Fortran LAPACK entry points, as selected by CMake.
 extern "C" {
 void dgelss_(const int*,const int*,const int*,double*,const int*,double*,const int*,double*,const double*,int*,double*,const int*,int*);
@@ -269,6 +276,22 @@ struct Spline {
         for(int k=0;k<3;k++)for(int i=0;i<F;i++)
             for(int j=0;j<F;j++)w[k][N+i]+=inv[j*F+i]*top[k*F+j];
     }
+#ifdef ORIGIN_D3D12
+    bool direct(float *out) const {
+        if(qEnvironmentVariableIsSet("ORIGIN_FIT_CPU") || qEnvironmentVariableIsSet("ORIGIN_PREVIEW_CPU")
+           || qEnvironmentVariableIsSet("ORIGIN_PROFILE_CPU") || !directDoublePrecision())return false;
+        struct Params {int centers,grid;double spacing,radius,inverse;};
+        static_assert(sizeof(Params)==32);
+        const Params p{N,G,1./(G-1),radius,1./radius};
+        return DirectBatch::run([&](DirectBatch &batch) {
+            auto sites=batch.upload(x,sizeof(x)),weights=batch.upload(w,sizeof(w));
+            const size_t bytes=3*Nodes*sizeof(float);
+            auto cube=batch.blank(bytes);
+            batch.pass(fitCubeDxil,p,Nodes,{sites,weights},{cube});
+            batch.copy(cube,out,bytes);
+        });
+    }
+#endif
     // Compute the radial kernel once per site and accumulate all three outputs in double.
     void cpu(float *out) const {
         partition(Nodes,[&](int first,int last){
@@ -338,7 +361,10 @@ struct CameraFit {
         spline->build(p,data,bounds);
         spline->solve();
         p.lamp.cube.resize(3*Nodes);
-        spline->cpu(p.lamp.cube.data());
+#ifdef ORIGIN_D3D12
+        p.lamp.direct3dFit=spline->direct(p.lamp.cube.data());
+#endif
+        if(!p.lamp.direct3dFit)spline->cpu(p.lamp.cube.data());
         for(auto v:p.lamp.cube)require(v>=0 && v<=1,"Invalid spline output");
         recent.push_front(std::make_shared<const Anchor>(std::move(p.lamp)));
         if(recent.size()>12)recent.pop_back();

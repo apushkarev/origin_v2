@@ -34,7 +34,12 @@ QImage waveImage(const Frame &frame,QSize size,bool scene,int mode,bool lowPass,
     WaveSpec s{frame.sampleColumns,n/frame.sampleColumns,w,h,scene,mode,lowPass,(pq?.58f:.46f)/(1+4.5f*density),pq};
     QImage result(size,QImage::Format_RGB32);
     if(result.isNull())return {};
-#ifdef Q_OS_MACOS
+#if defined(ORIGIN_D3D12)
+    if(!qEnvironmentVariableIsSet("ORIGIN_WAVEFORM_CPU") && runWaveDirect(frame,s,result)) {
+        if(accelerated)*accelerated=true;
+        return result;
+    }
+#elif defined(Q_OS_MACOS)
     if(!qEnvironmentVariableIsSet("ORIGIN_WAVEFORM_CPU") && runWaveMetal(frame,s,result)) {
         if(accelerated)*accelerated=true;
         return result;
@@ -50,10 +55,15 @@ QImage waveImage(const Frame &frame,QSize size,bool scene,int mode,bool lowPass,
 ScopeBins histogramBins(const Frame &frame,bool *accelerated) {
     if(accelerated)*accelerated=false;
     ScopeBins result{};
-#ifdef Q_OS_MACOS
+#if defined(ORIGIN_D3D12)
+    static constexpr auto compute=runHistogramDirect;
+#elif defined(Q_OS_MACOS)
+    static constexpr auto compute=runHistogramMetal;
+#endif
+#if defined(ORIGIN_D3D12) || defined(Q_OS_MACOS)
     if(frame.scope && !qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU")) {
         auto &s=*frame.scope;
-        std::call_once(s.once,[&]{s.ready=runHistogramMetal(frame,s.bins);});
+        std::call_once(s.once,[&]{s.ready=compute(frame,s.bins);});
         if(s.ready) {
             if(accelerated)*accelerated=true;
             return s.bins;
@@ -77,7 +87,12 @@ QImage vectorImage(const Frame &frame,int side,bool scene,int gain,bool lowPass,
     const bool grid=frame.sampleColumns>0 && count%frame.sampleColumns==0;
     const int cols=grid?frame.sampleColumns:count;
     const WaveSpec spec{cols,count/cols,side,side,scene,0,lowPass && grid,1.f,0};
-#ifdef Q_OS_MACOS
+#if defined(ORIGIN_D3D12)
+    if(!qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU") && runVectorDirect(frame,spec,gain,cloud,isolate)) {
+        if(accelerated)*accelerated=true;
+        return cloud;
+    }
+#elif defined(Q_OS_MACOS)
     if(frame.scope && !qEnvironmentVariableIsSet("ORIGIN_SCOPES_CPU") && runVectorMetal(frame,spec,gain,cloud,isolate)) {
         if(accelerated)*accelerated=true;
         return cloud;

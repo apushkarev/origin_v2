@@ -1,9 +1,14 @@
 #include "raw.h"
+#ifdef ORIGIN_D3D12
+#include "dng.h"
+#include "direct_compute.h"
+#endif
 #include "fit.h"
 #include "publish.h"
 #include "preview_kernel.h"
 #include "hdr_kernel.h"
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QColorSpace>
@@ -185,10 +190,12 @@ void verifyGeometry(const Catalog &c) {
             for(int shift:{0,8,16})
                 peak=std::max(peak,std::abs(int((u>>shift)&255)-int((v>>shift)&255)));
         }
-        check(peak<=2,"Geometry CPU and Metal color disagreement");
+        check(peak<=2,"Geometry renderer color disagreement");
     };
     if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_METAL"))
         check(fit.metalSensor && fit.detail.metalSensor,"Geometry fell back to CPU");
+    if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_SENSOR_D3D12"))
+        check(fit.direct3dSensor && fit.detail.direct3dSensor,"Geometry fell back to CPU");
     compare(fit.pixels,raw.render(e,c,0,false).pixels);
     compare(fit.detail.pixels,cpu.pixels.copy(tile));
     ExportOptions options;
@@ -197,6 +204,8 @@ void verifyGeometry(const Catalog &c) {
     auto report=raw.exportImage(path,e,c,0,options);
     if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL"))
         check(report["renderer"]=="Metal","Transformed export fell back to CPU");
+    if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_D3D12"))
+        check(report["renderer"]=="Direct3D 12","Transformed export fell back to CPU");
     compare(QImage(path),cpu.pixels);
     PublishSource publish;
     publish.grade=e;
@@ -208,6 +217,8 @@ void verifyGeometry(const Catalog &c) {
     auto rotatedReport=raw.exportImage(temp.filePath("rotated.png"),e,c,0,options);
     if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL"))
         check(rotatedReport["renderer"]=="Metal","Rotated export fell back to CPU");
+    if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_D3D12"))
+        check(rotatedReport["renderer"]=="Direct3D 12","Rotated export fell back to CPU");
     compare(QImage(temp.filePath("rotated.png")),expected);
 }
 
@@ -290,6 +301,10 @@ void verifyFit(const Catalog &c,const Edit &grade) {
         const auto report=raw.exportImage(path,grade,c,target,o);
         if(o.gpu && qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL"))
             check(report["renderer"]=="Metal","Fit fell back to CPU");
+        if(o.gpu && qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_D3D12"))
+            check(report["renderer"]=="Direct3D 12","Fit fell back to CPU");
+        if(o.gpu && o.format==FileFormat::Dng && qEnvironmentVariableIsSet("ORIGIN_REQUIRE_DNG_D3D12"))
+            check(report["packing"]=="Direct3D 12","Fitted DNG fell back to CPU packing");
         check(report["nativeWidth"]==250 && report["nativeHeight"]==3000 &&
               report["width"]==expected.width() && report["height"]==expected.height(),
               "Fit used sensor dimensions instead of oriented crop");
@@ -321,6 +336,8 @@ void verifyFit(const Catalog &c,const Edit &grade) {
     check(after.pixels.size()==expected && after.pixels!=before.pixels,"Publish preview extent or missing effect");
     if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_METAL"))
         check(after.metal && base.accelerated,"Publish preview fell back to CPU");
+    if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_D3D12"))
+        check(after.direct3d && base.accelerated,"Direct3D Publish preview fell back to CPU");
     check(before.scopeValues().size()==after.scopeValues().size() && !after.scopeValues().empty(),"Publish scopes");
     o.tiffBits=8;
     o.gpu=base.accelerated;
@@ -330,6 +347,31 @@ void verifyFit(const Catalog &c,const Edit &grade) {
     auto path=temp.filePath("bypass.tif");
     auto record=raw.exportImage(path,disabled,c,1,o);
     check(!record["publishApplied"].toBool(true),"Bypassed sharpening was applied");
+#ifdef ORIGIN_D3D12
+    if(after.direct3d) {
+        // A non-word-aligned RGB tail exercises the last work item at each
+        // precision. Use the same floating-point signal for both packers.
+        PublishSource odd;
+        odd.allocate({17,9},1,true);
+        std::copy_n(base.signal.data(),odd.signal.size(),odd.signal.data());
+        for(int depth:{8,10,12,16}) {
+            const int step=depth>8?2:1;
+            const int length=int(odd.signal.size())*3*step;
+            QByteArray cpu(length+4,'!'),gpu(cpu);
+            odd.accelerated=false;
+            check(odd.pack(grade,depth,cpu),"CPU output packing");
+            odd.accelerated=true;
+            check(odd.pack(grade,depth,gpu),"Direct3D output packing");
+            check(gpu.right(4)=="!!!!","Export overwrote the last partial word");
+            for(int i=0;i<length;i+=step) {
+                auto code=[&](const QByteArray &v)->int {
+                    return step==1?uchar(v[i]):qFromLittleEndian<quint16>(v.constData()+i);
+                };
+                check(std::abs(code(cpu)-code(gpu))<=1,"Publish code did not match CPU");
+            }
+        }
+    }
+#endif
     auto clean=read(path).right(bytes/2);
     check(clean!=published,"Fit failed to sharpen");
     auto compare=[&](const Frame &preview,const QByteArray &file) {
@@ -395,6 +437,8 @@ void verify() {
         auto report=raw.exportImage(temp.filePath(name),e,c,target,o);
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL") && o.gpu)
             check(report["renderer"]=="Metal","Export fell back to CPU");
+        if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_D3D12") && o.gpu)
+            check(report["renderer"]=="Direct3D 12","Export fell back to CPU");
         if(!o.gpu)check(report["renderer"]=="CPU","Forced reference failed");
         check(report["width"]==size.width() && report["height"]==size.height(),"Wrong export extent");
         return report;
@@ -414,6 +458,8 @@ void verify() {
             if(format==FileFormat::Avif ? ExportOptions::hasAvif() : ExportOptions::hasJxl()) {
                 auto record=raw.exportImage(path,e,c,0,options);
                 check(record["target"]=="sRGB" && QFile::exists(path),"SDR codec was disabled with HDR");
+                if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_D3D12"))
+                    check(record["renderer"]=="Direct3D 12","SDR codec fell back to CPU");
             }
         }
     }
@@ -454,7 +500,7 @@ void verify() {
         }
         o=scratch;
     }
-    // Compare the full 16-bit strips, including Metal when available.
+    // Compare the full 16-bit strips, including GPU output when available.
     const auto saved=e;
     e.values["subSat"]=42;
     e.curves[0][0]={{0,0},{.38,.46},{1,1}};
@@ -517,6 +563,22 @@ void verify() {
         filmError+=std::abs(int(qFromLittleEndian<quint16>(filmBytes.constData()+i))-
                             int(qFromLittleEndian<quint16>(filmCPU.constData()+i)));
     std::printf("Film export vs CPU mean %.6f in 16 bits\n",filmError/(bytes/2));
+#ifdef ORIGIN_D3D12
+    if(printed["renderer"]=="Direct3D 12") {
+        // Force a failure after camera conversion and again at the film
+        // stage. An incomplete device-only strip must never reach a codec.
+        for(auto key:{"ORIGIN_SPATIAL_CPU","ORIGIN_FILM_CPU"}) {
+            const auto path=temp.filePath(QString(key)+".tif");
+            qputenv(key,"1");
+            auto fallback=o;
+            fallback.gpu=true;
+            const auto report=raw.exportImage(path,e,c,1,fallback);
+            qunsetenv(key);
+            check(report["renderer"]=="CPU" && read(path).right(bytes)==filmCPU,
+                  "Failed GPU strip did not restart on CPU");
+        }
+    }
+#endif
     check(filmError/(bytes/2)<1,"Film export differed from reference");
     // A scene master includes the film, CAT and spatial grade, independent
     // of display target, Auto Curves and the display-referred curve.
@@ -572,7 +634,7 @@ void verify() {
         acesError+=std::abs(int(qFromLittleEndian<quint16>(gpuMaster.constData()+i))-
                             int(qFromLittleEndian<quint16>(cpuMaster.constData()+i)));
     std::printf("ACEScct with film vs CPU mean %.6f in 16 bits\n",acesError/(bytes/2));
-    check(acesError/(bytes/2)<1,"ACEScct Metal parity");
+    check(acesError/(bytes/2)<1,"ACEScct GPU parity");
     // Synthetic extreme values exercise each renderer's out-of-range counter.
     e=raw.defaults(c);
     e.values["ev"]=14;
@@ -586,6 +648,8 @@ void verify() {
     o.tiffBits=16;
     o.gpu=true;o.format=FileFormat::Dng;
     const auto record=run("conversion.dng");
+    if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_DNG_D3D12"))
+        check(record["packing"]=="Direct3D 12","Full DNG fell back to CPU packing");
     check(!record.contains("autoLevels") && record["conversionOnly"].toBool(),"DNG included Auto Curves");
     check(!record.contains("settings") && !record.contains("sourceSettings"),"DNG returned a grade");
     check(!QFile::exists(temp.filePath("conversion.dng.edits.json")) &&
@@ -634,12 +698,106 @@ void verify() {
     }
     if(ExportOptions::hasJxl()) {
         o.format=FileFormat::Jxl;o.effort=3;
-        run("lossless.jxl");o.lossless=false;run("lossy.jxl");
+        for(int bits:{10,12,16}) {
+            o.jxlBits=bits;
+            check(run("lossless.jxl")["bits"]==bits,"SDR JPEG XL depth");
+        }
+        o.lossless=false;run("lossy.jxl");
+    }
+}
+
+// Optional whole-photo measurement. Include the encoder and the disk write
+// in the timer. Exclude RAW decoding, profiling and verification reads.
+void benchmark(const QString &path) {
+    Catalog c;
+    auto raw=RawPhoto::open(path);
+    auto grade=raw->defaults(c);
+    grade.film.enabled=true;
+    grade.film.before[0]={{0,0},{.45,.51},{1,1}};
+    grade.values["shadowAmount"]=.55;grade.values["highlightAmount"]=-.65;
+    grade.values["shadowRadius"]=3;grade.values["highlightRadius"]=1.5;
+    grade.values["eq055"]=25;grade.values["eq1"]=-15;
+    QTemporaryDir temp;
+    check(temp.isValid(),"Missing export benchmark directory");
+    for(int edge:{0,1920}) {
+        ExportOptions o;
+        o.longEdge=edge;o.zip=false;
+        const auto size=o.fittedSize(raw->outputSize(grade));
+        const qsizetype bytes=qsizetype(size.width())*size.height()*6;
+        auto run=[&](bool accelerated) {
+            const auto dest=temp.filePath(accelerated?"device.tif":"reference.tif");
+            o.gpu=accelerated;
+            QElapsedTimer clock;
+            clock.start();
+            const auto report=raw->exportImage(dest,grade,c,0,o);
+            const double ms=clock.nsecsElapsed()/1e6;
+            const auto renderer=report["renderer"].toString();
+            check(accelerated?(renderer=="Direct3D 12" || renderer=="Metal"):renderer=="CPU",
+                  "Unexpected renderer in export benchmark");
+            std::printf("%s %dx%d TIFF16 %.2f ms\n",qPrintable(renderer),size.width(),size.height(),ms);
+            auto pixels=read(dest).right(bytes);
+            check(pixels.size()==bytes,"Incomplete benchmark TIFF");
+            return pixels;
+        };
+        auto cpu=run(false);
+        auto gpu=run(true);
+        double sum=0;
+        int peak=0;
+        for(qsizetype i=0;i<bytes;i+=2) {
+            int delta=std::abs(int(qFromLittleEndian<quint16>(cpu.constData()+i))-
+                               int(qFromLittleEndian<quint16>(gpu.constData()+i)));
+            sum+=delta;
+            peak=std::max(peak,delta);
+        }
+        std::printf("TIFF16 mean %.6f, peak %d\n",sum/(bytes/2),peak);
+        check(sum/(bytes/2)<1,"Whole-photo GPU export did not match the CPU");
     }
 }
 }
+#ifdef ORIGIN_D3D12
+// Use identical input floats so this comparison tests packing in isolation.
+// Odd dimensions, a partial strip, both signs and a peak in the final strip.
+static void dngPacking() {
+    if(!directDoublePrecision()) {
+        check(!qEnvironmentVariableIsSet("ORIGIN_REQUIRE_DNG_D3D12"),"No Direct3D FP64 support");
+        return;
+    }
+    const QSize size(519,571);
+    const int w=size.width(),h=size.height();
+    std::vector<ScenePixel> input(w*h);
+    for(int i=0;i<w*h;i++)input[i]=ScenePixel({i/65536.,double(i%10007)/10007.-.12,(i%13)/16.});
+    input.back().b=8.125f;
+    QTemporaryDir dir;
+    QJsonObject ref;
+    encodeDng(dir.filePath("cpu.dng"),size,input,ref);
+    const auto expected=read(dir.filePath("cpu.dng"));
+    for(size_t limit:{size_t(0),size_t(1<<24)}) {
+        DirectDng dng(size,limit);
+        for(int y=0;y<h;y+=117) {
+            const int rows=std::min(117,h-y);
+            Plane plane;
+            check(DirectBatch::run([&](DirectBatch &batch) {
+                plane=batch.upload(input.data()+w*y,w*rows*sizeof(ScenePixel));
+            }),"XYZ upload failed");
+            check(dng.add(plane,nullptr,FitBand{y,rows,y,rows,w,1},w),"DNG reduction failed");
+        }
+        check(dng.finish(),"DNG packing failed");
+        QJsonObject report;
+        encodeDng(dir.filePath("gpu.dng"),size,{},report,&dng.packed());
+        check(report==ref && read(dir.filePath("gpu.dng"))==expected,"DNG packed bytes differ");
+    }
+}
+#endif
+
 int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
-    try {verify();}
+    try {
+#ifdef ORIGIN_D3D12
+        dngPacking();
+#endif
+        verify();
+        auto source=qEnvironmentVariable("ORIGIN_EXPORT_BENCHMARK");
+        if(!source.isEmpty())benchmark(source);
+    }
     catch(const std::exception &e){std::fprintf(stderr,"%s\n",e.what());return 1;}
 }

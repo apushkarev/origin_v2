@@ -1,5 +1,5 @@
 // Compiled after Trichromate's linear XYZ kernel and Origin's shared spline.
-#ifndef __METAL_VERSION__
+#if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
 #pragma once
 #include <algorithm>
 namespace origin {
@@ -18,20 +18,26 @@ struct FilmParams {
 // for pure blue (.04380648 - (1 - .04380648)/256). No exposure ceiling.
 template<typename RGB>
 inline RGB filmInputAP1(RGB v) {
+#ifdef ORIGIN_HLSL
+    float peak=max(v.x,max(v.y,v.z));
+    if(peak<=0)return 0;
+    float limit=peak*(1.f/256.f);
+#else
 #ifndef __METAL_VERSION__
     using std::max;
 #endif
     const auto peak=max(v.x,max(v.y,v.z));
     if(peak<=0)return RGB{0,0,0};
     const auto limit=peak*(1.f/256.f);
+#endif
     for(int c=0;c<3;++c)
         if(v[c]<0)v[c]=limit*(v[c]/(limit-v[c]));
     return v;
 }
 
-#ifndef __METAL_VERSION__
+#if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
 } // namespace origin
-#else
+#elif defined(__METAL_VERSION__)
 inline float3 transformFilm(constant const float *m,float3 v) {
     return float3(dot(float3(m[0],m[1],m[2]),v),
                   dot(float3(m[3],m[4],m[5]),v),

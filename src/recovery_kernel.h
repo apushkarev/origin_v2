@@ -1,5 +1,9 @@
-// Camera-linear highlight repair shared by CPU and Metal.
-#ifdef __METAL_VERSION__
+// Camera-linear highlight repair shared by CPU, Metal and Direct3D.
+#ifdef ORIGIN_HLSL
+namespace highlight {
+typedef float3 RGB;
+typedef float Real;
+#elif defined(__METAL_VERSION__)
 #include <metal_stdlib>
 using namespace metal;
 namespace highlight {
@@ -23,23 +27,29 @@ inline Real smooth(Real lo,Real hi,Real x) {
 
 // Ratios are in unbalanced sensor space, relative to the last channel
 // to saturate. Leave every surviving channel and the original flags intact.
+#ifdef ORIGIN_HLSL
+static const int pitch=8;
+#else
 enum : int { pitch=8 };
+#endif
 // Interpolate the low resolution map in upright photo coordinates. Never
 // borrow a missing tile from outside the component or from another source.
-#ifdef __METAL_VERSION__
+#ifdef ORIGIN_HLSL
+inline RGB rimColor(StructuredBuffer<float> map,int cols,int rows,int x,int y) {
+#elif defined(__METAL_VERSION__)
 inline RGB rimColor(device const float *map,int cols,int rows,int x,int y) {
 #else
 inline RGB rimColor(const float *map,int cols,int rows,int x,int y) {
 #endif
     int u=x/pitch,v=y/pitch;
     int i=3*(v*cols+u);
-    if(!map[i])return {0,0,0};
+    RGB ratio={0,0,0};
+    if(!map[i])return ratio;
     RGB base={map[i],map[i+1],map[i+2]};
     Real dx=(Real(x%pitch)+.5f)/Real(pitch)-.5f,dy=(Real(y%pitch)+.5f)/Real(pitch)-.5f;
     int a=u+(dx<0?-1:1),b=v+(dy<0?-1:1);
     if(a<0 || a>=cols)a=u;
     if(b<0 || b>=rows)b=v;
-    RGB ratio={0,0,0};
     for(int j=0;j<4;++j) {
         int q=3*((j&2?b:v)*cols+(j&1?a:u));
         RGB ref={map[q],map[q+1],map[q+2]};
@@ -48,7 +58,7 @@ inline RGB rimColor(const float *map,int cols,int rows,int x,int y) {
     }
     return ratio;
 }
-inline RGB fromRim(RGB v,unsigned mask,RGB start,RGB ratio) {
+inline RGB fromRim(RGB v,unsigned int mask,RGB start,RGB ratio) {
     int last=ratio.x<ratio.y?0:1;
     if(ratio.z<ratio[last])last=2;
     int a=(last+1)%3,b=(last+2)%3;
@@ -69,7 +79,7 @@ inline RGB fromRim(RGB v,unsigned mask,RGB start,RGB ratio) {
 // Only the original, unclipped neighbors can supply evidence of color.
 // Compare both surviving channels, with bounded support over a 9x9 window.
 template<typename Sample>
-inline Real guidedValue(RGB v,int c,RGB start,Real fallback,Sample sample) {
+inline Real guidedValue(RGB v,int c,RGB start,Real fallback,Sample neighbor) {
     int a=(c+1)%3,b=(c+2)%3;
     Real total=v[a]+v[b];
     if(total<=.02f)return fallback;
@@ -78,7 +88,11 @@ inline Real guidedValue(RGB v,int c,RGB start,Real fallback,Sample sample) {
     Real weight=0,sum=0;
     for(int y=-4;y<=4;++y)for(int x=-4;x<=4;++x) {
         if(x==0 && y==0)continue;
-        RGB ref=sample(x,y);
+#ifdef ORIGIN_HLSL
+        RGB ref=neighbor.fetch(x,y);
+#else
+        RGB ref=neighbor(x,y);
+#endif
         Real d=ref[a]+ref[b];
         if(d<=.02f)continue;
         Real level=min(total,d)/max(total,d);
@@ -96,12 +110,13 @@ inline Real guidedValue(RGB v,int c,RGB start,Real fallback,Sample sample) {
 }
 
 template<typename Sample>
-inline RGB recover(RGB v,unsigned mask,RGB wb,RGB start,bool guided,Sample sample) {
+inline RGB recover(RGB v,unsigned int mask,RGB wb,RGB start,bool guided,Sample neighbor) {
     RGB balanced=v*wb;
     if(mask==7) {
         // Fully clipped. Retain a neutral lower bound without adding texture.
         Real peak=max(balanced.x,max(balanced.y,balanced.z));
-        return {peak/wb.x,peak/wb.y,peak/wb.z};
+        RGB neutral={peak/wb.x,peak/wb.y,peak/wb.z};
+        return neutral;
     }
     // A Bayer flag covers every pixel that borrowed even one saturated
     // site. Keep the dark side of an edge intact when the interpolated
@@ -120,7 +135,7 @@ inline RGB recover(RGB v,unsigned mask,RGB wb,RGB start,bool guided,Sample sampl
         int lower=balanced[a]<balanced[b]?a:b;
         Real light=(balanced[a]+balanced[b]+loss[lower]*abs(balanced[a]-balanced[b]))*.5f;
         Real value=max(v[c],light/wb[c]);
-        if(guided && mask==(1u<<c))value=guidedValue(v,c,start,value,sample);
+        if(guided && mask==(1u<<c))value=guidedValue(v,c,start,value,neighbor);
         result[c]=v[c]+loss[c]*(value-v[c]);
     }
     return result;

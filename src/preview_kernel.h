@@ -1,6 +1,6 @@
 // Plain 32-bit scalars give C++ and Metal the same layout, including
 // packed AP1 inputs and the existing nine-float scope sample format.
-#ifndef __METAL_VERSION__
+#if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
 #pragma once
 #include "curve_kernel.h"
 #include <cmath>
@@ -21,20 +21,25 @@ struct PreviewUniforms {
     int first[8],count[8];
 };
 struct AnalysisParams { PreviewUniforms grade; int channels; };
-#ifndef __METAL_VERSION__
+#if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
 } // namespace origin
 #else
 // drt_kernel.h is compiled before this file in the same Metal library.
 struct PreviewSample {float x,scene[4],display[4];};
+#ifdef ORIGIN_HLSL
+static const float3 ap1Y=float3(.2722287168f,.6740817658f,.0536895174f);
+inline float3 grade(float3 v,float gain,PreviewUniforms p) {
+#else
 constant float3 ap1Y=float3(.2722287168f,.6740817658f,.0536895174f);
 
 inline float3 grade(float3 v,float gain,constant const PreviewUniforms &p) {
+#endif
     if(p.rgbContrast!=1) {
-        float3 s=log2(max(abs(v)*p.exposure/p.pivot,float3(0x1p-24f)));
+        float3 s=log2(max(abs(v)*p.exposure/p.pivot,5.9604644775390625e-8f));
         v*=exp2(4.f*(p.rgbContrast-1)*tanh(s*.25f));
     }
     if(p.contrast!=1 || p.blacks!=0 || p.whites!=0 || p.shadows!=0 || p.highlights!=0) {
-        float s=log2(max(dot(ap1Y,v)*p.exposure/p.pivot,0x1p-24f));
+        float s=log2(max(dot(ap1Y,v)*p.exposure/p.pivot,5.9604644775390625e-8f));
         float shift=4.f*(p.contrast-1)*tanh(s*.25f),t=s+shift;
         float zone;
         if(t<0) {
@@ -59,6 +64,7 @@ inline float3 grade(float3 v,float gain,constant const PreviewUniforms &p) {
     return v;
 }
 
+#ifdef __METAL_VERSION__
 kernel void beforeFilm(constant const PreviewUniforms &p [[buffer(0)]],
                        device const packed_float3 *input [[buffer(1)]],
                        device const float *gains [[buffer(2)]],
@@ -199,4 +205,5 @@ kernel void previewPass(device const packed_float3 *input [[buffer(0)]],
         samples[j].display[3]=luminance;
     }
 }
+#endif
 #endif

@@ -72,6 +72,10 @@ void styleApp(QApplication &app) {
         QSurfaceFormat::setDefaultFormat(format);
     }
 #endif
+#ifdef Q_OS_WIN
+    // Match the desktop when using the offscreen plugin for snapshots and tests.
+    if(app.platformName()=="offscreen")app.setFont(QFont("Segoe UI"));
+#endif
     app.setWindowIcon(QIcon(":/Origin.png"));
     app.setStyle("Fusion");
     auto p=app.palette();
