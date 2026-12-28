@@ -575,9 +575,9 @@ void Inspector::showHelp(QString key) {
             content["text"]="Estimate saturated channels before camera conversion. Press J to check the original clip mask.";
             content["options"]=QJsonObject{
                 {"Off","Use the recorded values."},
-                {"Conservative","The default. Estimate clipped channels from the measured levels and conversion white balance. The transition starts at the sensor’s linearity limit."},
-                {"Guided","When one channel clips, refine the estimate using intact neighbors with similar brightness and color. Fall back to Conservative when the evidence is weak or more channels clip."}};
-            content["note"]="Both modes treat fully clipped pixels as neutral reflections. The original brightness, color and texture there are unknown. J still shows the recorded clipping.";
+                {"Conservative","Estimate clipped channels from the measured levels and conversion white balance. The transition starts at the sensor’s linearity limit."},
+                {"Guided","The default. Use intact neighbors to estimate a clipped channel. For a broad highlight with a consistent color around its edge, use the last surviving channel to carry that color inward. Otherwise fall back to Conservative."}};
+            content["note"]="Where all channels clip, Guided can hold the estimated edge color. Otherwise the center is neutral. Its original brightness and detail are unknown.";
         }
         if(defaults.matrixOnly() && (key=="family" || key=="conversion")) {
             const auto reason=defaults.lamp=="Embedded DNG"?

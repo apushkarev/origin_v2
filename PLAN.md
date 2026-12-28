@@ -137,7 +137,7 @@ Record `profileEvMode = visible-pre-profile` with both values. Preserve the hist
 | Camera WB | As shot, Follow source, Pick (Sampled after picking) | As shot |
 | Planckian CCT, Tint | 2200–10000 K in 10 K steps, −100…+100 by 1 | 5500 K, 0 |
 | Profile EV | −3…+3 EV by 0.1 | 0 |
-| Recovery | Off, Conservative, Guided | Conservative |
+| Recovery | Off, Conservative, Guided | Guided |
 | Pre-simulation CAT and Post-conversion CAT | 2500–10000 K in 10 K steps, tint −100…+100 by 1 | Enabled, 6000 K, 0 and identity |
 | Scene tone → Exposure | −4…+4 EV by 0.05 | 0 |
 | RGB contrast, Y contrast, Whites, Blacks | −100…+100 by 1 | 0 |
@@ -171,13 +171,13 @@ At the [film input](src/film_kernel.h), keep signed linear AP1 through the pre-s
 
 ## O3 · Recover actual highlight loss
 
-The first implementation offers Off, Conservative and Guided. Conservative uses a neutral estimate, and Guided uses weighted nearby intact ratios with a neutral fallback. Both treat fully clipped cores as neutral specular highlights at the highest observed balanced channel. The input clipping mask remains intact. Use Conservative by default and on reset. Keep saved settings and offer Off for strongly colored lights that can lose their hue. Validate on more fixtures before expanding recovery.
+Origin 0.23.2 defaults to Guided for new images, conversion resets and command-line exports. Saved edits keep their recovery mode. Guided uses intact neighbors for single-channel losses. On broad highlights with two clipped channels and a consistent unclipped rim, [RawPhoto::buildHighlightMap](src/raw.cpp) estimates the ratios to the last surviving channel in an upright grid with eight-pixel spacing. [CPU and Metal recovery](src/recovery_kernel.h) use that channel to guide the missing values and hold the estimated color into the fully clipped core. Small or mixed areas retain the local and neutral fallbacks. The clipping mask stays intact.
 
 Keep this in camera space using original evidence, upstream of the nonlinear profile. Use surviving channels and their noise levels. A balanced coordinate system may be used internally if gains are tracked and applied only once. Cache source masks independently of reconstruction. Recompute any WB-dependent fallback when the rendered neutral changes.
 
 - **One or two missing channels** — estimate log color ratios from valid nearby donors using confidence-weighted multiscale filtering and edge direction from surviving channels. Fit brightness from valid components, enforce saturation lower bounds and feather the transition. Protect unmasked samples.
 - **All channels lost** — segment connected cores, assess boundary color consistency, area and edge contact. Compare propagation on small coherent cores with a conservative neutral or emitter-color fallback on uncertain regions. Mark inferred tone and color. Texture and peak brightness are unknown here.
-- **Inspection** — Off, Conservative and experimental Guided modes, a confidence overlay, per-channel mask, hold-to-Compare at the current zoom and reset. Keep the estimate separate from the Highlights tone slider.
+- **Inspection** — Off, Conservative and Guided modes, a confidence overlay, per-channel mask, hold-to-Compare at the current zoom and reset. Keep the estimate separate from the Highlights tone slider.
 
 **Exit test** — use [synthetic +1/+2 EV masks and real RAW crops](../ssf_works/docs/raw_pipeline/recovery.md), then registered, unclipped reference exposures when available. Score one, two and three lost channels separately with brightness error in stops, color angle, frame p95, halos, boundary gradients and changes on trusted sites. Compare no recovery, neutral fill, local and multiscale baselines. At +2 EV the previous two-channel median frame error was 0.255 stops. All-channel p95 color angle was worse with soft propagation than neutral fill. Require explicit review of wires, foliage, skin, lamps and bright windows before enabling an automatic mode.
 

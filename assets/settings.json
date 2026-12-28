@@ -475,8 +475,8 @@
       "select": "recovery",
       "options": {
         "Off": "Leave bright tones unchanged by Recovery.",
-        "Conservative": "Apply gentle compression to the brightest tones. Start here for most scenes.",
-        "Guided": "Apply stronger compression. Check bright edges and colors with Compare."
+        "Conservative": "Apply gentle compression to the brightest tones.",
+        "Guided": "The default. Apply stronger compression. Check bright edges and colors with Compare."
       },
       "note": "This preview works from rendered pixels. RAW recovery would use surviving channels and nearby colors to estimate clipped values. Fully clipped texture is lost."
     },

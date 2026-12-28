@@ -21,6 +21,51 @@ inline Real smooth(Real lo,Real hi,Real x) {
     return t*t*(3-2*t);
 }
 
+// Ratios are in unbalanced sensor space, relative to the last channel
+// to saturate. Leave every surviving channel and the original flags intact.
+enum : int { pitch=8 };
+// Interpolate the low resolution map in upright photo coordinates. Never
+// borrow a missing tile from outside the component or from another source.
+#ifdef __METAL_VERSION__
+inline RGB rimColor(device const float *map,int cols,int rows,int x,int y) {
+#else
+inline RGB rimColor(const float *map,int cols,int rows,int x,int y) {
+#endif
+    int u=x/pitch,v=y/pitch;
+    int i=3*(v*cols+u);
+    if(!map[i])return {0,0,0};
+    RGB base={map[i],map[i+1],map[i+2]};
+    Real dx=(Real(x%pitch)+.5f)/Real(pitch)-.5f,dy=(Real(y%pitch)+.5f)/Real(pitch)-.5f;
+    int a=u+(dx<0?-1:1),b=v+(dy<0?-1:1);
+    if(a<0 || a>=cols)a=u;
+    if(b<0 || b>=rows)b=v;
+    RGB ratio={0,0,0};
+    for(int j=0;j<4;++j) {
+        int q=3*((j&2?b:v)*cols+(j&1?a:u));
+        RGB ref={map[q],map[q+1],map[q+2]};
+        Real w=(j&1?abs(dx):1-abs(dx))*(j&2?abs(dy):1-abs(dy));
+        ratio=ratio+(ref.x>0?ref:base)*w;
+    }
+    return ratio;
+}
+inline RGB fromRim(RGB v,unsigned mask,RGB start,RGB ratio) {
+    int last=ratio.x<ratio.y?0:1;
+    if(ratio.z<ratio[last])last=2;
+    int a=(last+1)%3,b=(last+2)%3;
+    Real confidence=smooth(.70f,.90f,min(v[a]/start[a],v[b]/start[b]));
+    // The last measured value is also a lower bound in the saturated core.
+    // Holding that boundary estimate avoids a hard switch to white.
+    RGB result=v;
+    for(int c=0;c<3;++c)if(c!=last && (mask&(1u<<c))) {
+        Real end=min(start[c]+.05f,Real(1));
+        Real weight=smooth(end-.05f,end,v[c])*confidence;
+        Real projected=ratio[c]*v[last];
+        weight*=smooth(end,end*Real(1.08f),projected);
+        result[c]+=weight*max(Real(0),projected-v[c]);
+    }
+    return result;
+}
+
 // Only the original, unclipped neighbors can supply evidence of color.
 // Compare both surviving channels, with bounded support over a 9x9 window.
 template<typename Sample>

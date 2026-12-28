@@ -1,6 +1,7 @@
 // Exercise camera color independently of tone mapping and 8-bit quantization.
 #include "preview.h"
 #include "raw.h"
+#include "recovery_kernel.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonArray>
@@ -71,6 +72,14 @@ void sensorCases() {
                 raw.pixels.push_back(clip?raw.limit[k]:(x*123+y*31+17*channel)%5700);
             }
             raw.flags.push_back(mask);
+        }
+        // Exercise spatial recovery in upright coordinates after every edit
+        // rotation and crop. Vary the color to catch an incorrectly read tile.
+        if(orientation>=5) {
+            constexpr int step=highlight::pitch;
+            int tiles=((raw.size().width()+step-1)/step)*((raw.size().height()+step-1)/step);
+            for(int i=0;i<tiles;++i)
+                raw.highlightMap.insert(raw.highlightMap.end(),{3.f+.01f*i,3.25f,1.f});
         }
         std::shared_ptr<SensorSource> source;
         for(auto mode:{Recovery::Off,Recovery::Conservative,Recovery::Guided}) {

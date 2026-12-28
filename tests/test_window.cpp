@@ -774,7 +774,7 @@ private slots:
         };
         const auto first=center(0),untouched=center(2),last=center(9);
         QVERIFY(matchesViewer(first));
-        QCOMPARE(item<QComboBox>("recovery")->currentText(),"Conservative");
+        QCOMPARE(item<QComboBox>("recovery")->currentText(),"Guided");
         item<QComboBox>("recovery")->textActivated("Off");
         num("ev")->setValue(1.25);QTRY_VERIFY(w->ready());
         const auto edited=center(0);
@@ -814,7 +814,7 @@ private slots:
         QCOMPARE(item<QComboBox>("recovery")->currentText(),"Off");
         QCOMPARE(center(9),pasted);
         btn("reset-conversion")->click();
-        QCOMPARE(item<QComboBox>("recovery")->currentText(),"Conservative");
+        QCOMPARE(item<QComboBox>("recovery")->currentText(),"Guided");
         w.reset();
     }
 
@@ -2109,9 +2109,10 @@ private slots:
         QTest::mouseClick(grid,Qt::LeftButton,{},QPoint(grid->width()*3/10,15));
         btn("reset-adaptation")->click();
         auto *recovery=item<QComboBox>("recovery");
-        recovery->textActivated("Guided");
-        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         QCOMPARE(recovery->currentText(),"Guided");
+        recovery->textActivated("Conservative");
+        QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+        QCOMPARE(recovery->currentText(),"Conservative");
         w->openFolder(folder+"/_ldng");QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
         snapshot("linear");
         QCOMPARE(capture->text().simplified(),expected);
@@ -2145,7 +2146,7 @@ private slots:
         QCOMPARE(num("subSat")->value(),22.);
         QCOMPARE(num("eq1")->value(),15.);
         w->openFolder(folder);QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
-        QCOMPARE(item<QComboBox>("recovery")->currentText(),"Guided");
+        QCOMPARE(item<QComboBox>("recovery")->currentText(),"Conservative");
         QCOMPARE(btn("sampler")->toolTip(),gains);
     }
 
@@ -2388,7 +2389,7 @@ private slots:
         QVERIFY(item<QComboBox>("recovery")->isEnabled());
         auto *view=item<ImageView>("viewer");
         auto initial=view->grab().toImage();
-        QCOMPARE(item<QComboBox>("recovery")->currentText(),"Conservative");
+        QCOMPARE(item<QComboBox>("recovery")->currentText(),"Guided");
         QCOMPARE(item<QLabel>("capture")->text().simplified(),"Nikon D3500 · 1.6 s · f/8 · ISO 100");
         snapshot("rawWindow");
         QTest::mouseClick(btn("filename"),Qt::LeftButton);

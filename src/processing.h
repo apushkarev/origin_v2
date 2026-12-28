@@ -49,7 +49,7 @@ struct Edit {
     Geometry geometry;
     FilmSettings film;
     QMap<QString, double> values;
-    QString camera = "Nikon Z f", lamp = "Sun-50", wb = "As shot", recovery = "Conservative";
+    QString camera = "Nikon Z f", lamp = "Sun-50", wb = "As shot", recovery = "Guided";
     std::optional<std::array<double,3>> sampled;
     bool matrixOnly() const {return lamp=="Embedded DNG" || lamp=="LibRaw matrix";}
     bool setNeutral(double r,double g,double b);

@@ -432,7 +432,7 @@ dialog small{color:var(--dim);font-size:11px}
         <span class="spacer"></span><button id="spectrum" title="View illuminant spectrum"></button>
        </div>
        <div id="placement"></div>
-       <div class="row"><button class="setting" data-help="recovery" id="name-recovery">Recovery</button><div class="pick box"><select id="recovery" aria-labelledby="name-recovery"><option>Off</option><option selected>Conservative</option><option>Guided</option></select></div></div>
+       <div class="row"><button class="setting" data-help="recovery" id="name-recovery">Recovery</button><div class="pick box"><select id="recovery" aria-labelledby="name-recovery"><option>Off</option><option>Conservative</option><option selected>Guided</option></select></div></div>
       </div>
      </details>
      <details open id="catPanel">
@@ -527,7 +527,7 @@ const defaults=Object.fromEntries(fields.map(([key,,,,,val])=>[key,val]));
 function identityCurve(){return [[0,0],[1,1]]}
 const gradingSections=['cat','tone','localTone','saturation','equalizer','autoCurve','curves'];
 const gradeDefaults=Object.fromEntries(gradingSections.map(id=>[id+'On',true]));
-function fresh(){return {...defaults,...gradeDefaults,autoCurve:'off',lamp:'Sun-50',recovery:'Conservative',wbMode:'shot',sampledGains:null,
+function fresh(){return {...defaults,...gradeDefaults,autoCurve:'off',lamp:'Sun-50',recovery:'Guided',wbMode:'shot',sampledGains:null,
  locked:false,scene:Array.from({length:4},identityCurve),display:Array.from({length:4},identityCurve)}}
 const resetKeys={raw:['lamp','wbMode','sampledGains','locked','cct','rawTint','place','recovery'],cat:['temp','tint'],autoCurve:['autoCurve'],curves:['scene','display'],...Object.fromEntries(["tone","shadow","highlight","saturation","equalizer"].map(k=>[k,sliderSpecs[k].map(a=>a[0])]))};
 resetKeys.localTone=[...resetKeys.shadow,...resetKeys.highlight];
@@ -1579,8 +1579,8 @@ const settingHelp={
   select:'recovery',
   options:{
    'Off':'Leave bright tones unchanged by Recovery.',
-   'Conservative':'Apply gentle compression to the brightest tones. Start here for most scenes.',
-   'Guided':'Apply stronger compression. Check bright edges and colors with Compare.'
+   'Conservative':'Apply gentle compression to the brightest tones.',
+   'Guided':'The default. Apply stronger compression. Check bright edges and colors with Compare.'
   },
   note:'This preview works from rendered pixels. RAW recovery would use surviving channels and nearby colors to estimate clipped values. Fully clipped texture is lost.'
  },

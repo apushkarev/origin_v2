@@ -48,7 +48,7 @@ inline Interpolation projected(float x,float y,int i,int j,Projection m,bool hor
 struct SensorParams {
     int width,height,left,top,cropW,cropH,orientation,linear;
     int nativeW,nativeH,rasterW,rasterH,x,y,w,h,quarter,recovery;
-    int offsetX,offsetY,frameW,frameH,warp,turns;
+    int offsetX,offsetY,frameW,frameH,warp,turns,hintCols,hintRows;
     Projection projection;
     int black[4],limit[4],channel[4];
     float normalizer,wb[3],clipStart[3];
@@ -57,11 +57,15 @@ struct SensorParams {
 }
 #else
 inline int site(int2 v) {return ((v.y&1)<<1)+(v.x&1);}
-inline int2 position(int2 xy,constant SensorParams &p) {
+inline int2 upright(int2 xy,constant SensorParams &p) {
     // Undo the edit before applying the camera orientation, as in GeometryMap::unrotate.
     if(p.turns==1)xy=int2(xy.y,p.nativeW-1-xy.x);
     else if(p.turns==2)xy=int2(p.nativeW-1,p.nativeH-1)-xy;
     else if(p.turns==3)xy=int2(p.nativeH-1-xy.y,xy.x);
+    return xy;
+}
+inline int2 position(int2 xy,constant SensorParams &p) {
+    xy=upright(xy,p);
     if(p.orientation>=5)xy=xy.yx;
     if(p.orientation&1)xy.x=p.cropW-1-xy.x;
     if(p.orientation&2)xy.y=p.cropH-1-xy.y;
@@ -118,13 +122,18 @@ struct Neighborhood {
 };
 
 inline float3 sampleAt(int2 point,constant SensorParams &p,device const ushort *raw,
-                       device const uchar *flags,thread uint &hits) {
+                       device const uchar *flags,device const float *hints,thread uint &hits) {
     uint mask;
     float3 sensor=camera(point,p,raw,flags,mask);
     hits|=mask;
     if(!mask || !p.recovery)return sensor;
     float3 wb=float3(p.wb[0],p.wb[1],p.wb[2]);
     float3 start=float3(p.clipStart[0],p.clipStart[1],p.clipStart[2]);
+    if(p.hintCols) {
+        int2 ij=upright(point,p);
+        float3 k=highlight::rimColor(hints,p.hintCols,p.hintRows,ij.x,ij.y);
+        if(k.x>0)return highlight::fromRim(sensor,mask,start,k);
+    }
     return highlight::recover(sensor,mask,wb,start,p.recovery==2,Neighborhood{point,&p,raw,flags});
 }
 
@@ -143,6 +152,7 @@ inline float weight(Footprint f,int x) {
 kernel void reconstruct(constant SensorParams &p [[buffer(0)]],
                         device const ushort *raw [[buffer(1)]],device const uchar *flags [[buffer(2)]],
                         device packed_float3 *sensor [[buffer(3)]],device uchar *overlay [[buffer(4)]],
+                        device const float *hints [[buffer(5)]],
                         uint tid [[thread_position_in_grid]]) {
     if(tid>=uint(p.w*p.h))return;
     int2 point=int2(p.x+int(tid%p.w),p.y+int(tid/p.w));
@@ -158,19 +168,19 @@ kernel void reconstruct(constant SensorParams &p [[buffer(0)]],
                 float weight=u.weights[x]*v.weights[y];
                 if(weight==0)continue;
                 int2 xy=clamp(int2(u.from+x,v.from+y),int2(0),int2(p.nativeW-1,p.nativeH-1));
-                rgb+=sampleAt(xy,p,raw,flags,hits)*weight;
+                rgb+=sampleAt(xy,p,raw,flags,hints,hits)*weight;
             }
         }
         rgb/=float(m.nx*m.ny);
     }
-    else if(p.frameW==p.rasterW && p.frameH==p.rasterH)rgb=sampleAt(point+offset,p,raw,flags,hits);
+    else if(p.frameW==p.rasterW && p.frameH==p.rasterH)rgb=sampleAt(point+offset,p,raw,flags,hints,hits);
     else if(p.quarter && !p.linear) {
         // Four 2x2 cells. Use the actual CFA sites, recovering only lost sites.
         for(int y=0;y<4;y++)for(int x=0;x<4;x++) {
             int2 xy=offset+4*point+int2(x,y);
             int2 q=position(xy,p);
             int i=q.y*p.width+q.x,k=site(q),c=p.channel[k];
-            if(flags[i] && p.recovery)rgb[c]+=sampleAt(xy,p,raw,flags,hits)[c]*p.normalizer;
+            if(flags[i] && p.recovery)rgb[c]+=sampleAt(xy,p,raw,flags,hints,hits)[c]*p.normalizer;
             else {
                 hits|=flags[i];
                 rgb[c]+=float(int(raw[i])-p.black[k]);
@@ -185,7 +195,7 @@ kernel void reconstruct(constant SensorParams &p [[buffer(0)]],
         for(int y=v.first;y<=v.last;y++) {
             float3 row=0;
             for(int x=u.first;x<=u.last;x++)
-                row+=sampleAt(offset+int2(x,y),p,raw,flags,hits)*weight(u,x);
+                row+=sampleAt(offset+int2(x,y),p,raw,flags,hints,hits)*weight(u,x);
             rgb+=row*weight(v,y);
         }
         rgb*=(float(p.rasterW)/p.frameW)*(float(p.rasterH)/p.frameH);

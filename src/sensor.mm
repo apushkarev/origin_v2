@@ -2,12 +2,13 @@
 #include "preview.h"
 #include "raw.h"
 #include "sensor_kernel.h"
+#include "recovery_kernel.h"
 #include <cstring>
 #include <limits>
 
 namespace origin {
 struct SensorSource {
-    metal::Buffer pixels=nil,flags=nil;
+    metal::Buffer pixels=nil,flags=nil,hints=nil;
 };
 
 // RawPhoto owns the source buffers and serializes scene creation. Upload the
@@ -31,7 +32,10 @@ bool sampleMetal(std::shared_ptr<SensorSource> &source,const RawPhoto &raw,QSize
             auto src=std::make_shared<SensorSource>();
             src->pixels=metal::copy(raw.pixels.data(),raw.pixels.size()*sizeof(quint16));
             src->flags=metal::copy(raw.flags.data(),sites);
-            if(!src->pixels || !src->flags)return false;
+            // Metal needs a bound buffer even when hintCols is zero and no map is read.
+            src->hints=raw.highlightMap.empty()?src->pixels:
+                metal::copy(raw.highlightMap.data(),raw.highlightMap.size()*sizeof(raw.highlightMap[0]));
+            if(!src->pixels || !src->flags || !src->hints)return false;
             source=std::move(src);
         }
         SensorParams p{};
@@ -51,6 +55,10 @@ bool sampleMetal(std::shared_ptr<SensorSource> &source,const RawPhoto &raw,QSize
         p.warp=mapping && mapping->warped();
         if(p.warp)p.projection=Projection::make(*mapping,raster);
         p.recovery=int(recovery);
+        if(recovery==Recovery::Guided && !raw.highlightMap.empty()) {
+            p.hintCols=(raw.size().width()+highlight::pitch-1)/highlight::pitch;
+            p.hintRows=(raw.size().height()+highlight::pitch-1)/highlight::pitch;
+        }
         p.normalizer=float(raw.normalizer);
         for(int c=0;c<4;++c) {
             p.black[c]=raw.black[c];p.limit[c]=raw.limit[c];p.channel[c]=raw.channels[c];
@@ -58,7 +66,7 @@ bool sampleMetal(std::shared_ptr<SensorSource> &source,const RawPhoto &raw,QSize
         }
         auto overlay=metal::allocate(count,true);
         metal::Batch batch(@"Origin · camera reconstruction and recovery");
-        batch.pass(kernel,p,count,{source->pixels,source->flags,dest.buffer->rgb,overlay});
+        batch.pass(kernel,p,count,{source->pixels,source->flags,dest.buffer->rgb,overlay,source->hints});
         if(!batch.finish())return false;
         mask=QImage(area.size(),QImage::Format_Grayscale8);
         if(mask.isNull())return false;

@@ -31,6 +31,50 @@ void checkFullDng(const RawPhoto &cropped,const Catalog &catalog) {
     }
 }
 
+void checkRecoveryRim() {
+    // A warm ramp with a large two-channel shoulder and an entirely
+    // clipped core. The intact border touches both top and bottom edges.
+    RawPhoto raw;
+    raw.linear=true;
+    raw.sensorSize={512,240};raw.crop=QRect({},raw.sensorSize);
+    raw.limit={10000,10000,10000,0};
+    for(int y=0;y<240;++y)for(int x=0;x<512;++x) {
+        double t=.85+3.5*std::pow((256-std::abs(x-256))/256.,2);
+        quint8 mask=0;
+        for(int c=0;c<3;++c) {
+            auto s=int(std::lround((c==2?.25:1)*t*10000));
+            if(s>=10000)mask|=1<<c;
+            raw.pixels.push_back(std::min(s,10000));
+        }
+        raw.flags.push_back(mask);
+        raw.clipped+=mask!=0;
+    }
+    raw.buildHighlightMap();
+    require(!raw.highlightMap.empty(),"Warm highlight not detected");
+    const auto flags=raw.flags;
+    auto sample=[&](int x,Recovery mode=Recovery::Guided) {
+        quint8 mask=0;
+        auto s=raw.camera(x,120,nullptr,&mask);
+        return raw.recover(x,120,s,mask,{2,1,1.4},mode);
+    };
+    for(int x=0;x<512;++x) {
+        auto old=sample(x,Recovery::Off),v=sample(x);
+        require(old.z==v.z && v.x>=old.x && v.y>=old.y,"Changed a survivor or reduced measured light");
+        if(old.x<1)require(old.x==v.x && old.y==v.y,"Changed clean pixels");
+    }
+    auto pair=sample(190),core=sample(256);
+    require(std::abs(pair.x-4*pair.z)<.002 && std::abs(pair.y-4*pair.z)<.002,"Incorrect two-channel estimate");
+    require(std::abs(core.x-4)<.002 && std::abs(core.y-4)<.002 && core.z==1,"Changed hue at the core");
+    require(raw.flags==flags && sample(256,Recovery::Conservative).y==2,"Changed overlay or fallback");
+    // Two different rim colors cannot justify a single light estimate.
+    for(int y=0;y<120;++y)for(int x=0;x<512;++x) {
+        int i=y*512+x;
+        if(!raw.flags[i])raw.pixels[3*i+2]*=2;
+    }
+    raw.buildHighlightMap();
+    require(raw.highlightMap.empty() && sample(256).y==2,"Borrowed an inconsistent rim");
+}
+
 void checkRecoveryEdges() {
     RawPhoto raw;
     raw.linear=true;
@@ -325,12 +369,14 @@ int main(int argc,char **argv) {
             require(neutral.x==.75 && neutral.x==neutral.y && neutral.x==neutral.z,"White cast in clipped core");
         }
         checkRecoveryEdges();
+        checkRecoveryRim();
         checkBalance(patch,p,data);
         checkSpatialExport(patch,p,data);
         if(argc==3 && QString::fromUtf8(argv[1])=="--nikon-samples") {
             const QDir root(QString::fromUtf8(argv[2]));
             for(int body:{3400,5600}) {
-                const auto name=QString("Nikon D%1").arg(body);
+                const auto expected=QString("Nikon D%1").arg(body);
+                bool foundExpected=false;
                 const QDir folder(root.filePath(QString("ND%1").arg(body)));
                 const auto files=folder.entryList({"*.nef"},QDir::Files);
                 require(!files.isEmpty(),"Missing Nikon sample");
@@ -338,9 +384,17 @@ int main(int argc,char **argv) {
                     const auto path=folder.filePath(file);
                     auto raw=RawPhoto::open(path);
                     auto edit=raw->defaults(data);
+                    // The ND5600 collection also contains D3500 shots, including
+                    // the 168581 sunset. Check the profile against the file's model.
+                    const bool d3500=raw->matrixCamera.endsWith("D3500",Qt::CaseInsensitive);
+                    const auto name=d3500?p.camera:expected;
+                    foundExpected|=name==expected;
                     require(raw->format=="NEF" && !raw->matrixOnly() && edit.camera==name &&
                             data.cameras.contains(name) && edit.wb=="As shot","Nikon profile selection");
-                    require(!raw->calibrated && !raw->profile->lights.contains("Honeycomb-4690"),"Inherited chart calibration");
+                    if(d3500)
+                        require(raw->profile->digest==p.digest,"Wrong D3500 profile for recovery sample");
+                    else
+                        require(!raw->calibrated && !raw->profile->lights.contains("Honeycomb-4690"),"Inherited chart calibration");
                     if(!raw->profile->testSource.isEmpty()) {
                         require(raw->metadata(edit)["testProfileSource"]==p.camera && raw->profile->ssfHash==p.ssfHash &&
                                 raw->profile->digest!=p.digest,"Test profile provenance");
@@ -359,6 +413,7 @@ int main(int argc,char **argv) {
                     }
                     printf("%s %s limit %d, clipped %d\n",qPrintable(name),qPrintable(file),raw->limit[0],raw->clipped);
                 }
+                require(foundExpected,"Missing sample for the requested Nikon body");
             }
             return 0;
         }
@@ -477,6 +532,7 @@ int main(int argc,char **argv) {
             for(const auto &name:files) {
                 auto r=RawPhoto::open(folder.filePath(name));
                 auto e=r->defaults(data);
+                require(e.recovery=="Guided","Linear DNG must default to Guided");
                 require(r->linear && r->crop.size()==QSize(6000,4000) && e.lamp=="Sun-50","D3500 Linear DNG framing");
                 const QSize upright=r->orientation>=5?QSize(4000,6000):QSize(6000,4000);
                 auto frame=r->render(e,data,0,false);
@@ -495,12 +551,12 @@ int main(int argc,char **argv) {
                         require(std::abs(white.x-white.y)+std::abs(white.z-white.y)<1.e-9,"Handrail color cast");
                     }
                     require(core>0,"No clipped handrail pixels");
-                    e.recovery="Guided";
-                    auto recovered=r->render(e,data,0,false);
-                    require(recovered.sensorMask==frame.sensorMask && recovered.pixels!=frame.pixels,"Recovery and file mask");
+                    e.recovery="Conservative";
+                    auto conservative=r->render(e,data,0,false);
+                    require(conservative.sensorMask==frame.sensorMask && conservative.pixels!=frame.pixels,"Recovery and file mask");
                     for(int y=0;y<frame.pixels.height();++y)for(int x=0;x<frame.pixels.width();++x)
                         if(!frame.sensorMask.constScanLine(y)[x])
-                            require(frame.pixels.pixel(x,y)==recovered.pixels.pixel(x,y),"Recovery changed a trusted RGB pixel");
+                            require(frame.pixels.pixel(x,y)==conservative.pixels.pixel(x,y),"Recovery changed a trusted RGB pixel");
                     checkFullDng(*r,data);
                 }
             }
@@ -518,9 +574,10 @@ int main(int argc,char **argv) {
             require(!strip.isNull() && strip==r->render(e,data,0,false,RenderMode::Preview).screen,
                     "Calibrated filmstrip preview differs from development");
             if(r->format=="DNG") {
-                auto clean=r->render(e,data,0,false);
-                e.recovery="Guided";
+                require(e.recovery=="Guided","Bayer DNG must default to Guided");
                 auto guided=r->render(e,data,0,false);
+                e.recovery="Off";
+                auto clean=r->render(e,data,0,false);
                 require(clean.pixels==guided.pixels && clean.sensorMask==guided.sensorMask,
                         "Recovery changed a trusted Bayer pixel");
                 Error camera,linear;

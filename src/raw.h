@@ -40,6 +40,9 @@ struct RawPhoto {
     int clipped=0,underBlack=0;
     std::vector<quint16> pixels;
     std::vector<quint8> flags;
+    // Camera RGB ratios per upright tile. Empty when no highlight qualifies.
+    std::vector<float> highlightMap;
+    void buildHighlightMap();
     QSize size() const;
     QSize outputSize(const Edit &edit) const {return edit.geometry.pixels(size()).size();}
     Edit defaults(const Catalog &catalog) const;

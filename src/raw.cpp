@@ -330,6 +330,108 @@ QImage RawPhoto::thumbnail(const QString &path,Edit &base,QStringList &lights,QS
     return thumb.transformed(QTransform().rotate(flip==6?90:flip==5?-90:flip==3?180:0));
 }
 
+// Find broad, isolated areas where a single change in intensity explains
+// the unclipped border. Coordinates are upright crop pixels, before edits.
+void RawPhoto::buildHighlightMap() {
+    highlightMap.clear();
+    constexpr int step=highlight::pitch;
+    if(clipped<128*step*step)return;
+    const QSize bounds=size();
+    const int cols=(bounds.width()+step-1)/step,rows=(bounds.height()+step-1)/step;
+    const int n=cols*rows;
+    auto sample=[&](int i,quint8 &mask) {
+        return camera(std::min(i%cols*step+step/2,bounds.width()-1),
+                      std::min(i/cols*step+step/2,bounds.height()-1),nullptr,&mask);
+    };
+    // Include a narrow unclipped shoulder, so the rim is available even
+    // when the clipped region runs through the edge of the photograph.
+    std::vector<quint8> hot(n);
+    for(int i=0;i<n;++i) {
+        quint8 mask=0;
+        Vec s=sample(i,mask);
+        for(int c=0;c<3;++c)if(s[c]>=.93*clipStart[c])hot[i]=1;
+    }
+    std::vector<int> region;
+    struct Sample { int i; Vec rgb; };
+    std::vector<Sample> rim;
+    for(int seed=0;seed<n;++seed) {
+        if(!hot[seed])continue;
+        region.clear();
+        auto add=[&](int i) {
+            if(hot[i]) {hot[i]=0;region.push_back(i);}
+        };
+        add(seed);
+        for(size_t j=0;j<region.size();++j) {
+            int i=region[j];
+            if(i%cols)add(i-1);
+            if(i%cols+1<cols)add(i+1);
+            if(i>=cols)add(i-cols);
+            if(i+cols<n)add(i+cols);
+        }
+        if(region.size()<256)continue;
+        rim.clear();
+        int counts[8]={};
+        for(int i:region) {
+            quint8 mask=0;
+            Vec v=sample(i,mask);
+            ++counts[mask];
+            if(!mask)rim.push_back({i,v});
+        }
+        // A broad two-channel gradient leading to a clipped core. Reject
+        // thin edges, small speculars and regions with different survivors.
+        int last=0;
+        for(int c=1;c<3;++c)if(counts[7^(1<<c)]>counts[7^(1<<last)])last=c;
+        int pair=7^(1<<last),support=counts[pair];
+        if(support<128 || counts[7]<16 || support*5<int(region.size()) ||
+           support*100<95*(counts[3]+counts[5]+counts[6]) || rim.size()<32)continue;
+        int a=(last+1)%3,b=(last+2)%3;
+        Vec sum{},squares{};
+        bool invalid=false;
+        for(const auto &point:rim) {
+            Vec s=point.rgb;
+            if(s[last]<.1) {invalid=true;break;}
+            Vec ratio=s*(1/s[last]);
+            sum=sum+ratio;
+            squares=squares+ratio*ratio;
+        }
+        if(invalid)continue;
+        Vec ratio=sum*(1./rim.size());
+        Vec variance=squares*(1./rim.size())-ratio*ratio;
+        // Both missing channels must be much brighter than the survivor,
+        // near one another at onset, and consistent around the border.
+        double lo=std::min(ratio[a],ratio[b]),hi=std::max(ratio[a],ratio[b]);
+        constexpr double maxRelativeDeviation=.08;
+        constexpr double maxRelativeVariance=maxRelativeDeviation*maxRelativeDeviation;
+        if(lo<2.1 || hi>6 || lo<.8*hi ||
+           variance[a]>maxRelativeVariance*ratio[a]*ratio[a] ||
+           variance[b]>maxRelativeVariance*ratio[b]*ratio[b])continue;
+        if(highlightMap.empty())highlightMap.resize(3*n);
+        // Use nearby rim colors close to the boundary and the regional
+        // color farther inside. Limit the work per tile on very large frames.
+        struct Donor { int x,y; Vec rgb; };
+        std::vector<Donor> donors;
+        const size_t stride=(rim.size()+255)/256;
+        for(size_t j=0;j<rim.size();j+=stride) {
+            auto s=rim[j];
+            donors.push_back({s.i%cols,s.i/cols,s.rgb*(1/s.rgb[last])});
+        }
+        for(int i:region) {
+            const int x=i%cols,y=i/cols;
+            double total=.000002*donors.size();
+            Vec est=ratio*total;
+            for(const auto &s:donors) {
+                double dx=x-s.x,dy=y-s.y;
+                double w=1/(1+(dx*dx+dy*dy)/25);
+                w*=w;
+                total+=w;
+                est=est+s.rgb*w;
+            }
+            est=est*(1/total);
+            for(int c=0;c<3;++c)highlightMap[3*i+c]=float(est[c]);
+        }
+    }
+}
+
 namespace {
 enum class DecodeFor { Photo, Filmstrip };
 
@@ -465,6 +567,7 @@ std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Fram
             }
         }
     }
+    r.buildHighlightMap();
     auto sensorHash=[&]{
         return sha256(QByteArray::fromRawData(reinterpret_cast<const char *>(r.pixels.data()),r.pixels.size()*2));
     };
@@ -595,6 +698,12 @@ Vec RawPhoto::camera(int x,int y,bool *clamped,quint8 *mask) const {
 Vec RawPhoto::recover(int x,int y,Vec sensor,quint8 mask,Vec wb,Recovery mode) const {
     if(mode==Recovery::Off || mask==0)return sensor;
     const auto bounds=size();
+    if(mode==Recovery::Guided && !highlightMap.empty()) {
+        const int step=highlight::pitch,cols=(bounds.width()+step-1)/step;
+        const int rows=(bounds.height()+step-1)/step;
+        Vec k=highlight::rimColor(highlightMap.data(),cols,rows,x,y);
+        if(k.x>0)return highlight::fromRim(sensor,mask,clipStart,k);
+    }
     auto neighbor=[&](int dx,int dy){
         const int u=x+dx,v=y+dy;
         if(u<0 || v<0 || u>=bounds.width() || v>=bounds.height())return Vec{};

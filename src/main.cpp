@@ -96,7 +96,7 @@ int main(int argc,char **argv) {
     parser.addVersionOption();
     parser.addOption({"snapshot","Save a window capture and exit.","png"});
     parser.addOption({"crop","Linear DNG framing for export (camera, full, 3:2, 4:3).","mode","camera"});
-    parser.addOption({"recovery","Off, Conservative (default) or Guided for export.","mode"});
+    parser.addOption({"recovery","Off, Conservative or Guided (default) for export.","mode"});
     parser.addOption({"tiff","Develop one RAW to TIFF and print JSON diagnostics.","file"});
     parser.addOption({"export","Export one RAW as TIFF, JPEG, JXL, AVIF, PNG or conversion-only DNG.","file"});
     parser.addOption({"cpu-export","Force CPU export."});
