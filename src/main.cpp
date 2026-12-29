@@ -14,11 +14,13 @@ int develop(const QCommandLineParser &parser) {
             origin::fail("Supply one RAW input and a new output path.");
         origin::ExportOptions o;
         using F=origin::FileFormat;
+        const auto ext=QFileInfo(out).suffix().toLower();
+        if(tiff && ext!="tif" && ext!="tiff")origin::fail("Use --tiff with a .tif or .tiff path.");
         if(!tiff) {
-            const auto ext=QFileInfo(out).suffix().toLower();
             if(ext=="jpg" || ext=="jpeg")o.format=F::Jpeg;
             else if(ext=="jxl")o.format=F::Jxl;
             else if(ext=="avif")o.format=F::Avif;
+            else if(ext=="exr")o.format=F::Exr;
             else if(ext=="dng")o.format=F::Dng;
             else if(ext=="png")o.format=F::Png;
             else if(ext!="tif" && ext!="tiff")origin::fail("Unknown output extension.");
@@ -39,9 +41,15 @@ int develop(const QCommandLineParser &parser) {
             origin::fail("Use --hdr with JPEG XL or AVIF and without --p3.");
         const int target=pq?origin::hdr::Target:int(parser.isSet("p3"));
         o.jxlBits=parser.isSet("bits")?o.tiffBits:pq?12:16;
-        o.tiffAces=parser.isSet("acescct");
-        if(o.tiffAces && (o.format!=F::Tiff || o.tiffBits!=16 || parser.isSet("p3")))
-            origin::fail("Use --acescct with 16-bit TIFF and without --p3.");
+        if(parser.isSet("acescct")) {
+            if(o.format!=F::Tiff || o.tiffBits!=16)origin::fail("Use --acescct with 16-bit TIFF.");
+            o.format=F::SceneTiff;
+        }
+        if(o.format==F::Exr && ((parser.isSet("bits") && o.tiffBits!=32) || parser.isSet("no-zip")))
+            origin::fail("Open EXR uses 32-bit float and ZIP compression.");
+        if(o.scene() && parser.isSet("p3"))origin::fail("Scene exports use AP1.");
+        o.withCorrections=parser.isSet("with-corrections");
+        if(o.withCorrections && !o.scene())origin::fail("Use --with-corrections with --acescct or .exr.");
         if(parser.isSet("zip") && parser.isSet("no-zip"))origin::fail("Choose one TIFF compression mode.");
         o.zip=!parser.isSet("no-zip");
         o.quality=parser.value("quality").toInt();
@@ -102,10 +110,10 @@ int main(int argc,char **argv) {
     parser.addOption({"crop","Linear DNG framing for export (camera, full, 3:2, 4:3).","mode","camera"});
     parser.addOption({"recovery","Off, Conservative or Guided (default) for export.","mode"});
     parser.addOption({"tiff","Develop one RAW to TIFF and print JSON diagnostics.","file"});
-    parser.addOption({"export","Export one RAW as TIFF, JPEG, JXL, AVIF, PNG or conversion-only DNG.","file"});
+    parser.addOption({"export","Export one RAW as TIFF, JPEG, JXL, AVIF, PNG, Open EXR or conversion-only DNG.","file"});
     parser.addOption({"cpu-export","Force CPU export."});
     parser.addOption({"fit","Limit the long edge to 1920, 2560 or 3840 px with Bicubic Smoother.","pixels"});
-    parser.addOption({"bits","Depth for TIFF (8 or 16), JPEG XL (10, 12 or 16), AVIF (10).","depth","16"});
+    parser.addOption({"bits","Depth for TIFF (8 or 16), JPEG XL (10, 12 or 16), AVIF (10), Open EXR (32).","depth","16"});
     parser.addOption({"zip","Use TIFF ZIP compression (default)."});
     parser.addOption({"no-zip","Use uncompressed TIFF."});
     parser.addOption({"quality","JPEG or AVIF quality, 1 to 100.","quality","95"});
@@ -120,6 +128,7 @@ int main(int argc,char **argv) {
     if(origin::hdrOutputEnabled)parser.addOption({"hdr","Rec.2100 PQ, 1000 nits, P3-D65 limited. JPEG XL defaults to 12-bit."});
     parser.addOption({"speed","AVIF speed, 0 to 10.","speed","7"});
     parser.addOption({"p3","Use Display P3 for export."});
+    parser.addOption({"with-corrections","Include scene grading in AP1 TIFF or Open EXR (default conversion only)."});
     parser.addOption({"acescct","Export a 16-bit AP1 / ACEScct TIFF before the display transform."});
     parser.addOption({"cpu-preview","Use CPU processing for the RAW preview, including zoomed regions."});
     parser.addOption({"gallery","Start in the rendered examples."});

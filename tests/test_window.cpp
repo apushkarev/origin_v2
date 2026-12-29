@@ -1193,11 +1193,10 @@ private slots:
         auto *type=item<QComboBox>("exportType");
         for(int i=0;i<type->count();++i) {
             type->setCurrentIndex(i);
-            QVERIFY(!dialog->findChild<QPushButton *>("exportColor3"));
+            QVERIFY(!dialog->findChild<QPushButton *>("exportColor2"));
             QCOMPARE(dialog->displayTarget(),0);
         }
-        type->setCurrentText("TIFF");
-        btn("exportColor2")->click();
+        type->setCurrentText("TIFF (scene)");
         QVERIFY(dialog->options().acesCct());
         btn("cancel")->click();
         ExportOptions png;
@@ -1210,7 +1209,7 @@ private slots:
         QTest::keyClick(w.get(),Qt::Key_A,Qt::ControlModifier);
         btn("export")->click();
         auto *batch=item<ExportDialog>("exportDialog");
-        item<QComboBox>("exportType")->setCurrentText("PNG");
+        item<QComboBox>("exportType")->setCurrentText("PNG (display)");
         QVERIFY(!batch->exportSpace());
         QCOMPARE(w->exportSelection(dir.path(),png,batch->exportSpace()),QString());
         QCOMPARE(QImage(dir.filePath("from-mac-origin.png")).colorSpace(),targetSpace(0));
@@ -1259,31 +1258,35 @@ private slots:
         btn("export")->click();
         auto *dialog=item<ExportDialog>("exportDialog");
         auto *type=item<QComboBox>("exportType");
-        QCOMPARE(type->currentText(),"JPEG XL");
+        QCOMPARE(type->currentText(),"JPEG XL (display)");
         QCOMPARE(dialog->options().bits(),12);
         auto *fit=item<QComboBox>("exportFit");
         QCOMPARE(fit->count(),4);
         QCOMPARE(dialog->options().longEdge,0);
         fit->setCurrentIndex(fit->findData(2560));
         QCOMPARE(dialog->options().longEdge,2560);
-        QVERIFY(btn("exportColor3")->isChecked());
-        QCOMPARE(dialog->target(),3);
+        QVERIFY(btn("exportColor2")->isChecked());
+        QCOMPARE(dialog->target(),2);
         btn("jxlDepth0")->click();
         btn("exportColor0")->click();
         QCOMPARE(dialog->options().bits(),16);
-        btn("exportColor3")->click();
+        btn("exportColor2")->click();
         QCOMPARE(dialog->options().bits(),10);
-        QVERIFY(!btn("exportColor2")->isVisible());
+        type->setCurrentText("Open EXR");
+        QVERIFY(!dialog->exportSpace());
+        QCOMPARE(output->currentIndex(),2);
+        QCOMPARE(dialog->options().bits(),32);
+        type->setCurrentText("JPEG XL (display)");
         for(int i=0;i<3;i++) {
             btn("jxlDepth"+QString::number(i))->click();
             QCOMPARE(dialog->options().bits(),QList<int>({10,12,16})[i]);
         }
         if(ExportOptions::hasAvif()) {
-            type->setCurrentText("AVIF");
+            type->setCurrentText("AVIF (display)");
             QCOMPARE(dialog->options().bits(),10);
             btn("avifSampling1")->click();
             QCOMPARE(dialog->options().avifSampling,1);
-            type->setCurrentText("JPEG XL");
+            type->setCurrentText("JPEG XL (display)");
         }
         btn("jxlDepth0")->click();
         ExportDialog::remember(dialog->options(),dir.path(),2);
@@ -1292,11 +1295,11 @@ private slots:
         QCOMPARE(ExportDialog::lastUsed(0).jxlBits,16);
         const auto shots=qEnvironmentVariable("ORIGIN_TEST_SHOTS");
         if(!shots.isEmpty())QVERIFY(dialog->grab().save(shots+"/hdr-jxl.png"));
-        type->setCurrentText("JPEG");
+        type->setCurrentText("JPEG (display)");
         QCOMPARE(output->currentIndex(),0);
-        QVERIFY(!btn("exportColor3")->isVisible());
-        type->setCurrentText("JPEG XL");
-        btn("exportColor3")->click();
+        QVERIFY(!btn("exportColor2")->isVisible());
+        type->setCurrentText("JPEG XL (display)");
+        btn("exportColor2")->click();
         QCOMPARE(output->currentIndex(),2);
         QCOMPARE(dialog->options().bits(),10);
         btn("cancel")->click();
@@ -1378,31 +1381,36 @@ private slots:
         auto *output=item<QComboBox>("output");
         QCOMPARE(dialog->target(),0);
         btn("exportBits0")->click();btn("exportCompression0")->click();
-        btn("exportColor2")->click();
+        type->setCurrentText("TIFF (scene)");
         QCOMPARE(output->currentIndex(),0);
         QVERIFY(dialog->options().acesCct());
         QCOMPARE(dialog->options().bits(),16);
         QVERIFY(!btn("exportBits0")->isVisible());
-        type->setCurrentText("PNG");
-        QVERIFY(!btn("exportColor2")->isVisible());
-        QVERIFY(!dialog->options().acesCct());
+        QVERIFY(!dialog->exportSpace());
+        QVERIFY(!dialog->options().withCorrections);
+        btn("exportSceneTiff1")->click();
+        QVERIFY(dialog->options().withCorrections);
+        type->setCurrentText("Open EXR");
+        QCOMPARE(dialog->options().bits(),32);
+        QVERIFY(!dialog->options().withCorrections);
+        btn("exportExr1")->click();
+        QVERIFY(dialog->options().withCorrections);
+        type->setCurrentText("PNG (display)");
+        QVERIFY(!dialog->options().scene());
         QCOMPARE(dialog->target(),0);
-        type->setCurrentText("TIFF");
-        QCOMPARE(dialog->target(),2);
-        btn("exportColor0")->click();
+        type->setCurrentText("TIFF (display)");
         QCOMPARE(dialog->options().bits(),8);
-        btn("exportColor2")->click();
-        type->setCurrentText("JPEG");
+        type->setCurrentText("JPEG (display)");
         item<QSlider>("exportQuality")->setValue(87);
         btn("exportSubsampling2")->click();
         item<QCheckBox>("exportProgressive")->click();
         if(ExportOptions::hasJxl()) {
-            type->setCurrentText("JPEG XL");
+            type->setCurrentText("JPEG XL (display)");
             btn("jxlMode1")->click();
             item<QSlider>("exportDistance")->setValue(23);
             item<QSlider>("exportEffort")->setValue(3);
         }
-        type->setCurrentText("JPEG");
+        type->setCurrentText("JPEG (display)");
         btn("exportColor1")->click();
         QCOMPARE(output->currentText(),"Display P3");
         QVERIFY(!w->ready());
@@ -1466,7 +1474,7 @@ private slots:
         if(ExportOptions::hasJxl()) {
             QVERIFY(!options.lossless);QCOMPARE(options.distance,2.3);QCOMPARE(options.effort,3);
         }
-        item<QComboBox>("exportType")->setCurrentText("TIFF");
+        item<QComboBox>("exportType")->setCurrentText("TIFF (scene)");
         QVERIFY(reopened->options().acesCct());
         QCOMPARE(reopened->options().bits(),16);
         QCOMPARE(item<QComboBox>("output")->currentIndex(),1);
@@ -1479,6 +1487,17 @@ private slots:
         s.setValue("export/format","bad");
         QCOMPARE(ExportDialog::lastUsed().format,FileFormat::Tiff);
         QCOMPARE(ExportDialog::lastUsed().quality,95);
+        s.setValue("export/format",".tif");
+        s.setValue("export/tiff/acescct",true);
+        QCOMPARE(ExportDialog::lastUsed().format,FileFormat::SceneTiff);
+        for(auto f:{FileFormat::SceneTiff,FileFormat::Tiff,FileFormat::Exr}) {
+            ExportOptions picked;
+            picked.format=f;
+            picked.withCorrections=true;
+            ExportDialog::remember(picked,out.path());
+            QCOMPARE(ExportDialog::lastUsed().format,f);
+            QVERIFY(!ExportDialog::lastUsed().withCorrections);
+        }
         s.remove("export");s.remove("exportFolder");s.remove("outputSpace");
     }
 
@@ -1523,11 +1542,17 @@ private slots:
             for(auto *control:dialog->findChildren<QPushButton *>())if(control->isVisible())
                 QVERIFY(dialog->rect().contains(control->mapTo(dialog,control->rect().bottomRight())));
         };
-        QCOMPARE(type->currentText(),"TIFF");
+        QStringList expected{"JPEG (display)"};
+        if(ExportOptions::hasJxl())expected<<"JPEG XL (display)";
+        if(ExportOptions::hasAvif())expected<<"AVIF (display)";
+        expected<<"TIFF (display)"<<"PNG (display)"<<"TIFF (scene)"<<"Open EXR"<<"Linear DNG"<<"Recipe JSON";
+        QCOMPARE(type->count(),expected.size());
+        for(int i=0;i<type->count();++i)QCOMPARE(type->itemText(i),expected[i]);
+        QCOMPARE(type->currentText(),"TIFF (display)");
         QVERIFY(button("exportBits1")->isChecked());QVERIFY(button("exportCompression1")->isChecked());
         QVERIFY(!dialog->findChild<QLabel *>("exportSize"));
         shot("tiff");
-        button("exportColor2")->click();
+        type->setCurrentText("TIFF (scene)");
         shot("acescct");
         auto master=editor.findChild<ExportDialog *>()->options();
         QCOMPARE(editor.exportSelection(out.path(),master,0),QString());
@@ -1539,14 +1564,29 @@ private slots:
             QCOMPARE(meta["bits"].toInt(),16);
             QCOMPARE(meta["compression"].toString(),"ZIP");
         }
-        type->setCurrentText("JPEG");
-        QVERIFY(!button("exportColor2")->isVisible());
+        type->setCurrentText("Open EXR");
+        QVERIFY(button("exportExr0")->isChecked());
+        QVERIFY(!button("exportColor0")->isVisible());
+        QVERIFY(!button("exportCompression0")->isVisible());
+        shot("exr");
+        button("exportExr1")->click();
+        auto exr=editor.findChild<ExportDialog *>()->options();
+        QCOMPARE(editor.exportSelection(out.path(),exr,std::nullopt),QString());
+        for(const auto &name:{"take-origin.exr","take-origin-2.exr"}) {
+            QFile record(out.filePath(QString(name)+".edits.json"));
+            QVERIFY(record.open(QIODevice::ReadOnly));
+            const auto meta=QJsonDocument::fromJson(record.readAll()).object();
+            QCOMPARE(meta["target"].toString(),"ACES AP1 / Linear");
+            QCOMPARE(meta["conversionOnly"].toBool(true),false);
+        }
+        type->setCurrentText("JPEG (display)");
+        QVERIFY(!button("exportSceneTiff0")->isVisible());
         QVERIFY(!button("exportBits1")->isVisible() && button("exportSubsampling0")->isChecked());
         QVERIFY(dialog->findChild<QSlider *>("exportQuality")->isVisible());
         dialog->findChild<QCheckBox *>("exportProgressive")->click();
         shot("jpeg");
         if(ExportOptions::hasJxl()) {
-            type->setCurrentText("JPEG XL");
+            type->setCurrentText("JPEG XL (display)");
             QVERIFY(button("jxlMode0")->isChecked());
             auto *distance=dialog->findChild<QSlider *>("exportDistance");
             QVERIFY(!distance->isVisible());shot("jxl");
@@ -2902,7 +2942,7 @@ private slots:
         btn("export")->click();
         auto *dialog=item<ExportDialog>("exportDialog");
         auto *type=item<QComboBox>("exportType");
-        type->setCurrentText("PNG");
+        type->setCurrentText("PNG (display)");
         auto *perPhoto=item<QCheckBox>("exportPerPhoto");
         QTRY_VERIFY(perPhoto->isVisible() && perPhoto->isChecked());
         QVERIFY(!dialog->exportSpace());

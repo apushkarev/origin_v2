@@ -28,8 +28,8 @@ void pack(DirectBatch &batch,const Plane &source,uchar *dest,int count,int bits)
 }
 
 Plane resize(DirectBatch &batch,const Plane &source,const FitPlan &fit,
-             const FitBand &band,int stride,int offset,bool aces) {
-    struct FitPass {FitBand area;int sourceWidth,offset,aces;} p{band,stride,offset,aces};
+             const FitBand &band,int stride,int offset,int sceneEncoding) {
+    struct FitPass {FitBand area;int sourceWidth,offset,sceneEncoding;} p{band,stride,offset,sceneEncoding};
     const int n=band.width*band.sourceRows,m=band.width*band.rows;
     auto horizontal=batch.blank(n*sizeof(ScenePixel));
     auto vertical=batch.blank(m*sizeof(ScenePixel));
@@ -114,7 +114,7 @@ bool exportDirect(const Plane &source,const PreviewPass &pass,const ExportOption
             struct OutputPass {PreviewUniforms grade;int fit;} p{};
             std::vector<PreviewSegment> segments;
             previewParams::configure(pass,p.grade,segments);
-            p.grade.acesCct=options.acesCct();
+            p.grade.sceneEncoding=options.sceneEncoding();
             p.fit=bool(fit);
             const int count=p.grade.width*p.grade.height;
             if(segments.empty())segments.emplace_back();
@@ -123,9 +123,9 @@ bool exportDirect(const Plane &source,const PreviewPass &pass,const ExportOption
             batch.pass(renderExportDxil,p,count,{source,pass.directGains?pass.directGains:source,curves},{image});
             offset=0;
         }
-        if(fit)image=resize(batch,image,*fit,band,pass.area.width(),offset,options.acesCct());
+        if(fit)image=resize(batch,image,*fit,band,pass.area.width(),offset,options.sceneEncoding());
         const int count=band.width*band.rows;
-        if(floating || band.xyz)batch.copy(image,dst,count*sizeof(ScenePixel));
+        if(floating || band.xyz || options.format==FileFormat::Exr)batch.copy(image,dst,count*sizeof(ScenePixel));
         else pack(batch,image,dst,count,options.bits());
     },&clipped);
     if(ok)outOfRange+=clipped;

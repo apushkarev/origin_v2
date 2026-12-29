@@ -261,7 +261,7 @@ bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pas
         std::vector<PreviewSegment> segments;
         configure(pass,p,segments);
         p.bits=floating?0:options.bits();
-        p.acesCct=options.acesCct();
+        p.sceneEncoding=options.sceneEncoding();
         const size_t count=size_t(p.width)*p.height;
         const size_t bytes=size_t(band.width)*band.rows*(band.xyz || floating?sizeof(ScenePixel):3*options.channelBytes());
         auto blank=metal::allocate(64);
@@ -276,9 +276,9 @@ bool exportMetal(const std::shared_ptr<MetalInput> &cache,const PreviewPass &pas
             static auto light=metal::kernel(lib,@"fitLight");
             static auto horizontal=metal::kernel(lib,@"fitHorizontal");
             static auto vertical=metal::kernel(lib,@"fitVertical");
-            struct FitPass {FitBand area;int sourceWidth,offset,bits,target,aces;};
+            struct FitPass {FitBand area;int sourceWidth,offset,bits,target,sceneEncoding;};
             static_assert(sizeof(FitPass)==44 && sizeof(FitTaps)==12);
-            const FitPass params{band,p.width,band.xyz?p.offset:0,p.bits,p.target,p.acesCct};
+            const FitPass params{band,p.width,band.xyz?p.offset:0,p.bits,p.target,p.sceneEncoding};
             auto buffer=[](const auto &values){
                 return metal::copy(values.data(),values.size()*sizeof(values[0]));
             };

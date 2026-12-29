@@ -57,7 +57,7 @@ tools\build_windows.cmd C:\Qt\6.11.1\msvc2022_64
 
 The build embeds Shader Model 6.0 compute shaders for sensor clipping and reconstruction, camera profiles, spatial filters, film simulation, display, Auto Curves, scopes and export in the executable. The [film build step](cmake/FilmHlsl.cmake) translates the generated Trichromate photo kernel included in the snapshot. It needs the matching film tables and shader types. The app tries hardware adapters in high-performance order and reverts to CPU when Direct3D is unavailable. To build the CPU edition without DXC, set `ORIGIN_D3D12=OFF` before running the build script. That edition goes to `out\Origin 2`. Set it back to `ON` for the GPU build.
 
-Set the `ORIGIN_REQUIRE_*` variables below before running the build script to make the hardware tests fail on CPU fallback. The fit and DNG requirements need hardware double precision. On other adapters, leave those two requirements unset. The renderer keeps using Direct3D for the supported stages. The scope tests compare eight histograms, the waveform and the normal and isolated vectorscope. The DNG tests compare complete files from identical XYZ samples, including odd strip sizes and a forced spill to system memory. The `sensor_direct3d` suite checks signed camera RGB before the profile, Bayer and Linear DNG reconstruction, local and broad clipped highlights, orientation, tiling and the original clipping mask. The `camera_direct3d` suite uses the same camera inputs and error bounds as Metal and checks each extension flag against the CPU. The `film_pipeline` suite compares each installed stock and paper combination to C++. The `full_export` suite covers odd-width packing, spatial and film edits, strip boundaries, CPU retry, conversion-only XYZ, ACEScct and Publish preview versus export. For a standalone comparison after building, use a developer Command Prompt with Qt on PATH, from the project directory. Substitute your chart path. Omit both benchmark variables to run only the generated test cases.
+Set the `ORIGIN_REQUIRE_*` variables below before running the build script to make the hardware tests fail on CPU fallback. The fit and DNG requirements need hardware double precision. On other adapters, leave those two requirements unset. The renderer keeps using Direct3D for the supported stages. The scope tests compare eight histograms, the waveform and the normal and isolated vectorscope. The DNG tests compare complete files from identical XYZ samples, including odd strip sizes and a forced spill to system memory. The `sensor_direct3d` suite checks signed camera RGB before the profile, Bayer and Linear DNG reconstruction, local and broad clipped highlights, orientation, tiling and the original clipping mask. The `camera_direct3d` suite uses the same camera inputs and error bounds as Metal and checks each extension flag against the CPU. The `film_pipeline` suite compares each installed stock and paper combination to C++. The `full_export` suite covers odd-width packing, spatial and film edits, strip boundaries, CPU retry, conversion-only XYZ, both AP1 scene stages in TIFF and Open EXR, and Publish preview versus export. For a standalone comparison after building, use a developer Command Prompt with Qt on PATH, from the project directory. Substitute your chart path. Omit both benchmark variables to run only the generated test cases.
 
 ```bat
 set "ORIGIN_REQUIRE_D3D12=1"
@@ -176,7 +176,7 @@ tools\build_windows.cmd C:\Qt\6.11.1\msvc2022_64 --release
 
 1. Set a new version for each release, including changes limited to film data. Both packages validate [camera and film checksums](cmake/ReleaseData.cmake). List changed film and paper combinations in the release notes because existing edits can render differently. Check for [local library overrides](MANUAL.md#updating-cameras-and-film-simulations) when testing the packaged data.
 2. Collect the three packages and their checksum files in the same folder. From that folder on macOS, run `shasum -a 256 -c Origin-*.sha256`. On Windows use `Get-FileHash` with `-Algorithm SHA256` and compare against the corresponding file. Test a RAW export from each copy away from the source tree. Check installer upgrades and removal on a clean user account.
-3. To provide a single checksum download, combine only this version’s three checksum files from `build/release`. For example, `cat Origin-0.24.0-*.sha256 > Origin-0.24.0-SHA256SUMS.txt`. Check it with `shasum -a 256 -c Origin-0.24.0-SHA256SUMS.txt`.
+3. To provide a single checksum download, combine only this version’s three checksum files from `build/release`. For example, `cat Origin-0.25.0-*.sha256 > Origin-0.25.0-SHA256SUMS.txt`. Check it with `shasum -a 256 -c Origin-0.25.0-SHA256SUMS.txt`.
 4. Review [distribution permissions and notices](#dependencies-and-licenses). For a draft GitHub Release tagged `v<version>`, select only the intended packages, checksums and required source materials. Automatic update feeds are outside this packaging step.
 
 ## Verification
@@ -258,6 +258,8 @@ src="$HOME/Documents/_profile_works/2026.12.17 ND3500 REV 1/src"
 "$app" --lamp D50 --profile-ev 0 --exposure 0 --tiff /tmp/chart-nef.tif "$src/nef/DSC_9435.NEF"
 "$app" --crop camera --recovery Guided --tiff /tmp/5630.tif "$HOME/Documents/_buffer/D3500_test/sel/_ldng/DSC_5630.dng"
 "$app" --wb source --lamp Honeycomb-4690 --acescct --export /tmp/chart-aces.tif "$src/dng/DSC_9435.dng"
+"$app" --wb source --lamp Honeycomb-4690 --export /tmp/chart.exr "$src/dng/DSC_9435.dng"
+"$app" --with-corrections --exposure 1 --fit 2560 --export /tmp/graded.exr "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart-8.tif --bits 8 --zip "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart.jpg --quality 95 --subsampling 444 --progressive "$src/dng/DSC_9435.dng"
 "$app" --export /tmp/chart.jxl --distance 1 --effort 7 "$src/dng/DSC_9435.dng"
@@ -268,19 +270,21 @@ src="$HOME/Documents/_profile_works/2026.12.17 ND3500 REV 1/src"
 "$app" --snapshot /tmp/origin-window.png
 ```
 
-CLI export requires a new output path. Use `--no-zip` for uncompressed TIFF, omit `--distance` for lossless JPEG XL, and add `--cpu-export` for the CPU renderer. WB defaults to `--wb shot` even with `--lamp`. Use `--wb source` to follow the selected light. Use `--crop camera|full|3:2|4:3` and `--recovery Off|Conservative|Guided`. The optional [Python verification](tests/verify_tiff.py) runs with the existing SSF Works environment. The native solver is built into Origin. Use `--lamp P4570` for a 4570 K Planckian light, or `--lamp Custom` for an SPD included in the installed camera measurement.
+CLI export requires a new output path. Use `--acescct` with TIFF or a `.exr` output path for conversion-only AP1. Add `--with-corrections` to include scene settings such as `--exposure`. Profile EV applies in either mode. Open EXR always uses ZIP and 32-bit float. Use `--no-zip` for uncompressed TIFF, omit `--distance` for lossless JPEG XL, and add `--cpu-export` for the CPU renderer. WB defaults to `--wb shot` even with `--lamp`. Use `--wb source` to follow the selected light. Use `--crop camera|full|3:2|4:3` and `--recovery Off|Conservative|Guided`. The optional [Python verification](tests/verify_tiff.py) runs with the existing SSF Works environment. The native solver is built into Origin. Use `--lamp P4570` for a 4570 K Planckian light, or `--lamp Custom` for an SPD included in the installed camera measurement.
 
 ```sh
 ../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart.tif
 ../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart-p3.tif --p3
 ../ssf_works_v2/venv/bin/python tests/verify_tiff.py /tmp/chart-aces.tif --acescct
+# Optional independent decoder check in a Python environment with OpenEXR 3.3+, NumPy and tifffile
+python3 tests/verify_scene.py /tmp/chart.exr /tmp/chart-aces.tif --chart
 ```
 
 For DSC_9435, compare each output with the independent decoder, SSF Works and Trichromate calculations at 864 sampled sites. The reference tolerance is one 16-bit code value. [reference.py](tests/reference.py) regenerates the committed CSV fixtures and calibration record from the adjacent projects and the original captures. It checks the measured Honeycomb spectrum and uses an independent SciPy cubic spline. [phs_reference.py](tests/phs_reference.py) regenerates separate probes for the 56 camera-specific profiles at the 56 standard lights and 4570 K. These checks establish numerical parity. Physical color accuracy depends on the capture light, chart and calibration.
 
 ## Scope of this build
 
-The CPU baseline uses bilinear demosaicing. See [input requirements](MANUAL.md#camera-matching-and-file-formats) for sensor layouts and DNG limitations. Absolute exposure calibration is specific to the [D3500 reference captures](MANUAL.md#d3500-processing-and-calibration). The built-in gallery is a 1440-pixel interaction demo. Mixed scene illuminants, floating-point linear AP1 export and reading AP1 / ACEScct TIFFs as scene input remain outside this build.
+The CPU baseline uses bilinear demosaicing. See [input requirements](MANUAL.md#camera-matching-and-file-formats) for sensor layouts and DNG limitations. Absolute exposure calibration is specific to the [D3500 reference captures](MANUAL.md#d3500-processing-and-calibration). The built-in gallery is a 1440-pixel interaction demo. Mixed scene illuminants and reading scene TIFFs or EXRs as input remain outside this build.
 
 ## Dependencies and licenses
 

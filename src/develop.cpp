@@ -1145,7 +1145,11 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
     if(!preview && (QFileInfo(dest)==QFileInfo(path) || QFileInfo(dest).isSymLink()))
         fail("Choose a different path to protect the source.");
     const bool xyz=options.format==FileFormat::Dng;
-    const bool aces=options.acesCct();
+    const bool sceneOutput=options.scene(),exr=options.format==FileFormat::Exr;
+    // Keep the selected camera transform, recovery and framing. Only the
+    // downstream grade is neutralized, identically on CPU, Metal and D3D.
+    const bool conversionOnly=sceneOutput && !options.withCorrections;
+    const Edit &gradeEdit=conversionOnly?catalog.defaults:edit;
     const bool recipe=options.format==FileFormat::Recipe;
     if(xyz && QFileInfo::exists(dest))fail("Choose a new DNG filename to protect existing RAW files.");
     if(!preview && !recipe && !xyz)checkExportRecord(dest);
@@ -1166,8 +1170,8 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
     }
     report["source"]=QFileInfo(path).fileName();
     report["framing"]=int(framing);
-    const bool pq=target==hdr::Target && !xyz && !aces;
-    report["target"]=xyz?"XYZ D50":aces?"ACES AP1 / ACEScct":pq?"Rec.2100 PQ":target?"Display P3":"sRGB";
+    const bool pq=target==hdr::Target && !xyz && !sceneOutput;
+    report["target"]=xyz?"XYZ D50":exr?"ACES AP1 / Linear":sceneOutput?"ACES AP1 / ACEScct":pq?"Rec.2100 PQ":target?"Display P3":"sRGB";
     if(pq) {
         report["primaries"]="BT.2020";
         report["gamut"]="P3-D65";
@@ -1176,13 +1180,13 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
         report["referenceWhiteNits"]=hdr::white();
     }
     const CameraTransform convert(*this,edit,catalog,xyz);
-    Output output(edit,catalog,target);
+    Output output(gradeEdit,catalog,target);
     bool gpu=options.gpu && (preview || !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU"));
 #if !defined(Q_OS_MACOS) && !defined(ORIGIN_D3D12)
     gpu=false;
 #endif
     bool gpuAnalysis=false;
-    if(!xyz && !aces && edit.autoCurve!=AutoCurve::Off) {
+    if(!xyz && !sceneOutput && edit.autoCurve!=AutoCurve::Off) {
         output.levels=autoLevels(edit,catalog,target,gpu && !recipe?&gpuAnalysis:nullptr);
         report["autoLevels"]=output.levels.json();
     }
@@ -1203,18 +1207,19 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
 #endif
     PublishSource forFile;
     PublishSource *publish=preview;
-    if(options.longEdge && !xyz && !aces) {
+    if(options.longEdge && !xyz && !sceneOutput) {
         report["longEdge"]=options.longEdge;
         bool enabled=forFile.params(stored).amount>0;
         report["publishApplied"]=enabled;
         if(!preview && enabled)publish=&forFile;
     }
     if(publish)publish->allocate(destSize,target,gpu);
-    QByteArray pixels(xyz || preview?0:n*3*options.channelBytes(),Qt::Uninitialized);
+    if(exr)linear.resize(n);
+    QByteArray pixels(xyz || exr || preview?0:n*3*options.channelBytes(),Qt::Uninitialized);
     const int length=std::max(w,h);
     std::optional<FilmPass> film;
-    if(!xyz && edit.film.enabled)film.emplace(FilmKey(edit));
-    const SceneGrade grade(edit,catalog);
+    if(!xyz && gradeEdit.film.enabled)film.emplace(FilmKey(gradeEdit));
+    const SceneGrade grade(gradeEdit,catalog);
     const bool spatial=!xyz && grade.spatial();
     const int stride=spatial?grade.equalizer.alignment(length):1;
     const int pad=spatial?std::max(grade.localTone.padding(length),3*(stride-1)):0;
@@ -1292,13 +1297,13 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
             if(useGpu && film && (!(strip.metalFilm || strip.direct3dFilm) ||
                     (spatial && !(strip.metalSpatial || strip.direct3dSpatial))))return false;
             auto *dst=publish?reinterpret_cast<uchar *>(publish->signal.data()+qsizetype(destTop)*dw):
-                xyz?reinterpret_cast<uchar *>(linear.data()+qsizetype(destTop)*dw):
+                (xyz || exr)?reinterpret_cast<uchar *>(linear.data()+qsizetype(destTop)*dw):
                 reinterpret_cast<uchar *>(pixels.data())+qsizetype(destTop)*dw*3*options.channelBytes();
 #ifdef Q_OS_MACOS
             if(useGpu) {
                 auto gains=xyz?nullptr:output.spatialGains(strip);
                 if(!xyz && output.spatial() && !gains)return false;
-                PreviewPass pass{strip.clean,{},gains,w,part,edit,output.tone,output.postCat,
+                PreviewPass pass{strip.clean,{},gains,w,part,gradeEdit,output.tone,output.postCat,
                                  output.levels,target,0,0,nullptr};
                 if(!exportMetal(strip.metal,pass,options,dst,outOfRange,fit?&*fit:nullptr,band,publish!=nullptr))return false;
                 continue;
@@ -1307,7 +1312,7 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
             if(useGpu) {
                 auto gains=xyz?nullptr:output.directGains(strip);
                 if(!xyz && output.spatial() && !gains)return false;
-                PreviewPass pass{strip.clean,{},{},w,part,edit,output.tone,output.postCat,
+                PreviewPass pass{strip.clean,{},{},w,part,gradeEdit,output.tone,output.postCat,
                                  output.levels,target,0,0,nullptr};
                 pass.directGains=gains;
                 if(!exportDirect(strip.direct,pass,options,dst,outOfRange,fit?&*fit:nullptr,band,publish!=nullptr))return false;
@@ -1329,7 +1334,7 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
                         light.resize(w);
                         for(int x=0;x<w;++x) {
                             const Vec v=scene(x,y);
-                            light[x]=ScenePixel(aces?v:linearLight(output.display(v),target));
+                            light[x]=ScenePixel(sceneOutput?v:linearLight(output.display(v),target));
                         }
                         input=light.data();
                     }
@@ -1350,7 +1355,11 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
                 int outside=0;
                 for(int x=0;x<dw;++x) {
                     Vec rgb=fit?reduced[x].rgb():scene(x,y);
-                    if(aces) {
+                    if(exr) {
+                        linear[(destTop+y)*dw+x]=ScenePixel(rgb);
+                        continue;
+                    }
+                    if(sceneOutput) {
                         rgb={acesCctEncode(rgb.x),acesCctEncode(rgb.y),acesCctEncode(rgb.z)};
                         if(rgb.x<0 || rgb.y<0 || rgb.z<0 || rgb.x>1 || rgb.y>1 || rgb.z>1)++outside;
                     } else if(fit)rgb=displaySignal(rgb,target,!publish);
@@ -1401,11 +1410,13 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
     report["bits"]=bits;
     report["outputFormat"]=options.suffix().mid(1);
     report["rangeExtensionFraction"]=extended/h;
-    if(aces) {
+    if(sceneOutput) {
         report["primaries"]="AP1";
-        report["transfer"]="ACEScct";
+        report["transfer"]=exr?"Linear":"ACEScct";
         report["sceneReferred"]=true;
-        report["outOfRangePixels"]=outOfRange;
+        report["conversionOnly"]=conversionOnly;
+        if(exr)report["compression"]="ZIP";
+        else report["outOfRangePixels"]=outOfRange;
     }
     if(xyz) {
         report["conversionOnly"]=true;
@@ -1413,7 +1424,8 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
         encodeDng(dest,destSize,linear,report,packed);
     } else {
         report["settings"]=stored.json();
-        encodeRGB(dest,options,destSize,target,pixels,report);
+        if(exr)encodeExr(dest,destSize,linear);
+        else encodeRGB(dest,options,destSize,target,pixels,report);
         writeExportRecord(dest,report);
     }
     return report;

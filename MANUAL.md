@@ -232,7 +232,7 @@ The viewer opens at **100%**, with one output pixel per physical screen pixel. P
 
 The **Web sharpening** switch preserves all five values when off. The switch and sliders follow each photo through undo, sidecars and Copy/Paste Edits. The long edge is a shared export setting. Export opens with the size selected in Publish. A successful image export remembers the chosen size.
 
-**Fit image** applies sharpening to display exports, including batches and HDR. **Original size**, **Linear DNG** and **AP1 / ACEScct TIFF** skip sharpening. The preview precedes file quantization and compression. Codec artifacts can change the saved result.
+**Fit image** applies sharpening to display exports, including batches and HDR. **Original size**, **Linear DNG**, **TIFF (scene)** and **Open EXR** skip sharpening. The preview precedes file quantization and compression. Codec artifacts can change the saved result.
 
 See [the Photoshop action inventory and Origin approximations](research/publish/README.md) for the filter details.
 
@@ -244,25 +244,34 @@ Origin captures each photo’s edits and crop and assigns filenames in filmstrip
 
 **Fit image** defaults to **Original size**. Choose **1920**, **2560** or **3840 px** to cap the long edge. Origin uses each photo’s crop and orientation, rounds the short edge to the nearest pixel and leaves smaller photos alone. For example, 6000 × 4000 becomes 2560 × 1707 and a portrait crop of 3000 × 4000 becomes 1920 × 2560. The setting applies to all image formats and is remembered after a successful export. Recipe JSON has no size option.
 
-Origin exports up to four photos at a time on Metal. Windows uses up to two export workers that share one Direct3D queue. JPEG XL, AVIF and CPU exports use up to two workers because they also process each image on multiple threads. Files can finish in any order. The progress dialog counts completed jobs. If a photo fails, the rest continue and Origin lists the failures together at the end.
+Origin exports up to four photos at a time on Metal. Windows uses up to two export workers that share one Direct3D queue. JPEG XL, AVIF, Open EXR and CPU exports use up to two workers to limit CPU and memory use. Files can finish in any order. The progress dialog counts completed jobs. If a photo fails, the rest continue and Origin lists the failures together at the end.
 
 After a successful save, the top bar shows **Exported** for about 3.6 seconds. The viewer stays in place. A zoomed view, clipping overlay, grid or held Compare button never changes the exported extent or settings.
 
 | Format | Choices |
 | --- | --- |
-| TIFF | sRGB and Display P3 support 8 or 16 bits. AP1 / ACEScct uses 16 bits. All three support ZIP or uncompressed output. Defaults to 16-bit with ZIP. |
-| JPEG | Quality 1–100, 4:4:4, 4:2:2 or 4:2:0 subsampling and a Progressive checkbox. Defaults to quality 95, 4:4:4 and baseline encoding. |
-| JPEG XL | 10, 12 or 16 bits. HDR defaults to 12 bits and SDR to 16 bits. Lossless by default at effort 7. Lossy distance ranges from 0.1 to 10. Smaller distances favor fidelity. Higher effort (1–9) spends more time encoding. |
-| AVIF | 10 bits. Quality 1–100, speed 0–10 and 4:4:4 or 4:2:0. Defaults to quality 92, speed 7 and 4:4:4. |
+| JPEG (display) | Quality 1–100, 4:4:4, 4:2:2 or 4:2:0 subsampling and a Progressive checkbox. Defaults to quality 95, 4:4:4 and baseline encoding. |
+| JPEG XL (display) | 10, 12 or 16 bits. HDR defaults to 12 bits and SDR to 16 bits. Lossless by default at effort 7. Lossy distance ranges from 0.1 to 10. Smaller distances favor fidelity. Higher effort (1–9) spends more time encoding. |
+| AVIF (display) | 10 bits. Quality 1–100, speed 0–10 and 4:4:4 or 4:2:0. Defaults to quality 92, speed 7 and 4:4:4. |
+| TIFF (display) | sRGB or Display P3, 8 or 16 bits, ZIP or uncompressed. Defaults to 16-bit with ZIP. |
+| PNG (display) | 8 bits per channel. |
+| TIFF (scene) | ACES AP1 / ACEScct, 16-bit RGB. ZIP by default, with an uncompressed option. |
+| Open EXR | ACES AP1 / Linear (ACEScg), 32-bit floating-point RGB, lossless ZIP. |
 | Linear DNG | 16-bit XYZ D50, upright with the selected crop, a LinearRaw subimage at the chosen size and a separate thumbnail. |
-| PNG | 8 bits per channel. |
 | Recipe JSON | Source identity, settings, framing and profile details. |
 
-Origin remembers the last successful export folder and format, renderer, TIFF scene export choice, display depth and compression, JPEG quality, subsampling and progressive flag, JPEG XL mode, distance, effort and separate SDR and HDR bit depths, and AVIF quality, speed and sampling across launches. If the folder is unavailable, the source folder is used. Canceling an export keeps the previous file settings.
+Origin remembers the last successful export folder and format, renderer, TIFF display depth and compression, JPEG quality, subsampling and progressive flag, JPEG XL mode, distance, effort and separate SDR and HDR bit depths, and AVIF quality, speed and sampling across launches. If the folder is unavailable, the source folder is used. Canceling an export keeps the previous file settings.
 
-**AP1 / ACEScct** is available under **Export → TIFF → Color space**. It saves the scene in a full-range 16-bit RGB TIFF for Trichromate or a grading application. Choose ACEScct as the input encoding in the receiving application. The toolbar and preview retain their display setting.
+**TIFF (scene)** and **Open EXR** leave the preview’s display space unchanged. Each starts on **Conversion only** when the dialog opens. Select **Processing** for the stage you want.
 
-The exported scene includes camera white balance, recovery, Profile EV, the camera transform and all enabled scene edits, including post-conversion CAT, film and scene curves. It stops before OpenDRT, manual Display curves and Auto Curves. The [ACEScct transfer](https://docs.acescentral.com/encodings/acescct/) preserves small negative values and above-white highlights. Encoded values outside 0–1 are clipped when written. The accompanying JSON counts each affected pixel once in `outOfRangePixels`. TIFF tags describe the encoding, AP1 primaries and ACES white. This scene TIFF has no display ICC profile.
+- **Conversion only** keeps framing, recovery, camera white balance, Profile EV, conversion tint and the camera transform.
+- **With corrections** also includes enabled scene adjustments, film simulation, the manual Scene curve and Post-conversion CAT. This matches the previous AP1 / ACEScct TIFF workflow.
+
+Both stages stop before OpenDRT, Display curves, Auto Curves and Publish sharpening. Fit resizes in linear AP1. The export record includes `conversionOnly` and a copy of the photo’s settings.
+
+For **TIFF (scene)**, set the receiving application’s input encoding to [ACEScct](https://docs.acescentral.com/encodings/acescct/). The file carries AP1 primaries and ACES white, with no display ICC profile. The encoding preserves small negative values and above-white highlights. The 16-bit file clips encoded values outside 0–1. The export record counts affected pixels in `outOfRangePixels`.
+
+For **Open EXR**, choose **ACEScg** in the receiving application. Linear samples retain negative values and highlights above 1. The header carries the AP1 chromaticities and ACES white.
 
 **Out color space** is saved per photo. New photos and older edits without a saved space start in **sRGB**. Choosing **sRGB**, **Display P3** or **HDR PQ** in the toolbar or the single-photo Export dialog updates the preview and the edit immediately, even if you later close the dialog. Undo restores the previous space. Linear DNG always uses XYZ D50. On macOS, Origin converts the display copy to the window's tagged Display P3 space. The operating system handles the monitor profile. The file, scopes, Auto Curves and clipping thresholds all use the selected output space. Compare at 100% in a color-managed viewer for a check without Fit resampling.
 
@@ -270,7 +279,7 @@ For display exports Origin applies the complete grade, OpenDRT, manual Display c
 
 **Linear DNG** writes a single XYZ D50 file after demosaicing, selected recovery, camera WB, Profile EV, conversion tint, NN-B and the JzAzBz LUT. For matrix-only files, the embedded conversion takes the place of the camera profile. Origin opens its exports via the XYZ matrix to avoid applying the SSF twice.
 
-**Direct3D · Auto** is the default renderer on Windows and **Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. The optional [Bicubic Smoother filter](src/fit.cpp) uses a Mitchell–Netravali cubic with B = C = ⅓. Its sampling radius grows with the reduction ratio. Direct3D, Metal and CPU use the same weights across strip boundaries. Origin grades at native resolution, resizes in linear light, applies any enabled Publish sharpening to the fitted display signal and then rounds to the selected file precision. Display images use the finished display colors, scene TIFF uses linear AP1 and Linear DNG uses conversion-only XYZ. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. On Windows with double-precision shaders, Direct3D calculates the XYZ range and packs 16-bit Linear DNG data. The DNG command-line report shows `packing` when this path is active. LibRaw decoding, file compression and disk writes stay on CPU. Check `renderer` in the RGB export record or command-line report.
+**Direct3D · Auto** is the default renderer on Windows and **Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. The optional [Bicubic Smoother filter](src/fit.cpp) uses a Mitchell–Netravali cubic with B = C = ⅓. Its sampling radius grows with the reduction ratio. Direct3D, Metal and CPU use the same weights across strip boundaries. Origin grades at native resolution, resizes in linear light, applies any enabled Publish sharpening to the fitted display signal and then rounds to the selected file precision. Display images use the finished display colors. Both AP1 formats use linear scene samples for Fit, and Linear DNG uses conversion-only XYZ. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. On Windows with double-precision shaders, Direct3D calculates the XYZ range and packs 16-bit Linear DNG data. The DNG command-line report shows `packing` when this path is active. LibRaw decoding, file compression and disk writes stay on CPU. Check `renderer` in the RGB export record or command-line report.
 
 See [file layout, tests and codec setup](research/preview/export.md).
 
@@ -278,7 +287,7 @@ See [file layout, tests and codec setup](research/preview/export.md).
 
 **HDR preview and export are available only on macOS.** An SDR-only build opens a photo saved with HDR PQ in sRGB and uses sRGB for that photo in batch exports. Other edits preserve the original HDR choice in the source sidecar. To replace it, select **sRGB** or **Display P3** explicitly. JPEG XL and AVIF still support SDR when their encoders are installed.
 
-Open a RAW file and select **Out color space → HDR PQ · 1000 nits**. In **Export**, choose **JPEG XL** or **AVIF** and check that **HDR PQ** is selected. In single-photo Export, choosing a display TIFF, JPEG or PNG switches an HDR photo to sRGB. The scene TIFF and Linear DNG keep their own processing paths. The rendered example gallery only supports SDR.
+Open a RAW file and select **Out color space → HDR PQ · 1000 nits**. In **Export**, choose **JPEG XL** or **AVIF** and check that **HDR PQ** is selected. In single-photo Export, choosing a display TIFF, JPEG or PNG switches an HDR photo to sRGB. TIFF (scene), Open EXR and Linear DNG keep their own processing paths. The rendered example gallery only supports SDR.
 
 OpenDRT 1.1.0 Standard renders a 1,000-nit Rec.2100 PQ master with P3-D65 colors in BT.2020. The 203-nit guide marks reference white. OpenDRT determines the actual exposure mapping. An ungraded linear AP1 neutral at 0.18 lands near 14.3 nits and 1.0 near 147.7 nits. Manual Display curves and Auto Curves operate in that order across 0–1,000 nits of PQ. The exporter encodes absolute ST 2084, where 1,000 nits maps to about 0.7518.
 

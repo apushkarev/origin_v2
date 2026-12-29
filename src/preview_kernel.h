@@ -12,7 +12,7 @@ inline double acesCctEncode(double v) {
 #endif
 struct PreviewUniforms {
     int width,height,offset,stride;
-    int sx,sy,target,hasGains,bits,monitor,acesCct;
+    int sx,sy,target,hasGains,bits,monitor,sceneEncoding; // 0 display, 1 ACEScct, 2 linear AP1
     // Each pass supplies its own CAT. The spatial guides precede both.
     float cat[9],toP3[9],to709[9];
     float exposure,pivot,contrast,rgbContrast;
@@ -136,12 +136,17 @@ kernel void exportRGB(constant const PreviewUniforms &p [[buffer(0)]],
     if(tid>=uint(p.width*p.height))return;
     int i=p.offset+(tid/p.width)*p.stride+tid%p.width;
     float3 v=sceneGrade(float3(input[i]),p.hasGains?gains[i]:1.f,p,segments);
-    float3 rgb=p.acesCct?acesCctEncode(v):standard(matrixRGB(p.toP3,v),p.target,p.to709);
+    if(p.sceneEncoding==2) {
+        if(!all(isfinite(v)))atomic_store_explicit(stats,1u,memory_order_relaxed);
+        packExport(v,0,output,tid);
+        return;
+    }
+    float3 rgb=p.sceneEncoding?acesCctEncode(v):standard(matrixRGB(p.toP3,v),p.target,p.to709);
     if(!all(isfinite(v)) || !all(isfinite(rgb))) {
         atomic_store_explicit(stats,1u,memory_order_relaxed);
         return;
     }
-    if(p.acesCct) {
+    if(p.sceneEncoding) {
         if(any(rgb<0.f) || any(rgb>1.f))atomic_fetch_add_explicit(stats+1,1u,memory_order_relaxed);
         rgb=saturate(rgb);
     } else {

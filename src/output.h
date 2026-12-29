@@ -16,7 +16,7 @@ inline constexpr bool hdrOutputEnabled=false;
 void validateDisplayTarget(int target);
 
 struct ScenePixel;
-enum class FileFormat { Tiff, Jpeg, Jxl, Dng, Png, Recipe, Avif };
+enum class FileFormat { Tiff, Jpeg, Jxl, Dng, Png, Recipe, Avif, SceneTiff, Exr };
 
 struct ExportOptions {
     FileFormat format=FileFormat::Tiff;
@@ -25,7 +25,7 @@ struct ExportOptions {
     int longEdge=0; // zero keeps the original dimensions
     QSize fittedSize(QSize source) const;
     int tiffBits=16;
-    bool tiffAces=false;
+    bool withCorrections=false; // scene exports default to camera conversion alone
     bool zip=true;
     int quality=95,subsampling=0; // 444, 422, 420
     bool progressive=false;
@@ -36,9 +36,12 @@ struct ExportOptions {
     double distance=1.;
     static bool hasJxl();
     static bool hasAvif();
-    bool acesCct() const {return format==FileFormat::Tiff && tiffAces;}
+    bool acesCct() const {return format==FileFormat::SceneTiff;}
+    bool scene() const {return acesCct() || format==FileFormat::Exr;}
+    // Shared shader convention: display, AP1/ACEScct, AP1/linear.
+    int sceneEncoding() const {return acesCct()?1:format==FileFormat::Exr?2:0;}
     int bits() const;
-    int channelBytes() const {return bits()>8?2:1;}
+    int channelBytes() const {return bits()==32?4:bits()>8?2:1;}
     QString suffix() const;
     QString filter() const;
     void validate(int target=0) const;
@@ -47,6 +50,7 @@ struct ExportOptions {
 bool exportPathAvailable(const QString &path,const ExportOptions &options);
 QString nextExportPath(const QString &folder,const QString &source,const ExportOptions &options,
                        QSet<QString> *reserved=nullptr);
+void encodeExr(const QString &file,QSize size,std::span<const ScenePixel> linear);
 void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int target,
                const QByteArray &pixels,QJsonObject &record);
 struct PackedDng;

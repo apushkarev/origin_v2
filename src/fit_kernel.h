@@ -27,7 +27,7 @@ inline hdr::RGB displaySignal(hdr::RGB light,int target,bool absolute=true) {
 } // namespace origin
 #else
 // Grade at native resolution, then average light rather than gamma or PQ
-// codes. Scene TIFFs stay in linear AP1 and DNGs bypass the grade entirely.
+// codes. Scene exports stay in linear AP1 and DNGs bypass the grade entirely.
 kernel void fitLight(constant const PreviewUniforms &p [[buffer(0)]],
                      device const packed_float3 *input [[buffer(1)]],
                      device const float *gains [[buffer(2)]],
@@ -38,14 +38,14 @@ kernel void fitLight(constant const PreviewUniforms &p [[buffer(0)]],
     if(tid>=uint(p.width*p.height))return;
     int i=p.offset+(tid/p.width)*p.stride+tid%p.width;
     float3 v=sceneGrade(float3(input[i]),p.hasGains?gains[i]:1.f,p,segments);
-    if(!p.acesCct) {
+    if(!p.sceneEncoding) {
         float3 rgb=standard(matrixRGB(p.toP3,v),p.target,p.to709);
         v=linearLight(finishDisplay(rgb,p,segments),p.target);
     }
     if(!all(isfinite(v)))atomic_store_explicit(stats,1u,memory_order_relaxed);
     light[tid]=packed_float3(v);
 }
-struct FitPass {FitBand area;int sourceWidth,offset,bits,target,aces;};
+struct FitPass {FitBand area;int sourceWidth,offset,bits,target,sceneEncoding;};
 kernel void fitHorizontal(constant const FitPass &p [[buffer(0)]],
                           device const packed_float3 *input [[buffer(1)]],
                           device const FitTaps *taps [[buffer(2)]],
@@ -71,11 +71,11 @@ kernel void fitVertical(constant const FitPass &p [[buffer(0)]],
     int first=tid%p.area.width+(t.first-p.area.sourceTop)*p.area.width;
     float3 v=0;
     for(int i=0;i<t.count;i++)v+=weights[t.offset+i]*float3(input[first+i*p.area.width]);
-    if(p.area.xyz) {
+    if(p.area.xyz || p.sceneEncoding==2) {
         reinterpret_cast<device packed_float3 *>(output)[tid]=packed_float3(v);
         return;
     }
-    if(p.aces) {
+    if(p.sceneEncoding) {
         v=acesCctEncode(v);
         if(any(v<0.f) || any(v>1.f))atomic_fetch_add_explicit(stats+1,1u,memory_order_relaxed);
         v=saturate(v);

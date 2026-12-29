@@ -18,6 +18,7 @@
 #include <jxl/thread_parallel_runner_cxx.h>
 #endif
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <thread>
@@ -46,11 +47,14 @@ QSize ExportOptions::fittedSize(QSize source) const {
 int ExportOptions::bits() const {
     if(format==FileFormat::Avif)return 10;
     if(format==FileFormat::Jxl)return jxlBits;
-    if(format==FileFormat::Tiff)return acesCct()?16:tiffBits;
+    if(format==FileFormat::Exr)return 32;
+    if(format==FileFormat::Tiff)return tiffBits;
     return format==FileFormat::Jpeg || format==FileFormat::Png?8:16;
 }
 QString ExportOptions::suffix() const {
     switch(format) {
+    case FileFormat::Exr:return ".exr";
+    case FileFormat::SceneTiff:
     case FileFormat::Tiff:return ".tif";
     case FileFormat::Jpeg:return ".jpg";
     case FileFormat::Jxl:return ".jxl";
@@ -63,6 +67,8 @@ QString ExportOptions::suffix() const {
 }
 QString ExportOptions::filter() const {
     switch(format) {
+    case FileFormat::Exr:return "Open EXR (*.exr)";
+    case FileFormat::SceneTiff:
     case FileFormat::Tiff:return "TIFF (*.tif *.tiff)";
     case FileFormat::Jpeg:return "JPEG (*.jpg *.jpeg)";
     case FileFormat::Jxl:return "JPEG XL (*.jxl)";
@@ -83,7 +89,7 @@ void ExportOptions::validate(int target) const {
         fail("Choose Original, 1920, 2560 or 3840 px for the long edge.");
     validateDisplayTarget(target);
     if(target==hdr::Target && format!=FileFormat::Jxl && format!=FileFormat::Avif &&
-       format!=FileFormat::Dng && format!=FileFormat::Recipe && !acesCct())
+       format!=FileFormat::Dng && format!=FileFormat::Recipe && !scene())
         fail("Use JPEG XL or AVIF for HDR PQ output.");
     if(format==FileFormat::Avif) {
         if(!hasAvif())fail("AVIF encoder is unavailable.");
@@ -318,6 +324,81 @@ void tiff(QSaveFile &out,QSize size,const QByteArray &pixels,const QByteArray &i
 }
 } // namespace
 
+// Single-part OpenEXR scanlines. ZIP stores 16 rows at a time. Keep the
+// camera's signed float samples, including negatives and scene highlights.
+void encodeExr(const QString &file,QSize size,std::span<const ScenePixel> linear) {
+    const int w=size.width(),h=size.height();
+    if(size.isEmpty() || linear.size()!=size_t(w)*h || w>INT32_MAX/(16*12))
+        fail("Invalid Open EXR image dimensions.");
+    QSaveFile out(file);
+    if(!out.open(QIODevice::WriteOnly))fail(out.errorString());
+    auto floats=[](std::initializer_list<float> values) {
+        QByteArray data;
+        for(float v:values)data+=words<quint32>({std::bit_cast<quint32>(v)});
+        return data;
+    };
+    QByteArray header=words<quint32>({20000630,2});
+    auto attribute=[&](const char *key,const char *type,const QByteArray &value) {
+        header.append(key).append('\0').append(type).append('\0');
+        header+=words<quint32>({quint32(value.size())});
+        header+=value;
+    };
+    QByteArray channels;
+    for(char c:QByteArray("BGR")) {
+        channels.append(c).append('\0');
+        channels+=words<quint32>({2,0,1,1}); // FLOAT, reserved, full sampling
+    }
+    attribute("channels","chlist",channels.append('\0'));
+    attribute("compression","compression",QByteArray(1,3));
+    auto bounds=words<quint32>({0,0,quint32(w-1),quint32(h-1)});
+    attribute("dataWindow","box2i",bounds);
+    attribute("displayWindow","box2i",bounds);
+    attribute("lineOrder","lineOrder",QByteArray(1,0));
+    attribute("pixelAspectRatio","float",floats({1}));
+    attribute("screenWindowCenter","v2f",floats({0,0}));
+    attribute("screenWindowWidth","float",floats({1}));
+    attribute("chromaticities","chromaticities",floats({.713f,.293f,.165f,.830f,.128f,.044f,.32168f,.33767f}));
+    attribute("colorSpace","string","ACEScg");
+    write(out,header.append('\0'));
+    QByteArray offsets(((qint64(h)+15)/16)*8,0);
+    write(out,offsets);
+    QByteArray raw,predicted,zipped;
+    for(int y=0;y<h;) {
+        const int rows=std::min(h-y,16),bytes=rows*w*12;
+        raw.resize(bytes);
+        auto *p=raw.data();
+        for(int j=0;j<rows;++j) {
+            const auto *row=linear.data()+size_t(y+j)*w;
+            for(auto channel:{&ScenePixel::b,&ScenePixel::g,&ScenePixel::r})
+                for(int i=0;i<w;++i,p+=4)
+                    qToLittleEndian<quint32>(std::bit_cast<quint32>(row[i].*channel),p);
+        }
+        // EXR ZIP shuffles even bytes before odd bytes, then differences
+        // successive bytes with a bias of 128 before zlib compression.
+        predicted.resize(bytes);
+        auto *data=reinterpret_cast<Bytef *>(predicted.data());
+        const auto *src=raw.constData();
+        for(int i=0;i<bytes/2;++i) {
+            data[i]=Bytef(src[2*i]);
+            data[bytes/2+i]=Bytef(src[2*i+1]);
+        }
+        for(int i=bytes-1;i>0;--i)data[i]=Bytef(data[i]-data[i-1]+128);
+        uLongf n=compressBound(bytes);
+        zipped.resize(n);
+        if(compress2(reinterpret_cast<Bytef *>(zipped.data()),&n,data,bytes,Z_DEFAULT_COMPRESSION)!=Z_OK)
+            fail("Open EXR ZIP compression failed.");
+        // Store the original block verbatim when ZIP cannot make it smaller.
+        const QByteArrayView payload=n<uLong(bytes)?QByteArrayView(zipped).first(n):QByteArrayView(raw);
+        qToLittleEndian<quint64>(out.pos(),offsets.data()+8*(y/16));
+        write(out,words<quint32>({quint32(y),quint32(payload.size())}));
+        write(out,payload);
+        y+=rows;
+    }
+    if(!out.seek(header.size()))fail(out.errorString());
+    write(out,offsets);
+    if(!out.commit())fail(out.errorString());
+}
+
 void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int target,
                const QByteArray &pixels,QJsonObject &record) {
     options.validate(target);
@@ -329,6 +410,7 @@ void encodeRGB(const QString &file,const ExportOptions &options,QSize size,int t
     if(!options.acesCct() && !pq && icc.isEmpty())fail("Missing RGB profile.");
     if(pixels.size()!=qsizetype(size.width())*size.height()*3*options.channelBytes())fail("Incomplete RGB image.");
     switch(options.format) {
+    case FileFormat::SceneTiff:
     case FileFormat::Tiff:
         record["compression"]=options.zip?"ZIP":"None";
         tiff(out,size,pixels,icc,options);break;

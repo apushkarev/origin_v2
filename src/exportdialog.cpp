@@ -19,7 +19,7 @@ ExportOptions ExportDialog::lastUsed(int target) {
     QSettings s;
     s.beginGroup("export");
     const auto suffix=s.value("format").toString();
-    for(auto f:{FileFormat::Tiff,FileFormat::Jpeg,FileFormat::Jxl,FileFormat::Avif,FileFormat::Dng,FileFormat::Png,FileFormat::Recipe}) {
+    for(auto f:{FileFormat::Tiff,FileFormat::Jpeg,FileFormat::Jxl,FileFormat::Avif,FileFormat::Dng,FileFormat::Png,FileFormat::Recipe,FileFormat::Exr}) {
         if(ExportOptions{.format=f}.suffix()==suffix && (f!=FileFormat::Jxl || ExportOptions::hasJxl()) &&
            (f!=FileFormat::Avif || ExportOptions::hasAvif()))
             o.format=f;
@@ -33,7 +33,9 @@ ExportOptions ExportDialog::lastUsed(int target) {
     const int edge=s.value("longEdge").toInt();
     if(edge==1920 || edge==2560 || edge==3840)o.longEdge=edge;
     if(s.value("tiff/bits").toInt()==8)o.tiffBits=8;
-    o.tiffAces=s.value("tiff/acescct",false).toBool();
+    // The old AP1 option used the same TIFF suffix as display exports.
+    if(suffix=="scene-tiff" || (suffix==".tif" && s.value("tiff/acescct").toBool()))
+        o.format=FileFormat::SceneTiff;
     o.zip=s.value("tiff/zip",o.zip).toBool();
     o.quality=number("jpeg/quality",o.quality,1,100);
     const auto index=samplingNames.indexOf(s.value("jpeg/sampling").toString());
@@ -58,11 +60,11 @@ void ExportDialog::remember(const ExportOptions &o,const QString &folder,int tar
     QSettings s;
     s.setValue("exportFolder",QDir(folder).absolutePath());
     s.beginGroup("export");
-    s.setValue("format",o.suffix());
+    s.setValue("format",o.acesCct()?QStringLiteral("scene-tiff"):o.suffix());
     s.setValue("metal",o.gpu);
     if(o.format!=FileFormat::Recipe)s.setValue("longEdge",o.longEdge);
     s.setValue("tiff/bits",o.tiffBits);
-    s.setValue("tiff/acescct",o.tiffAces);
+    s.remove("tiff/acescct");
     s.setValue("tiff/zip",o.zip);
     s.setValue("jpeg/quality",o.quality);
     s.setValue("jpeg/sampling",samplingNames.at(o.subsampling));
@@ -115,12 +117,12 @@ QSlider *ExportDialog::slider(QString name,int low,int high,int value,int scale)
 }
 
 ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const ExportOptions &o,bool mixedSpaces)
-    :QDialog(parent),displaySpace(space),tiffAces(o.tiffAces) {
+    :QDialog(parent),displaySpace(space) {
     if(!hdrOutputEnabled && space==hdr::Target)space=displaySpace=0;
     setObjectName("exportDialog");
     setAttribute(Qt::WA_DeleteOnClose);
     setWindowTitle("Export");
-    setFixedWidth(438);
+    setFixedWidth(472);
     auto *v=column(this,11);
     v->setContentsMargins(20,18,20,20);
     auto *header=row(nullptr,0,10);
@@ -139,34 +141,46 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     format=combo("exportType",{});
     auto add=[&](QString label,FileFormat type){format->addItem(label,int(type));};
     if(raw) {
-        add("TIFF",FileFormat::Tiff);add("JPEG",FileFormat::Jpeg);
-        if(ExportOptions::hasJxl())add("JPEG XL",FileFormat::Jxl);
-        if(ExportOptions::hasAvif())add("AVIF",FileFormat::Avif);
+        add("JPEG (display)",FileFormat::Jpeg);
+        if(ExportOptions::hasJxl())add("JPEG XL (display)",FileFormat::Jxl);
+        if(ExportOptions::hasAvif())add("AVIF (display)",FileFormat::Avif);
+        add("TIFF (display)",FileFormat::Tiff);
+    }
+    add("PNG (display)",FileFormat::Png);
+    if(raw) {
+        add("TIFF (scene)",FileFormat::SceneTiff);
+        add("Open EXR",FileFormat::Exr);
         add("Linear DNG",FileFormat::Dng);
     }
-    add("PNG",FileFormat::Png);add("Recipe JSON",FileFormat::Recipe);
+    add("Recipe JSON",FileFormat::Recipe);
     auto initial=o.format;
-    if(raw && space==hdr::Target && initial!=FileFormat::Jxl && initial!=FileFormat::Avif)
+    if(raw && space==hdr::Target && (initial==FileFormat::Tiff || initial==FileFormat::Jpeg || initial==FileFormat::Png))
         initial=ExportOptions::hasJxl()?FileFormat::Jxl:FileFormat::Avif;
     format->setCurrentIndex(std::max(0,format->findData(int(initial))));
     line("Format",format);
-    QStringList spaces{"sRGB","Display P3","AP1 / ACEScct"};
+    QStringList spaces{"sRGB","Display P3"};
     if(hdrOutputEnabled)spaces.append("HDR PQ");
-    color=new Segments("exportColor",spaces,space==hdr::Target?3:space);
-    if(hdrOutputEnabled)color->option(3)->setToolTip("Rec.2100 PQ · P3-D65 limited · 1,000 nits · 203-nit white guide");
-    color->option(2)->setToolTip("16-bit scene TIFF including film and scene edits, before OpenDRT and display curves.");
+    color=new Segments("exportColor",spaces,space);
+    if(hdrOutputEnabled)color->option(hdr::Target)->setToolTip("Rec.2100 PQ · P3-D65 limited · 1,000 nits · 203-nit white guide");
     perPhoto=new QCheckBox("Use each photo’s saved color space");
     perPhoto->setObjectName("exportPerPhoto");
     perPhoto->setChecked(mixedSpaces);
     v->addWidget(perPhoto);
     auto *colorLine=line(count>1?"Batch space":"Color space",color);
     auto *xyzLine=line("Color space",new QLabel("XYZ D50  ·  16-bit linear"));
+    auto *sceneSpace=line("Color space",new QLabel("ACES AP1 / ACEScct"));
+    auto *exrSpace=line("Color space",new QLabel("ACES AP1 / Linear"));
+    const QStringList processing{"Conversion only","With corrections"};
+    sceneTiffMode=new Segments("exportSceneTiff",processing,o.acesCct() && o.withCorrections);
+    exrMode=new Segments("exportExr",processing,o.format==FileFormat::Exr && o.withCorrections);
+    auto *tiffProcessing=line("Processing",sceneTiffMode);
+    auto *exrProcessing=line("Processing",exrMode);
     fit=combo("exportFit",{});
     fit->addItem("Original size",0);
     for(int edge:ExportOptions::fitEdges)
         fit->addItem(QString("%1 px · long edge").arg(edge),edge);
     fit->setCurrentIndex(std::max(0,fit->findData(o.longEdge)));
-    fit->setToolTip("Fit applies Publish sharpening to display output. Original size, scene TIFF and DNG skip sharpening.");
+    fit->setToolTip("Fit applies Publish sharpening to display output. Original size, scene formats and DNG skip sharpening.");
     connect(fit,&QComboBox::currentIndexChanged,this,[this]{emit fitChanged(fit->currentData().toInt());});
     auto *fitLine=line("Fit image",fit);
     depth=new Segments("exportBits",{"8-bit","16-bit"},o.tiffBits==16);
@@ -175,7 +189,9 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
     auto *fixedDepth=new QLabel("16-bit");
     fixedDepth->setFixedHeight(depth->height());
     auto *acesDepth=line("Bit depth",fixedDepth);
+    auto *exrDepth=line("Bit depth",new QLabel("32-bit float"));
     auto *zipLine=line("Compression",compression);
+    auto *exrZip=line("Compression",new QLabel("ZIP"));
     quality=slider("Quality",1,100,o.quality);
     sampling=new Segments("exportSubsampling",{"4:4:4","4:2:2","4:2:0"},o.subsampling);
     auto *samplingLine=line("Subsampling",sampling);
@@ -222,18 +238,18 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         const auto f=FileFormat(format->currentData().toInt());
         const bool jpeg=f==FileFormat::Jpeg,jxl=f==FileFormat::Jxl;
         const bool tiff=f==FileFormat::Tiff,avif=f==FileFormat::Avif;
-        if(displaySpace==hdr::Target && (jpeg || f==FileFormat::Png || (tiff && !tiffAces))) {
+        const bool sceneTiff=f==FileFormat::SceneTiff,exr=f==FileFormat::Exr;
+        if(displaySpace==hdr::Target && (jpeg || f==FileFormat::Png || tiff)) {
             selectSpace(0);
         }
-        if(hdrOutputEnabled)color->option(3)->setVisible(jxl || avif);
+        if(hdrOutputEnabled)color->option(hdr::Target)->setVisible(jxl || avif);
         jxlDepthLine->setVisible(jxl);
         avifDepth->setVisible(avif);
         avifQuality->parentWidget()->parentWidget()->setVisible(avif);
         avifSpeed->parentWidget()->parentWidget()->setVisible(avif);
         avifSampleLine->setVisible(avif);
-        color->option(2)->setVisible(tiff);
-        color->select(tiff && tiffAces?2:displaySpace==hdr::Target?3:displaySpace);
-        const bool display=f!=FileFormat::Dng && f!=FileFormat::Recipe;
+        color->select(displaySpace);
+        const bool display=jpeg || jxl || avif || tiff || f==FileFormat::Png;
         const bool compatible=space!=hdr::Target || jxl || avif;
         const bool offerPerPhoto=mixedSpaces && display && compatible;
         usePhotoSpaces=offerPerPhoto && perPhoto->isChecked();
@@ -241,10 +257,15 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         colorLine->setVisible(display && !usePhotoSpaces);
         xyzLine->setVisible(f==FileFormat::Dng);
         fitLine->setVisible(f!=FileFormat::Recipe);
-        const bool scene=tiff && tiffAces && !usePhotoSpaces;
-        depthLine->setVisible(tiff && !scene);
-        acesDepth->setVisible(scene);
-        zipLine->setVisible(tiff);
+        sceneSpace->setVisible(sceneTiff);
+        exrSpace->setVisible(exr);
+        tiffProcessing->setVisible(sceneTiff);
+        exrProcessing->setVisible(exr);
+        depthLine->setVisible(tiff);
+        acesDepth->setVisible(sceneTiff);
+        exrDepth->setVisible(exr);
+        zipLine->setVisible(tiff || sceneTiff);
+        exrZip->setVisible(exr);
         quality->parentWidget()->parentWidget()->setVisible(jpeg);
         samplingLine->setVisible(jpeg);progressiveLine->setVisible(jpeg);
         modeLine->setVisible(jxl);
@@ -258,9 +279,8 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
         layout()->activate();
         setFixedHeight(layout()->sizeHint().height());
     };
-    connect(color,&Segments::selected,this,[this,updateForm,selectSpace](int index){
-        if(FileFormat(format->currentData().toInt())==FileFormat::Tiff)tiffAces=index==2;
-        if(index!=2)selectSpace(index==3?hdr::Target:index);
+    connect(color,&Segments::selected,this,[updateForm,selectSpace](int index){
+        selectSpace(index);
         updateForm();
     });
     connect(perPhoto,&QCheckBox::toggled,this,updateForm);
@@ -272,14 +292,15 @@ ExportDialog::ExportDialog(QWidget *parent,int count,bool raw,int space,const Ex
 std::optional<int> ExportDialog::exportSpace() const {
     const auto type=FileFormat(format->currentData().toInt());
     if(usePhotoSpaces || type==FileFormat::Recipe || type==FileFormat::Dng ||
-       (type==FileFormat::Tiff && tiffAces))return std::nullopt;
+       type==FileFormat::SceneTiff || type==FileFormat::Exr)return std::nullopt;
     return displaySpace;
 }
 
 ExportOptions ExportDialog::options() const {
     ExportOptions o;
     o.format=FileFormat(format->currentData().toInt());
-    o.tiffAces=tiffAces && !(o.format==FileFormat::Tiff && usePhotoSpaces);
+    o.withCorrections=(o.acesCct() && sceneTiffMode->index()==1) ||
+                      (o.format==FileFormat::Exr && exrMode->index()==1);
     o.gpu=processor->index()==0;
     o.longEdge=fit->currentData().toInt();
     o.tiffBits=depth->index()==1?16:8;o.zip=compression->index()==1;

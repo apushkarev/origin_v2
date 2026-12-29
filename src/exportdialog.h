@@ -22,9 +22,9 @@ signals:
 private:
     int displaySpace;
     int pendingDepth[2]; // SDR and PQ segment indices during this dialog
-    bool tiffAces,usePhotoSpaces=false;
+    bool usePhotoSpaces=false;
     QComboBox *format,*fit;
-    Segments *color,*depth,*compression,*sampling,*mode,*processor,*jxlDepth,*avifSampling;
+    Segments *color,*sceneTiffMode,*exrMode,*depth,*compression,*sampling,*mode,*processor,*jxlDepth,*avifSampling;
     QSlider *quality,*effort,*distance,*avifQuality,*avifSpeed;
     QCheckBox *progressive,*perPhoto;
     QWidget *line(QString title,QWidget *field);

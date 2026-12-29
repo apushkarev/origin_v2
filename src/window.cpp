@@ -1666,7 +1666,8 @@ QString Window::exportFiles(const QList<int> &order,const QString &dest,const Ex
             // CPU development and JPEG XL already parallelize within each photo.
             int limit=std::min(2,photoWorkers());
 #ifdef Q_OS_MACOS
-            if(options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU") && options.format!=FileFormat::Jxl && options.format!=FileFormat::Avif)
+            if(options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU") && options.format!=FileFormat::Jxl &&
+               options.format!=FileFormat::Avif && options.format!=FileFormat::Exr)
                 limit=photoWorkers();
 #endif
             QThreadPool pool;
@@ -1716,7 +1717,7 @@ void Window::exportDialog() {
             dest=QFileDialog::getSaveFileName(dialog,"Export",suggested,o.filter());
             if(dest.isEmpty())return;
             const auto ext=QFileInfo(dest).suffix().toLower();
-            if("."+ext!=o.suffix() && !(o.format==FileFormat::Tiff && ext=="tiff") &&
+            if("."+ext!=o.suffix() && !(o.suffix()==".tif" && ext=="tiff") &&
                !(o.format==FileFormat::Jpeg && ext=="jpeg")) {
                 dest+=o.suffix();
                 if(QFileInfo::exists(dest)) {

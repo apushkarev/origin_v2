@@ -24,12 +24,13 @@ After conversion, adjust exposure, contrast, shadows, highlights, saturation and
 
 | Output | Use |
 | --- | --- |
-| ACES AP1 / ACEScct | Scene-referred 16-bit TIFF for further grading |
+| ACES AP1 / ACEScct | 16-bit TIFF (scene) for further grading |
+| ACES AP1 / Linear | Open EXR with 32-bit floating-point channels and ZIP compression |
 | sRGB | Standard web and SDR delivery |
 | Display P3 | Wide-gamut SDR delivery |
 | HDR PQ (macOS only) | ST 2084 at 1,000 nits, P3-D65 colors in a Rec. 2020 container, exported as JPEG XL or AVIF |
 
-[Export](MANUAL.md#export) also offers conversion-only Linear DNG in XYZ D50.
+Both [scene formats](MANUAL.md#export) default to **Conversion only**. Choose **With corrections** to include the scene grade and film simulation. Both stop before OpenDRT. Linear DNG remains conversion-only XYZ D50.
 
 ## Supported cameras
 

@@ -314,7 +314,8 @@ void verifyFit(const Catalog &c,const Edit &grade) {
     // film, and compare the entire image including the overlap regions.
     const int bytes=expected.width()*expected.height()*6;
     for(bool scene:{false,true}) {
-        o.tiffAces=scene;
+        o.format=scene?FileFormat::SceneTiff:FileFormat::Tiff;
+        o.withCorrections=scene;
         o.gpu=false;
         auto cpu=run("fit-cpu.tif",1).right(bytes);
         o.gpu=true;
@@ -325,7 +326,7 @@ void verifyFit(const Catalog &c,const Edit &grade) {
                             int(qFromLittleEndian<quint16>(gpu.constData()+i)));
         check(error/(bytes/2)<1,"Fit CPU and GPU mismatch");
     }
-    o.tiffAces=false;
+    o.format=FileFormat::Tiff;o.withCorrections=false;
     // Inspect output at 1:1 in the selected space. A fitted 8-bit display
     // export must use the same processed output pixels, even around seams.
     PublishSource base;
@@ -590,7 +591,8 @@ void verify() {
     auto quiet=filmGrade;
     quiet.values["pubGlobal"]=0;
     for(bool scene:{false,true}) {
-        skip.tiffAces=scene;
+        skip.format=scene?FileFormat::SceneTiff:FileFormat::Tiff;
+        skip.withCorrections=scene;
         skip.longEdge=scene?1920:0;
         auto a=temp.filePath(scene?"scene-pub.tif":"native-pub.tif");
         auto b=temp.filePath(scene?"scene-off.tif":"native-off.tif");
@@ -598,7 +600,46 @@ void verify() {
         raw.exportImage(b,quiet,c,1,skip);
         check(read(a).right(bytes)==read(b).right(bytes),"Sharpened an original or scene export");
     }
-    o.tiffAces=true;
+    // Default scene export must be independent of the entire creative stack.
+    // Profile EV is part of conversion and must survive. Test both backends.
+    for(auto format:{FileFormat::SceneTiff,FileFormat::Exr}) {
+        o.format=format;
+        const auto suffix=o.suffix();
+        check(!o.withCorrections && o.scene(),"Scene default must be conversion only");
+        for(bool gpu:{false,true}) {
+            o.gpu=gpu;
+            e=filmGrade;
+            auto data=run("unedited"+suffix);
+            check(data["conversionOnly"].toBool() && data["sceneReferred"].toBool() &&
+                  !data.contains("autoLevels"),"Conversion-only stage");
+            auto original=read(temp.filePath("unedited"+suffix));
+            if(format==FileFormat::Exr) {
+                check(data["bits"]==32 && data["transfer"]=="Linear" && data["compression"]=="ZIP" &&
+                      original.startsWith(QByteArray::fromHex("762f310102000000")),"EXR format");
+            }
+            e=raw.defaults(c);
+            e.values["place"]=filmGrade.values["place"];
+            run("same"+suffix,0);
+            check(read(temp.filePath("same"+suffix))==original,"Grading changed conversion-only output");
+            e.values["place"]=0;
+            run("profile"+suffix);
+            check(read(temp.filePath("profile"+suffix))!=original,"Scene export lost Profile EV");
+            o.withCorrections=true;
+            e=filmGrade;
+            check(!run("graded"+suffix)["conversionOnly"].toBool(),"Graded scene stage");
+            auto graded=read(temp.filePath("graded"+suffix));
+            check(graded!=original,"Scene corrections missing");
+            e.autoCurve=AutoCurve::Off;
+            e.curves[1]=c.defaults.curves[1];
+            run("graded-again"+suffix,0);
+            check(read(temp.filePath("graded-again"+suffix))==graded,"Display edits leaked into scene output");
+            o.withCorrections=false;
+        }
+    }
+    e=filmGrade;
+    o.gpu=false;
+    o.format=FileFormat::SceneTiff;
+    o.withCorrections=true;
     o.tiffBits=8;
     const auto aces=run("scene.tif");
     check(aces["target"]=="ACES AP1 / ACEScct" && aces["bits"]==16 &&
@@ -644,7 +685,7 @@ void verify() {
         check(clipped>0 && clipped<=size.width()*size.height(),"Missing clipped-pixel count");
     }
     e=filmGrade;
-    o.tiffAces=false;
+    o.format=FileFormat::Tiff;o.withCorrections=false;
     o.tiffBits=16;
     o.gpu=true;o.format=FileFormat::Dng;
     const auto record=run("conversion.dng");

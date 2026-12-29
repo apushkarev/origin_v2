@@ -54,8 +54,8 @@ void renderExport(uint3 id : SV_DispatchThreadID) {
     if(i>=uint(p.width*p.height))return;
     float3 v=sceneAt(p.offset+(i/p.width)*p.stride+i%p.width,p);
     if(!all(isfinite(v)))InterlockedOr(status[0],1u);
-    if(p.acesCct) {
-        if(!settings[0].fit)v=encodeAces(v);
+    if(p.sceneEncoding) {
+        if(p.sceneEncoding==1 && !settings[0].fit)v=encodeAces(v);
     } else {
         v=displayOf(v,p);
         if(settings[0].fit)v=float3(fitLinear(v.x),fitLinear(v.y),fitLinear(v.z));
@@ -63,7 +63,7 @@ void renderExport(uint3 id : SV_DispatchThreadID) {
     result[i]=v;
 }
 #else
-struct FitPass { FitBand area; int sourceWidth,offset,aces; };
+struct FitPass { FitBand area; int sourceWidth,offset,sceneEncoding; };
 StructuredBuffer<FitPass> settings : register(t0);
 StructuredBuffer<FitTaps> taps : register(t2);
 StructuredBuffer<float> weights : register(t3);
@@ -94,7 +94,7 @@ void fitVertical(uint3 id : SV_DispatchThreadID) {
     float3 v=0;
     for(int k=0;k<t.count;++k)v+=weights[t.offset+k]*image[first+k*p.area.width];
     if(!all(isfinite(v)))InterlockedOr(status[0],1u);
-    if(!p.area.xyz)v=p.aces?encodeAces(v):displayCode(v);
+    if(!p.area.xyz && p.sceneEncoding!=2)v=p.sceneEncoding?encodeAces(v):displayCode(v);
     result[i]=v;
 }
 #endif
