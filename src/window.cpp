@@ -23,10 +23,15 @@ int photoWorkers() {
     return cores<=2?1:std::clamp(cores/3,2,4);
 }
 
+// GUI-thread only. Qt can dispatch updater callbacks in the nested event
+// loop even when input is excluded and the progress dialog is still hidden.
+int activeFileJobs=0;
+
 // The modal operation owns its captures until the worker is finished. Widget
 // state changes only on the GUI thread, including error and cancellation paths.
 QString fileJob(QWidget *parent,const QString &label,std::function<void()> task,
                 std::atomic_int *completed=nullptr,int total=0) {
+    QScopedValueRollback busy(activeFileJobs,activeFileJobs+1);
     QProgressDialog progress(label,QString(),0,0,parent);
     progress.setCancelButton(nullptr);
     // The nested loop already excludes user input. Starting an AppKit modal
@@ -422,7 +427,24 @@ Window::~Window() {
     flushEdits();
 }
 
+bool Window::updateBusy() const {
+    return activeFileJobs || importing || choosingFiles || openBatch.isActive() ||
+           QApplication::activeModalWidget()!=nullptr;
+}
+
+bool Window::prepareForUpdate() {
+    if(updateBusy()) {
+        notifyUser("Finish the current operation before restarting Origin.");
+        return false;
+    }
+    return flushEdits();
+}
+
 void Window::closeEvent(QCloseEvent *event) {
+    if(activeFileJobs || importing) {
+        event->ignore();
+        return;
+    }
     if(!flushEdits() && QMessageBox::warning(this,"Unsaved edits",
         "Some edits could not be saved alongside their sources. Close anyway?",
         QMessageBox::Close|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Close) {
@@ -467,14 +489,58 @@ void Window::notifyUser(const QString &message,int duration) {
     fade->start();
 }
 
+void Window::enableUpdates(const UpdateActions &actions) {
+    auto *check=appMenu->addAction("Check for Updates…");
+    check->setObjectName("checkUpdates");
+    connect(check,&QAction::triggered,this,actions.check);
+    auto *daily=appMenu->addAction("Check automatically each day");
+    daily->setObjectName("dailyUpdates");
+    daily->setCheckable(true);
+    connect(appMenu,&QMenu::aboutToShow,this,[daily,read=actions.automatic]{
+        daily->setChecked(read());
+    });
+    connect(daily,&QAction::triggered,this,actions.setAutomatic);
+#ifdef Q_OS_MACOS
+    if(QGuiApplication::platformName()=="cocoa" && menuBar()->isNativeMenuBar()) {
+        check->setMenuRole(QAction::ApplicationSpecificRole);
+        menuBar()->addMenu("Help")->addAction(check);
+    }
+#endif
+}
+
 QWidget *Window::header() {
     auto *top=panel("header");
     top->setFixedHeight(56);
     auto *h=row(top,16,6);
-    h->addWidget(logo());
+    auto *menuButton=new QPushButton;
+    menuButton->setObjectName("originMenu");
+    menuButton->setAccessibleName("Origin menu");
+    menuButton->setToolTip("Origin version and updates");
+    menuButton->setCursor(Qt::PointingHandCursor);
+    auto *mark=row(menuButton,0,6);
+    mark->addWidget(logo());
     auto *brand=new QLabel("Origin <span style='color:#a4a6ad'>2</span>");
     brand->setObjectName("brand");
-    h->addWidget(brand);h->addSpacing(9);h->addWidget(divider());
+    mark->addWidget(brand);
+    auto *arrow=new QLabel("⌄");
+    arrow->setObjectName("originArrow");
+    mark->addWidget(arrow);
+    for(auto *label:menuButton->findChildren<QLabel *>())label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    menuButton->ensurePolished();
+    menuButton->setFixedSize(mark->sizeHint().expandedTo({0,34}));
+    appMenu=new QMenu(menuButton);
+    appMenu->setObjectName("updatesMenu");
+    appMenu->addAction("Origin 2  ·  "+qApp->applicationVersion())->setEnabled(false);
+    appMenu->addSeparator();
+    auto *releases=appMenu->addAction("Releases on GitHub…");
+    releases->setObjectName("githubReleases");
+    connect(releases,&QAction::triggered,this,[]{
+        QDesktopServices::openUrl(QUrl("https://github.com/apushkarev/origin_v2/releases/latest"));
+    });
+    connect(menuButton,&QPushButton::clicked,this,[this,menuButton]{
+        appMenu->popup(menuButton->mapToGlobal(QPoint(0,menuButton->height()+4)));
+    });
+    h->addWidget(menuButton);h->addSpacing(9);h->addWidget(divider());
     auto *open=button("open","Open","folder","Open RAW photos or a folder");
     open->setShortcut(QKeySequence::Open);
     connect(open,&QPushButton::clicked,this,&Window::chooseFiles);
@@ -1320,6 +1386,7 @@ void Window::keyPressEvent(QKeyEvent *e) {
     }
     if(e->key()==Qt::Key_Question) {
         showDialog(this,"Origin 2  ·  "+qApp->applicationVersion(),paragraph(
+            "<p>Click the Origin logo for version and update options.</p>"
             "<b>Y</b> &nbsp; Hold to compare &nbsp; · &nbsp; <b>F</b> &nbsp; Filmstrip &nbsp; · &nbsp; <b>← →</b> &nbsp; Photos"
             "<p><b>W</b> &nbsp; White balance picker &nbsp; · &nbsp; <b>H</b> &nbsp; Pan &nbsp; · &nbsp; <b>Esc</b> &nbsp; Cancel</p>"
             "<p><b>"+QKeySequence(Qt::CTRL|Qt::Key_0).toString(QKeySequence::NativeText)+"</b> &nbsp; Fit &nbsp; · &nbsp; "

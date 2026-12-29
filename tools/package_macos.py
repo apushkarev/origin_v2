@@ -33,7 +33,7 @@ def build(qt):
             raise FileNotFoundError(f'Incomplete release SDK at {sdk}, missing {lib}')
     run('cmake', '-S', ROOT, '-B', BUILD, '-DCMAKE_BUILD_TYPE=Release',
         f'-DCMAKE_PREFIX_PATH={qt}', '-DCMAKE_OSX_ARCHITECTURES=arm64',
-        f'-DCMAKE_OSX_DEPLOYMENT_TARGET={MINIMUM}', '-DBUILD_TESTING=ON',
+        f'-DCMAKE_OSX_DEPLOYMENT_TARGET={MINIMUM}', '-DBUILD_TESTING=ON', '-DORIGIN_UPDATES=ON',
         f'-DTURBOJPEG_INCLUDE_DIR={sdk}/jpeg/include',
         f'-DTURBOJPEG_LIBRARY={sdk}/jpeg/lib/libturbojpeg.a',
         f'-DORIGIN_AVIF_DIR={sdk}/avif', f'-DORIGIN_CODEC_DIR={sdk}/codecs',
@@ -73,7 +73,18 @@ def deploy(app, qt):
     shutil.copytree('licenses', resources / 'licenses', ignore=shutil.ignore_patterns('.DS_Store'))
     run('cmake', f'-Ddata={resources}/config/data', f'-Dfilm={BUILD}/film/trichromate',
         '-P', 'cmake/ReleaseData.cmake')
+    if not info.get('SURequireSignedFeed') or not info.get('SUPublicEDKey'):
+        raise ValueError('Release requires an authenticated update feed')
+    shutil.copy(source / 'Resources/Sparkle-LICENSE.txt', resources / 'licenses')
+    framework = contents / 'Frameworks/Sparkle.framework'
+    # Give macdeployqt a resolvable dependency. Restore the vendor's complete
+    # signed framework (including XPC services and relauncher) after deployment.
+    sparkle = source / 'Frameworks/Sparkle.framework'
+    shutil.copytree(sparkle, framework, symlinks=True)
     run(qt / 'bin/macdeployqt', app, '-codesign=-')
+    shutil.rmtree(framework)
+    shutil.copytree(sparkle, framework, symlinks=True)
+    run('codesign', '--force', '--sign', '-', app)
     check_links(app)
     run('codesign', '--verify', '--deep', '--strict', app)
     return info['CFBundleShortVersionString']

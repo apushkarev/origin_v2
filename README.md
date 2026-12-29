@@ -1,8 +1,10 @@
 # Origin v2
 
-[User manual](MANUAL.md) · [Build and verification](BUILD.md) · [Release packaging](BUILD.md#github-release-packages)
+[Download Origin](https://github.com/apushkarev/origin_v2/releases/latest) · [User manual](MANUAL.md) · [Build and verification](BUILD.md) · [Release packaging](BUILD.md#github-release-packages)
 
 Origin is a Qt 6 Widgets RAW developer. It accelerates previews and exports with Metal on macOS and Direct3D 12 on [Windows x64](BUILD.md#build-on-windows-x64), with CPU fallback. The camera’s spectral sensitivity functions (SSFs) determine the development profile for the selected light. Choose a Planckian temperature, D50, measured daylight, blue sky, fluorescent light or LED.
+
+Starting with 0.26.0, click the Origin logo to [check for updates](MANUAL.md#updating-origin) or enable daily checks on macOS and installed Windows copies. Earlier versions and the Windows portable ZIP use manual downloads.
 
 > **Choosing Scene light**
 >
@@ -74,6 +76,7 @@ The Nikon D3400 and D5600 borrow the D3500 SSF for [highlight recovery tests](MA
 Origin’s own source code is licensed under the [GNU GPL v3.0 only](LICENSE) (`GPL-3.0-only`).
 
 - [Jed Smith’s OpenDRT 1.1.0](https://github.com/jedypod/open-display-transform/tree/v1.1.0) provides the display transform. [GPL v3](licenses/OpenDRT-GPLv3.txt).
+- [Sparkle](https://sparkle-project.org/) and [WinSparkle](https://winsparkle.org/) check GitHub Releases and verify update packages.
 - [Qt](https://www.qt.io/development/open-source-lgpl-obligations) provides the user interface. [LibRaw](https://www.libraw.org/about) decodes the RAW samples. See [library licenses](BUILD.md#dependencies-and-licenses).
 
 Third-party code, measurements, photographs and the separate Trichromate project retain their own terms. See [dependency and data notices](BUILD.md#dependencies-and-licenses) before distributing a build.

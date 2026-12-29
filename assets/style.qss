@@ -31,6 +31,9 @@ QPushButton:checked { background: #372f26; color: #f3be73; }
 QPushButton:disabled, QComboBox:disabled, QDoubleSpinBox:disabled {color: #73757a;}
 QPushButton#filename { color: #e4e5e7; font-weight: 600; text-align: left; background: transparent; border: none; padding: 0; }
 QPushButton#filename:hover, QPushButton#filename:focus { color: #f3be73; }
+QPushButton#originMenu { padding: 0; border: none; }
+QLabel#originArrow { color: #a4a6ad; font-size: 14px; }
+QMenu#updatesMenu::item { padding: 6px 18px 6px 26px; }
 QPushButton#open { color: #e3e4e8; padding: 0 8px; font-size: 13px; }
 QPushButton#export,QPushButton#save { color: #211708; font-weight: 600; font-size: 13px; background: #f4bf73; border-radius: 6px; }
 QPushButton#browse { background: #333439; font-size: 13px; padding: 0 16px; }

@@ -30,3 +30,10 @@ Name: "{autodesktop}\Origin 2"; Filename: "{app}\Origin 2.exe"; Tasks: desktopic
 
 [Run]
 Filename: "{app}\Origin 2.exe"; Description: "{cm:LaunchProgram,Origin 2}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Origin 2.exe"; Flags: nowait skipifnotsilent; Check: IsOriginUpdate
+
+[Code]
+function IsOriginUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:ORIGINUPDATE|0}') = '1';
+end;

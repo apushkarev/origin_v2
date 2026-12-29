@@ -4,16 +4,27 @@
 #include "raw.h"
 #include <QThreadPool>
 #include <optional>
+#include <functional>
 
 namespace origin {
 class PhotoCaption;
 class PhotoInfo;
 class Thumbnail;
+// Installed release builds supply native callbacks. Tests and development
+// builds keep the release link without starting a network client.
+struct UpdateActions {
+    std::function<void()> check;
+    std::function<bool()> automatic;
+    std::function<void(bool)> setAutomatic;
+};
 class Window : public QMainWindow {
     Q_OBJECT
 public:
     explicit Window(bool gallery=false);
     ~Window() override;
+    void enableUpdates(const UpdateActions &actions);
+    bool updateBusy() const;
+    bool prepareForUpdate();
     void restoreFolder();
     bool empty() const {return photos.isEmpty();}
     void openFolder(const QString &path);
@@ -61,6 +72,7 @@ private:
     bool importing=false,choosingFiles=false;
     QSet<int> pending;
     QWidget *workspace,*welcome;
+    QMenu *appMenu;
     bool flushEdits();
     void queueEdits(int n);
     QString exportFiles(const QList<int> &,const QString &,const ExportOptions &,std::optional<int>,QWidget *) const;

@@ -1,4 +1,7 @@
 #include "window.h"
+#ifdef ORIGIN_UPDATES
+#include "updates.h"
+#endif
 #include "raw.h"
 #include "hdr_kernel.h"
 #include <cstdio>
@@ -170,5 +173,8 @@ int main(int argc,char **argv) {
         capture->start();
     }
     window.show();
+#ifdef ORIGIN_UPDATES
+    if(!parser.isSet("snapshot"))origin::startUpdates(window);
+#endif
     return app.exec();
 }

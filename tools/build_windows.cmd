@@ -12,7 +12,11 @@ exit /b %RESULT%
 
 :build
 set "PACKAGE=WindowsPackage"
-if /i "%~2"=="--release" set "PACKAGE=WindowsRelease"
+set "UPDATES=OFF"
+if /i "%~2"=="--release" (
+    set "PACKAGE=WindowsRelease"
+    set "UPDATES=ON"
+)
 if not "%~2"=="" if /i not "%~2"=="--release" (
     echo Usage: tools\build_windows.cmd [QtPath] [--release]
     exit /b 1
@@ -43,7 +47,7 @@ set "VCPKG_MAX_CONCURRENCY=16"
 cmake -P cmake/WindowsDeps.cmake || exit /b 1
 if not defined ORIGIN_D3D12 set "ORIGIN_D3D12=ON"
 cmake -S . -B build/win64 -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-    "-DORIGIN_D3D12=%ORIGIN_D3D12%" "-DCMAKE_MAKE_PROGRAM=%NINJA%" "-DCMAKE_PREFIX_PATH=%QTDIR%" ^
+    "-DORIGIN_UPDATES=%UPDATES%" "-DORIGIN_D3D12=%ORIGIN_D3D12%" "-DCMAKE_MAKE_PROGRAM=%NINJA%" "-DCMAKE_PREFIX_PATH=%QTDIR%" ^
     "-DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake" ^
     -DVCPKG_TARGET_TRIPLET=x64-windows "-DORIGIN_OPENBLAS_DIR=%CD%\build\deps\openblas" ^
     "-DLIBRAW_SOURCE_DIR=%CD%\build\inputs\LibRaw" "-DORIGIN_FILM_BUNDLE=%CD%\build\inputs\film" || exit /b 1

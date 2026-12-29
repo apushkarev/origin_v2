@@ -9,10 +9,10 @@ if(NOT iscc)
     message(FATAL_ERROR "Install Inno Setup 7 or run cmake -P cmake/InnoSetup.cmake first")
 endif()
 load_cache("${CMAKE_CURRENT_SOURCE_DIR}/build/win64" READ_WITH_PREFIX build_
-           CMAKE_PROJECT_VERSION CMAKE_BUILD_TYPE ORIGIN_D3D12)
-if(NOT build_CMAKE_BUILD_TYPE STREQUAL "Release" OR NOT build_ORIGIN_D3D12
+           CMAKE_PROJECT_VERSION CMAKE_BUILD_TYPE ORIGIN_D3D12 ORIGIN_UPDATES)
+if(NOT build_CMAKE_BUILD_TYPE STREQUAL "Release" OR NOT build_ORIGIN_D3D12 OR NOT build_ORIGIN_UPDATES
    OR NOT build_CMAKE_PROJECT_VERSION MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
-    message(FATAL_ERROR "Expected a versioned Release build with Direct3D enabled")
+    message(FATAL_ERROR "Expected a versioned Release build with Direct3D and updates enabled")
 endif()
 set(prefix "Origin-${build_CMAKE_PROJECT_VERSION}-windows-x64")
 set(out "${CMAKE_CURRENT_SOURCE_DIR}/build/release")

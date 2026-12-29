@@ -141,6 +141,8 @@ Both builds use the version in [CMakeLists.txt](CMakeLists.txt) and write local 
 
 The Mac app has a local ad hoc signature. The DMG has no Apple notarization and the Windows binaries have no publisher signature. Downloaded builds can trigger OS security warnings. A checksum verifies a copy against the supplied digest. It does not establish publisher identity.
 
+Release packaging enables `ORIGIN_UPDATES` and obtains [checksum-pinned SDKs](cmake/UpdateSDK.cmake) in `build/deps`. Ordinary builds leave it off. The Mac app uses [Sparkle](https://sparkle-project.org/documentation/) and an installed Windows copy uses [WinSparkle](https://winsparkle.org/guides/integrating-winsparkle/). The shared Windows executable starts its updater only when the current user’s Inno Setup installation path matches its own location. The portable ZIP, command-line exports and snapshots never start an update check.
+
 ### Make the DMG and matching Windows inputs
 
 Use the [Mac prerequisites](#build-on-macos) with Apple silicon, an SDK containing `macdeployqt`, Xcode Command Line Tools and Python 3.11 or later. Run from the project root on the build Mac. Create the isolated [dmgbuild](https://pypi.org/project/dmgbuild/) environment once.
@@ -172,12 +174,29 @@ tools\build_windows.cmd C:\Qt\6.11.1\msvc2022_64 --release
 
 [Windows packaging](cmake/WindowsRelease.cmake) requires the Direct3D Release build. After CTest, it launches the staged app offscreen with the development SDKs removed from PATH. It feeds the same clean folder to the ZIP writer and [Inno Setup](cmake/Origin.iss). The installer keeps the same application ID across updates. Omitting `--release` keeps the usual development deployment and needs no Inno Setup compiler.
 
+### Sign updates for GitHub Releases
+
+1. Increment `PROJECT_VERSION` in [CMakeLists.txt](CMakeLists.txt) for every stable release, including film-only changes. Build both platforms from the same source and film snapshot.
+2. Put the three packages, their `.sha256` files and the previous stable portable ZIP in `build/release` on the signing Mac. Compare the Windows hashes with `Get-FileHash -Algorithm SHA256` on the PC. Keep the previous ZIP for its film manifest.
+3. Write plain text release notes with one paragraph per line in `build/release-notes.txt`. Run the following from the project root, replacing `0.25.0` with the previous published version. These commands leave GitHub unchanged.
+
+```sh
+build/dmg-tools/bin/python -B tests/test_update_feeds.py
+build/dmg-tools/bin/python -B tools/update_feeds.py --previous 0.25.0 --notes build/release-notes.txt
+cd build/release
+shasum -a 256 -c Origin-0.26.0-SHA256SUMS.txt
+```
+
+[The signing tool](tools/update_feeds.py) checks all three package hashes, compares the Windows and Mac film manifests and lists added, changed and removed film and print pairs. It checks the Keychain identity against [the public key](config/update-key.pub) before signing. It verifies both package signatures, signs the Mac feed and generates a checksum list covering all five assets. Keep the XML bytes unchanged after signing. Regenerate the feeds and checksums after any package or notes change.
+
+The release signing identity is a dedicated Ed25519 key in the maintainer’s login Keychain under the Sparkle account `local.origin.v2`. Only the public key belongs in source control. Protect the signing identity with a secure backup and keep it off the Windows builder. A replacement key requires a migration for existing installs. A fork must use its own signing key and change both the feed and package URLs. See [Sparkle key management](https://sparkle-project.org/documentation/) and [WinSparkle publishing](https://winsparkle.org/guides/publishing-updates/).
+
 ### Before publishing
 
-1. Set a new version for each release, including changes limited to film data. Both packages validate [camera and film checksums](cmake/ReleaseData.cmake). List changed film and paper combinations in the release notes because existing edits can render differently. Check for [local library overrides](MANUAL.md#updating-cameras-and-film-simulations) when testing the packaged data.
-2. Collect the three packages and their checksum files in the same folder. From that folder on macOS, run `shasum -a 256 -c Origin-*.sha256`. On Windows use `Get-FileHash` with `-Algorithm SHA256` and compare against the corresponding file. Test a RAW export from each copy away from the source tree. Check installer upgrades and removal on a clean user account.
-3. To provide a single checksum download, combine only this version’s three checksum files from `build/release`. For example, `cat Origin-0.25.0-*.sha256 > Origin-0.25.0-SHA256SUMS.txt`. Check it with `shasum -a 256 -c Origin-0.25.0-SHA256SUMS.txt`.
-4. Review [distribution permissions and notices](#dependencies-and-licenses). For a draft GitHub Release tagged `v<version>`, select only the intended packages, checksums and required source materials. Automatic update feeds are outside this packaging step.
+- Test a RAW export from each package, the installer upgrade and removal, and a local update from an older build. Verify that a changed package is rejected. Check [library overrides](MANUAL.md#updating-cameras-and-film-simulations) when testing the shipped data. Review [distribution permissions and notices](#dependencies-and-licenses).
+- Prepare a draft tagged `v<version>`. Attach the DMG, setup EXE, portable ZIP, `macos.xml`, `windows.xml`, `Origin-<version>-SHA256SUMS.txt` and any required source materials. Review the film changes and include them in the GitHub notes too. Publish all assets together as the latest stable release. Leave the previous stable release as latest until both new feeds are ready.
+- Each client requests `https://github.com/apushkarev/origin_v2/releases/latest/download/` followed by its platform XML filename. These [GitHub latest links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) need public access. Each feed points to a specific tagged package. Verify the public assets against your local hashes and test **Check for Updates…** from an older updater-enabled installation.
+- [Sparkle](https://sparkle-project.org/documentation/publishing/) requires a signed feed bound to `local.origin.v2` and a signed DMG. WinSparkle checks the installer signature. The Windows feed itself relies on HTTPS. [Origin](src/updates_win.cpp) additionally checks the file version in the verified installer and supplies its own Inno Setup arguments. The update signatures are separate from notarization and publisher certificates.
 
 ## Verification
 
@@ -294,6 +313,8 @@ The [GNU GPL v3.0 only](LICENSE) applies to the original Origin source. The rend
 | --- | --- |
 | OpenDRT | Display rendering under the [GNU GPL v3](licenses/OpenDRT-GPLv3.txt) |
 | Qt 6 | Dynamically linked Widgets, Core, Gui and Concurrent modules. See [Qt’s LGPL v3 terms](https://www.qt.io/development/open-source-lgpl-obligations) for the open-source build. |
+| Sparkle | The Mac release includes the [Sparkle 2.11.1 license and third-party notices](https://github.com/sparkle-project/Sparkle/blob/2.11.1/LICENSE) in `Contents/Resources/licenses/Sparkle-LICENSE.txt`. |
+| WinSparkle | Both Windows packages include the [WinSparkle 0.9.4 license](https://github.com/vslavik/winsparkle/blob/v0.9.4/COPYING) and [Expat notice](https://github.com/vslavik/winsparkle/blob/v0.9.4/COPYING.expat) under `licenses`. |
 | OpenBLAS | Windows CBLAS and LAPACK from [OpenBLAS 0.3.34](https://github.com/OpenMathLib/OpenBLAS/tree/v0.3.34). The Windows package includes its [license](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/LICENSE) in `licenses/OpenBLAS.txt`. |
 | LibRaw | Sensor decoding under the [LGPL 2.1](licenses/LibRaw-LGPL.txt) option. See [LibRaw and dcraw credits](licenses/LibRaw-COPYRIGHT.txt). |
 | RAW-to-ACES | Camera measurements under [Apache 2.0](licenses/RAW-to-ACES-data.txt). Each imported file records the original source and checksum. |

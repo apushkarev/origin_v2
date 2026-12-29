@@ -8,7 +8,7 @@
 | Develop the RAW | [White balance, recovery and scopes](#white-balance-highlights-and-scopes) · [Skin monitor](#monitor-skin-hues) · [Linear DNG](#linear-dng-and-framing) |
 | Grade the image | [Section switches](#grading-switches) · [Scene tone](#scene-tone-and-color) · [Film](#film) · [Auto Curves](#auto-curves) |
 | Finish and deliver | [Geometry](#crop-and-perspective) · [Publish](#publish) · [Export](#export) · [HDR](#hdr-photographs) |
-| Maintain Origin | [Update cameras or film](#updating-cameras-and-film-simulations) · [Camera notes](#camera-notes) · [Preview performance](#preview-performance) |
+| Maintain Origin | [Update Origin](#updating-origin) · [Update cameras or film](#updating-cameras-and-film-simulations) · [Camera notes](#camera-notes) · [Preview performance](#preview-performance) |
 
 ## Open photographs
 
@@ -297,6 +297,20 @@ OpenDRT 1.1.0 Standard renders a 1,000-nit Rec.2100 PQ master with P3-D65 colors
 - **AVIF** — The encoder uses full-range 10-bit data and writes BT.2020 primaries, PQ transfer and BT.2020 non-constant luminance for HDR. Very large photos can use an AVIF grid. Check the receiving viewer for grid and HDR support.
 
 See the [HDR study](research/hdr/README.md) for the neutral ramp, waveform scale and reference-white rationale. Display headroom is a ratio. Physical luminance requires checking the particular display and its reference settings.
+
+## Updating Origin
+
+**Coming from 0.25.0 or earlier?** Install the first updater-enabled release manually from [GitHub Releases](https://github.com/apushkarev/origin_v2/releases/latest). On macOS drag Origin 2 into Applications and run it from there. On Windows run the x64 setup program again to update an installed copy.
+
+Click the **Origin 2** logo at the top left to see the installed version.
+
+- **Check for Updates…** checks the latest stable release now. You can do this with daily checks turned off.
+- **Check automatically each day** lets Origin check in the background while you use it. The updater asks for permission. You can change your choice here at any time.
+- **Releases on GitHub…** opens the download page. For the portable Windows ZIP, extract the new archive into a fresh folder. Portable copies and ordinary development builds use this manual option.
+
+Origin requests the release information from GitHub. Your photographs and edits stay local. Review the update notes, then choose whether to install. The updater verifies the download. Finish any import or export and close open dialogs before restarting. If Origin cannot save your edits, resolve the sidecar problem and try again. A failed check leaves the current version available.
+
+An update can include new camera measurements and film simulations. Review the listed film and paper changes before updating a project that needs consistent rendering. Keep the previous package for comparison. A separate [library beside the app](#updating-cameras-and-film-simulations) can still override the bundled data.
 
 ## Updating cameras and film simulations
 

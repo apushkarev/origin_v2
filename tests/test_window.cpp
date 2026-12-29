@@ -112,6 +112,39 @@ private slots:
         QTRY_VERIFY(w->ready());
     }
 
+    void updateMenu() {
+        auto *menu=item<QMenu>("updatesMenu");
+        QVERIFY(item<QAction>("githubReleases"));
+        QVERIFY(!menu->findChild<QAction *>("checkUpdates"));
+        struct State { bool automatic=false; int checks=0; };
+        auto state=std::make_shared<State>();
+        w->enableUpdates({[state]{++state->checks;},[state]{return state->automatic;},
+                          [state](bool on){state->automatic=on;}});
+        btn("originMenu")->click();
+        QTRY_VERIFY(menu->isVisible());
+        auto *daily=item<QAction>("dailyUpdates");
+        QVERIFY(!daily->isChecked());
+        if(auto dir=qEnvironmentVariable("ORIGIN_TEST_SHOTS");!dir.isEmpty()) {
+            QVERIFY(menu->grab().save(dir+"/update-menu.png"));
+            QVERIFY(w->grab(QRect(0,0,480,60)).save(dir+"/update-header.png"));
+        }
+        menu->close();
+        daily->trigger();
+        QVERIFY(state->automatic);
+        state->automatic=false; // Changed in the OS updater dialog.
+        btn("originMenu")->click();
+        QTRY_VERIFY(!daily->isChecked());
+        menu->close();
+        item<QAction>("checkUpdates")->trigger();
+        QCOMPARE(state->checks,1);
+        QDialog dialog(w.get());
+        dialog.setModal(true);
+        dialog.show();
+        QVERIFY(!w->prepareForUpdate());
+        dialog.close();
+        QVERIFY(w->prepareForUpdate());
+    }
+
     void loadingContrast() {
         QProgressDialog dialog("Loading photos",QString(),0,100,w.get());
         auto *bar=dialog.findChild<QProgressBar *>();
@@ -1739,6 +1772,29 @@ private slots:
         QVERIFY(item<QLabel>("notification")->text().isEmpty());
         QSettings().setValue("lastFolder",dir.filePath("gone"));
         w=std::make_unique<Window>();w->restoreFolder();QVERIFY(w->empty());
+    }
+
+    void updateProtectsEdits() {
+        QTemporaryDir dir;
+        const auto path=dir.filePath("test.dng");
+        QVERIFY(makeDng(path));
+        Window guest;
+        guest.openFolder(dir.path());
+        QTRY_VERIFY(guest.ready());
+        auto *gain=guest.findChild<QDoubleSpinBox *>("num-ev");
+        QVERIFY(gain);
+        gain->setValue(.75);
+        QVERIFY(guest.prepareForUpdate()); // Save now, before the autosave timer fires.
+        const auto previous=readSidecar(path);
+        QCOMPARE(previous["settings"].toObject()["ev"].toDouble(),.75);
+        gain->setValue(1.25);
+        Catalog c;
+        auto other=c.defaults;
+        other.values["ev"]=-1.;
+        const auto external=writeSidecar(path,other,Framing::Camera,previous);
+        QVERIFY(!guest.prepareForUpdate());
+        QCOMPARE(readSidecar(path),external);
+        QCOMPARE(gain->value(),1.25);
     }
 
     void changedSidecar() {

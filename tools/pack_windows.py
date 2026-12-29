@@ -30,7 +30,9 @@ with tarfile.open(args.archive, 'w:gz', compresslevel=3) as archive:
     sources = set(tracked(project, 'CMakeLists.txt', 'BUILD.md', 'README.md', 'MANUAL.md', 'LICENSE',
                         'assets', 'licenses', 'src', 'tests', 'cmake/*.cmake', 'config/data/cameras',
                         'config/data/d3500-reference.json', 'research/shadows/study.cpp'))
-    sources.update(['assets/Origin.ico', 'cmake/Origin.rc.in', 'cmake/WindowsDeps.cmake',
+    sources.update(['config/update-key.pub', 'cmake/Updates.cmake', 'cmake/UpdateSDK.cmake',
+                    'src/updates.h', 'src/updates_win.cpp', 'tools/update_feeds.py', 'tests/test_update_feeds.py',
+                    'assets/Origin.ico', 'cmake/Origin.rc.in', 'cmake/WindowsDeps.cmake',
                     'cmake/WindowsPackage.cmake', 'tools/build_windows.cmd',
                     'cmake/ReleaseData.cmake', 'cmake/WindowsRelease.cmake',
                     'cmake/Origin.iss', 'cmake/InnoSetup.cmake', 'licenses/Qt-LGPL.txt',

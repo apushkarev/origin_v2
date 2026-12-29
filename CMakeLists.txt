@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Origin VERSION 0.25.0 LANGUAGES CXX)
+project(Origin VERSION 0.26.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -160,6 +160,8 @@ set_target_properties(origin PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER "local.origin.v2"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
 )
+
+include(cmake/Updates.cmake)
 
 # Keep the two data libraries out of the executable. A standalone Mac bundle
 # carries a factory copy. An adjacent config/data overrides it per library.
