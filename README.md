@@ -41,7 +41,9 @@ Ideas used to create and apply camera profiles:
 > **Profile EV** adjusts exposure in stops before Origin applies the camera profile, so it can affect both brightness and color rendering.
   
 
-After conversion, adjust exposure, contrast, shadows, highlights, saturation and local detail in scene-referred color. **Trichromate** simulates film and print combinations with a shaper and an Oklab LUT.
+After conversion, adjust exposure, contrast, shadows, highlights, saturation and local detail in scene-referred color.
+
+**Trichromate** simulates film and print combinations with a shaper and an Oklab LUT. This simulation is created to apply tone/color transformations only from a simulated optical print. Id does not and will not include grain/halation/bloom and other physics-motivated features of analog media apart from color/tone transforms.
 
   
 ## Output color spaces
