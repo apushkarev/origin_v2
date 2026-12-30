@@ -15,6 +15,17 @@ Click the Origin logo to [check for updates](MANUAL.md#updating-origin) or enabl
 
   
 
+## How it works
+
+Conversion core computes conversion profile on the fly based on saved SSF curves for supported cameras
+
+Ideas used to create and apply camera profiles:
+
+-  **Neutral Null Mode B (NN-B) matrix** fits the camera’s response to reference colors and keeps neutral tones neutral.
+
+- A **C² Polyharmonic Spline** models the remaining color error using 864 patches from the [CMP chart](https://www.cmp-color.fr/eng%20digital%20target.html) and 100 spectra from the [NIST skin reflectance dataset](https://catalog.data.gov/dataset/reference-data-set-of-human-skin-reflectance). This correction is stored in a **33³ JzAzBz LUT** for the selected camera and light.
+- Profile is reused while image is edited and recomputed if different illuminant is selected
+
 > **Choosing Scene light**
 
 >
@@ -28,20 +39,6 @@ Click the Origin logo to [check for updates](MANUAL.md#updating-origin) or enabl
   
 
 > **Profile EV** adjusts exposure in stops before Origin applies the camera profile, so it can affect both brightness and color rendering.
-
-  
-
-## How it works
-
-Conversion core computes conversion profile on the fly based on saved SSF curves for supported cameras
-
-Ideas used to create and apply camera profiles:
-
--  **Neutral Null Mode B (NN-B) matrix** fits the camera’s response to reference colors and keeps neutral tones neutral.
-
-- A **C² Polyharmonic Spline** models the remaining color error using 864 patches from the [CMP chart](https://www.cmp-color.fr/eng%20digital%20target.html) and 100 spectra from the [NIST skin reflectance dataset](https://catalog.data.gov/dataset/reference-data-set-of-human-skin-reflectance). This correction is stored in a **33³ JzAzBz LUT** for the selected camera and light.
-- Profile is reused while image is edited and recomputed if different illuminant is selected
-
   
 
 After conversion, adjust exposure, contrast, shadows, highlights, saturation and local detail in scene-referred color. **Trichromate** simulates film and print combinations with a shaper and an Oklab LUT.
