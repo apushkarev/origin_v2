@@ -104,7 +104,7 @@ struct CameraTransform {
         quint8 mask;
         Vec observed=raw.camera(x,y,nullptr,&mask);
         hit|=mask!=0;
-        return mask?raw.recover(x,y,observed,mask,wb,recovery):observed;
+        return (mask || raw.fileCeiling)?raw.recover(x,y,observed,mask,wb,recovery):observed;
     }
     ScenePixel operator()(Vec sensor,bool &extended) const {
         extended=false;

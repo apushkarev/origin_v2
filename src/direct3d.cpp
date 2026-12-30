@@ -552,7 +552,7 @@ bool classifyDirect(std::shared_ptr<SensorSource> &source,RawPhoto &raw) {
     };
     static_assert(sizeof(Params)==76);
     const Params p{int(count),w,raw.linear,raw.crop.left(),raw.crop.top(),raw.crop.right(),raw.crop.bottom(),
-                   raw.black,raw.limit,raw.channels};
+                   raw.black,raw.flagLevels(),raw.channels};
     auto planes=std::make_shared<SensorSource>();
     unsigned stats[2]{};
     if(!DirectBatch::run([&](DirectBatch &batch) {

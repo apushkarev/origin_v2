@@ -35,7 +35,7 @@ struct RawPhoto {
     bool calibrated=false,linear=false,warpPending=false;
     Matrix cameraToXYZ{};
     Vec asShot{1,1,1};
-    Vec clipStart{1,1,1}; // Normalized linearity limits in camera RGB
+    Vec clipStart{1,1,1}; // Normalized recovery onset in camera RGB
     QString cfa() const;
     std::array<int,4> black{},limit{},channels{};
     int clipped=0,underBlack=0;
@@ -43,7 +43,10 @@ struct RawPhoto {
     std::vector<quint8> flags;
     // Camera RGB ratios per upright tile. Empty when no highlight qualifies.
     std::vector<float> highlightMap;
-    void classifySites();
+    // Zero means the declared white levels are also the clipping levels.
+    int fileCeiling=0;
+    std::array<int,4> flagLevels() const;
+    void classifySites(bool dxoLinear=false);
     void buildHighlightMap();
     QSize size() const;
     QSize outputSize(const Edit &edit) const {return edit.geometry.pixels(size()).size();}

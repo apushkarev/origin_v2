@@ -25,6 +25,13 @@ inline Real smooth(Real lo,Real hi,Real x) {
     return t*t*(3-2*t);
 }
 
+// For a verified DxO plateau, quantization leaves holes even one level
+// below the maximum. Include only the roll-in in the repair, not in the
+// original mask used for diagnostics, white balance sampling and counts.
+inline unsigned int shoulderMask(RGB v,RGB start) {
+    return (v.x>start.x?1u:0u)|(v.y>start.y?2u:0u)|(v.z>start.z?4u:0u);
+}
+
 // Ratios are in unbalanced sensor space, relative to the last channel
 // to saturate. Leave every surviving channel and the original flags intact.
 #ifdef ORIGIN_HLSL
@@ -120,7 +127,7 @@ inline RGB recover(RGB v,unsigned int mask,RGB wb,RGB start,bool guided,Sample n
     }
     // A Bayer flag covers every pixel that borrowed even one saturated
     // site. Keep the dark side of an edge intact when the interpolated
-    // value is well below white. A clipped Linear DNG channel is >= 1.
+    // value is well below white. A DxO file can have a lower endpoint.
     RGB loss={0,0,0};
     for(int c=0;c<3;++c)if(mask&(1u<<c)) {
         Real end=min(start[c]+.05f,Real(1));

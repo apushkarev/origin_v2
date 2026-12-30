@@ -64,8 +64,37 @@ inline void guidedCases() {
     if(worst>2.e-6)fail("Guided reconstruction differs");
 }
 
+// Keep the overlay at the actual plateau while filling near-white gaps.
+// The four bands are fully clipped, green clipped, one step down and safe.
+inline void dxoCases() {
+    RawPhoto raw;
+    raw.linear=true;
+    raw.sensorSize={16,16};
+    raw.crop=QRect({},raw.sensorSize);
+    raw.white=65535;
+    raw.limit.fill(raw.white);
+    for(int i=0;i<64;++i)raw.pixels.insert(raw.pixels.end(),{65360,65360,65360});
+    for(quint16 green:{65360,65338,60800})
+        for(int i=0;i<64;++i)raw.pixels.insert(raw.pixels.end(),{45000,green,40000});
+    raw.classifySites(true);
+    if(raw.fileCeiling!=65360 || raw.clipped!=128)fail("DxO plateau classification");
+    std::shared_ptr<SensorSource> source;
+    const Vec wb{2,1,1.8};
+    for(auto mode:{Recovery::Off,Recovery::Conservative,Recovery::Guided}) {
+        QImage mask;
+        const auto result=sensorRead(source,raw,raw.size(),raw.crop,mode,wb,mask);
+        for(int y=0;y<16;++y)for(int x=0;x<16;++x) {
+            const int i=y*16+x;
+            if(bool(mask.constScanLine(y)[x])!=(i<128))fail("DxO transition changed the clipping mask");
+            const auto expected=raw.recover(x,y,raw.camera(x,y),raw.flags[i],wb,mode);
+            if(peak(result[i].rgb()-expected)>2.e-6)fail("DxO reconstruction differs");
+        }
+    }
+}
+
 inline void sensorCases() {
     guidedCases();
+    dxoCases();
     const Vec wb{1.9,1,1.38};
     double largest=0;
     int count=0;

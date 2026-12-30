@@ -309,6 +309,50 @@ void checkSpatialExport(RawPhoto &patch,const Profile &p,const Catalog &data) {
     edit.values["eq055"]=50;
     check("combined");
 }
+// DxO can stop below WhiteLevel. Use the plateau only for clipping.
+void checkDxoCeiling() {
+    RawPhoto dng;
+    dng.sensorSize=QSize(64,32);dng.crop=QRect(QPoint(),dng.sensorSize);
+    dng.linear=true;dng.white=65535;dng.limit.fill(65535);
+    dng.pixels.resize(64*32*3,12000);
+    for(int i=0;i<100;++i)dng.pixels[3*i+1]=65111;
+    dng.classifySites(true);
+    require(!dng.clipped,"Single-channel maxima are not sufficient");
+    for(int i=0;i<96;++i)for(int c=0;c<3;++c)dng.pixels[3*i+c]=65111;
+    dng.classifySites(true);
+    require(!dng.clipped,"A flat patch alone is not sufficient");
+    for(int i=100;i<200;++i)dng.pixels[3*i+1]=65111;
+    dng.pixels[3*202]=65110;
+    dng.classifySites();
+    require(!dng.clipped,"Unknown DNG producer must keep declared limits");
+    const Vec original=dng.camera(0,0);
+    dng.classifySites(true);
+    require(dng.clipped==200 && dng.fileCeiling==65111 && dng.flags[0]==7 &&
+            dng.flags[100]==2 && dng.flags[202]==0,"Incorrect plateau mask");
+    require(dng.camera(0,0).x==original.x && dng.limit[0]==65535,"Ceiling changed input scaling");
+    const Vec almost{.7,65110./65535.,.64}, wb{2,1,1.8};
+    for(auto mode:{Recovery::Conservative,Recovery::Guided}) {
+        const auto repaired=dng.recover(8,3,almost,0,wb,mode);
+        require(repaired.x==almost.x && repaired.z==almost.z && repaired.y>1.15,
+                "Near-ceiling quantization hole");
+        require(dng.recover(8,3,{.7,.91,.64},0,wb,mode).y==.91,
+                "Repair outside the transition");
+    }
+    require(dng.recover(8,3,almost,0,wb,Recovery::Off).y==almost.y,"Off changed the shoulder");
+    dng.pixels.back()=65535;
+    dng.classifySites(true);
+    require(!dng.fileCeiling && dng.clipped==1,"Declared white takes precedence");
+    dng.pixels.back()=12000;
+    dng.pixels[3*202]=12000;
+    dng.black[0]=64;
+    dng.classifySites(true);
+    require(!dng.fileCeiling,"Black offset requires declared limits");
+    dng.black[0]=0;
+    for(auto &v:dng.pixels)if(v==65111)v=60000;
+    dng.classifySites(true);
+    require(!dng.clipped,"Do not promote a low maximum to white");
+}
+
 struct Error {
     double peak=0;
     void add(Vec actual,Vec expected) {
@@ -352,6 +396,7 @@ int main(int argc,char **argv) {
         require(n==864 && srgb.peak<2.e-5 && p3.peak<2.e-5,"Display transform mismatch");
         Catalog data;
         checkTone(data);
+        checkDxoCeiling();
         // A clipped blue patch surrounded by intact samples of the same hue.
         RawPhoto patch;
         patch.linear=true;patch.crop=QRect(0,0,11,11);patch.sensorSize=patch.crop.size();

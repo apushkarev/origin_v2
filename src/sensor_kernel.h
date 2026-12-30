@@ -171,9 +171,11 @@ inline float3 sampleAt(int2 pixel,SENSOR_PARAMS p,SENSOR_RAW raw,
     uint mask=0;
     float3 sensor=camera(pixel,p,raw,flags,mask);
     hits|=mask;
-    if(!mask || !p.recovery)return sensor;
-    float3 wb=float3(p.wb[0],p.wb[1],p.wb[2]);
+    if(!p.recovery)return sensor;
     float3 start=float3(p.clipStart[0],p.clipStart[1],p.clipStart[2]);
+    if(p.isLinear && start.x<1)mask=highlight::shoulderMask(sensor,start);
+    if(!mask)return sensor;
+    float3 wb=float3(p.wb[0],p.wb[1],p.wb[2]);
     if(p.hintCols) {
         int2 ij=upright(pixel,p);
         float3 k=highlight::rimColor(hints,p.hintCols,p.hintRows,ij.x,ij.y);

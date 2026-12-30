@@ -365,9 +365,46 @@ QImage RawPhoto::thumbnail(const QString &path,Edit &base,QStringList &lights,QS
     return thumb.transformed(QTransform().rotate(flip==6?90:flip==5?-90:flip==3?180:0));
 }
 
+// A DxO Linear DNG can have an exact common RGB ceiling below its declared
+// WhiteLevel. Do not turn the brightest sample of a normal image into white.
+// Require a crowded, flat endpoint on all three planes, including partially
+// clipped pixels. Declared levels still determine normalization everywhere.
+static int dxoCeiling(const RawPhoto &r) {
+    if(!r.linear || r.pixels.empty())return 0;
+    for(int c=0;c<3;++c)if(r.limit[c]!=65535 || r.black[c]!=0)return 0;
+    const int top=*std::max_element(r.pixels.begin(),r.pixels.end());
+    if(top<.99*65535 || top>=65535)return 0;
+    // At least one hit per 100,000 RGB pixels in each channel.
+    const int required=std::max(64,int(r.pixels.size()/3/100000));
+    int channels[3]={},partial=0,full=0;
+    for(size_t i=0;i<r.pixels.size();i+=3) {
+        const int n=(r.pixels[i]==top)+(r.pixels[i+1]==top)+(r.pixels[i+2]==top);
+        if(!n)continue;
+        for(int c=0;c<3;++c)channels[c]+=r.pixels[i+c]==top;
+        partial+=n<3;
+        full+=n==3;
+        if(partial>=required && full>=32 && channels[0]>=required &&
+           channels[1]>=required && channels[2]>=required)return top;
+    }
+    return 0;
+}
+std::array<int,4> RawPhoto::flagLevels() const {
+    auto result=limit;
+    if(linear && fileCeiling)result[0]=result[1]=result[2]=fileCeiling;
+    return result;
+}
+
 // Keep the byte mask available to sample pickers and the connected-region
 // pass. Counts include the active Linear DNG crop and all decoded Bayer sites.
-void RawPhoto::classifySites() {
+void RawPhoto::classifySites(bool dxoLinear) {
+    fileCeiling=dxoLinear?dxoCeiling(*this):0;
+    // The existing sensor recovery fades in over the five percentage
+    // points before its endpoint. Keep the diagnostic flags at the endpoint.
+    if(linear) {
+        const double onset=fileCeiling?fileCeiling/65535.-.05:1.;
+        clipStart={onset,onset,onset};
+    }
+    const auto levels=flagLevels();
     const int w=sensorSize.width(),h=sensorSize.height();
     flags.resize(size_t(w)*h);
 #ifdef ORIGIN_D3D12
@@ -383,7 +420,7 @@ void RawPhoto::classifySites() {
             const bool inside=crop.contains(x,y);
             for(int c=0;c<3;++c) {
                 const auto value=pixels[3*i+c];
-                if(value>=limit[c])mask|=1<<c;
+                if(value>=levels[c])mask|=1<<c;
                 underBlack+=inside && value<black[c];
             }
             flags[i]=quint8(mask);
@@ -543,7 +580,8 @@ std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Fram
     if(d.other.aperture>0 && std::isfinite(d.other.aperture))r.aperture=d.other.aperture;
     // LibRaw applies its Stylus mosaic trim even to the full-width RGB
     // in DxO files. Restore only this exact trim. The pitch is checked below.
-    const bool dxoTrim=stylus && r.linear && QByteArray(id.software).startsWith("DxO") &&
+    const bool dxoLinear=r.linear && QByteArray(id.software).startsWith("DxO");
+    const bool dxoTrim=stylus && dxoLinear &&
         s.raw_width==s.width+16 && s.left_margin==0 && s.top_margin==0 && s.height==s.raw_height;
     const int width=dxoTrim?s.raw_width:s.width;
     r.sensorSize={width,s.height};r.orientation=s.flip;
@@ -621,7 +659,7 @@ std::shared_ptr<RawPhoto> decodeRaw(const QString &file,const QString &root,Fram
             std::copy_n(line,width,r.pixels.data()+size_t(y)*width);
         }
     }
-    r.classifySites();
+    r.classifySites(dxoLinear);
     r.buildHighlightMap();
     auto sensorHash=[&]{
         return sha256(QByteArray::fromRawData(reinterpret_cast<const char *>(r.pixels.data()),r.pixels.size()*2));
@@ -748,10 +786,12 @@ Vec RawPhoto::camera(int x,int y,bool *clamped,quint8 *mask) const {
     if(clamped)*clamped=hit!=0;
     return value*(1/normalizer);
 }
-// Recover only flagged channels. The original observations and their clipping
-// flags remain available for J, the inspector, and neutral picking.
+// For DxO plateaus the blend can start just below the flagged sample.
+// J, the inspector and neutral picking keep the hard clipping flags.
 Vec RawPhoto::recover(int x,int y,Vec sensor,quint8 mask,Vec wb,Recovery mode) const {
-    if(mode==Recovery::Off || mask==0)return sensor;
+    if(mode==Recovery::Off)return sensor;
+    if(fileCeiling)mask=highlight::shoulderMask(sensor,clipStart);
+    if(!mask)return sensor;
     const auto bounds=size();
     if(mode==Recovery::Guided && !highlightMap.empty()) {
         const int step=highlight::pitch,cols=(bounds.width()+step-1)/step;
@@ -777,6 +817,7 @@ QJsonObject RawPhoto::metadata(const Edit &e) const {
         {"asShot",triple(asShot)},{"gains",triple(gains(e))},{"illuminant",e.lamp},
         {"profileEvMode","visible-pre-profile"},{"scale",scale},{"m13Calibrated",calibrated},
         {linear?"fileClipped":"sensorClipped",clipped},{"belowBlack",underBlack},{"libraw",decoder},{"iso",iso},{"shutter",shutter},{"aperture",aperture}};
+    if(fileCeiling)report["inferredFileCeiling"]=fileCeiling;
     if(!matrixOnly()) {
         report["profiling"]="NN-B + C² PHS v1";
         QJsonArray spectrum;

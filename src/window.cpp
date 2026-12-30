@@ -1084,7 +1084,7 @@ void Window::describeRaw() {
     if(!r.profile->testSource.isEmpty())
         profileLabel+="<br>Test SSF from "+r.profile->testSource.toHtmlEscaped();
     photoInfo->metadata->setText(QString("<b>%27 &nbsp; · &nbsp; %1</b><p>%2<br>%3 &nbsp; · &nbsp; %4<br>"
-        "%5 × %6 %28 → %7 × %8<br>Black %9 &nbsp; · &nbsp; White %10<br>Input limit %11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
+        "%5 × %6 %28 → %7 × %8<br>Black %9 &nbsp; · &nbsp; White %10<br>%11 &nbsp; · &nbsp; %12 clipped<br>%13 sites below black</p>"
         "<p><b>Preview renderer</b><br>%31<br>%24 × %25 preview</p>"
         "<p><b>%29</b><br>Revision %14<br>%15 &nbsp; · &nbsp; %16"
         "<br>Gains %17 &nbsp; 1 &nbsp; %18<br>Input scale %19<br>%20</p>"
@@ -1096,7 +1096,9 @@ void Window::describeRaw() {
              (r.shutter>0?exposureTime(r.shutter):QString("—"))+
              (r.aperture>0?" &nbsp; · &nbsp; f/"+QString::number(r.aperture,'g',2):QString()))
         .arg(r.sensorSize.width()).arg(r.sensorSize.height()).arg(r.outputSize(edit).width()).arg(r.outputSize(edit).height())
-        .arg(r.black[0]).arg(r.white).arg(r.limit[0]).arg(r.clipped).arg(r.underBlack)
+        .arg(r.black[0]).arg(r.white)
+        .arg(r.fileCeiling?QString("Detected clipping level %1").arg(r.fileCeiling):QString("Input limit %1").arg(r.limit[0]))
+        .arg(r.clipped).arg(r.underBlack)
         .arg(r.profile->revision,p.edit.lamp,p.edit.wb).arg(gains.x,0,'f',4).arg(gains.z,0,'f',4)
         .arg(r.scale,0,'f',6).arg(r.calibrated?"M13 measured · DSC_9435":"Provisional scale · no chart measurement")
         .arg(edit.values["place"],0,'f',2).arg(edit.values["ev"],0,'f',2)
