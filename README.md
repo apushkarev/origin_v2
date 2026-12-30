@@ -1,4 +1,3 @@
-
 # Origin v2
 
   
@@ -7,7 +6,7 @@
 
   
 
-Origin is a Camera RAW developer based around utilizing camera spectral sensitivity functions. It also has built-in independent analog film+print spectral simulation (not based on Spektrafilm)
+Origin is a Camera RAW developer based around utilizing camera spectral sensitivity functions. It also has built-in independent analog film+print spectral simulation Trichromate (not based on Spektrafilm)
 
 The app accelerates previews and exports with Metal on macOS and Direct3D 12 on [Windows x64](BUILD.md#build-on-windows-x64), with CPU fallback. The camera’s spectral sensitivity functions (SSFs) determine the development profile for the selected light. Choose a Planckian temperature, D50, measured daylight, blue sky, fluorescent light or LED.
 
@@ -28,7 +27,7 @@ Click the Origin logo to [check for updates](MANUAL.md#updating-origin) or enabl
 
   
 
-**Profile EV** adjusts exposure in stops before Origin applies the camera profile, so it can affect both brightness and color rendering.
+> **Profile EV** adjusts exposure in stops before Origin applies the camera profile, so it can affect both brightness and color rendering.
 
   
 
@@ -45,7 +44,7 @@ Ideas used to create and apply camera profiles:
 
   
 
-After conversion, adjust exposure, contrast, shadows, highlights, saturation and local detail in scene-referred color. **Trichromate** simulates film and print combinations with a shaper and an Oklab LUT. Its spectral model was developed independently of Spektrafilm.
+After conversion, adjust exposure, contrast, shadows, highlights, saturation and local detail in scene-referred color. **Trichromate** simulates film and print combinations with a shaper and an Oklab LUT.
 
   
 
