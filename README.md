@@ -6,7 +6,7 @@
 
   
 
-Origin is a Camera RAW developer based around utilizing camera spectral sensitivity functions. It also has built-in independent analog film+print spectral simulation Trichromate (not based on Spektrafilm)
+Origin is a Camera RAW developer based around utilizing camera spectral sensitivity curves. It also has built-in independent analog film+print spectral simulation Trichromate (not based on Spektrafilm)
 
 The app accelerates previews and exports with Metal on macOS and Direct3D 12 on [Windows x64](BUILD.md#build-on-windows-x64), with CPU fallback. The camera’s spectral sensitivity functions (SSFs) determine the development profile for the selected light. Choose a Planckian temperature, D50, measured daylight, blue sky, fluorescent light or LED.
 
