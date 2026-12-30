@@ -43,7 +43,7 @@ Ideas used to create and apply camera profiles:
 
 After conversion, adjust exposure, contrast, shadows, highlights, saturation and local detail in scene-referred color.
 
-**Trichromate** simulates film and print combinations with a shaper and an Oklab LUT. This simulation is created to apply tone/color transformations only from a simulated optical print. It does not and will not include grain/halation/bloom and other physics-motivated features of analog media apart from color/tone transforms.
+**Trichromate** simulates film and print combinations with a shaper and an Oklab LUT. This simulation is created to apply tone/color transformations based on a simulated optical print computation. It does not include grain/halation/bloom and other physics-motivated features of analog media apart from color/tone transforms.
 
   
 ## Output color spaces
