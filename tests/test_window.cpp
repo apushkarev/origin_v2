@@ -621,7 +621,12 @@ private slots:
         w->openFiles({png,jpg});
         QVERIFY(w->empty());
         QMimeData mime;mime.setUrls({QUrl::fromLocalFile(png)});
-        QDragEnterEvent drag({1,1},Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
+#if QT_VERSION >= QT_VERSION_CHECK(6,12,0)
+        const QPointF dropPoint(1,1);
+#else
+        const QPoint dropPoint(1,1);
+#endif
+        QDragEnterEvent drag(dropPoint,Qt::CopyAction,&mime,Qt::LeftButton,Qt::NoModifier);
         QApplication::sendEvent(w.get(),&drag);QVERIFY(!drag.isAccepted());
         w->openFiles({jpg,source,png});QTRY_VERIFY(w->ready());
         QCOMPARE(btn("filename")->text(),QFileInfo(source).fileName());

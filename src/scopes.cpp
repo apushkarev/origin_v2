@@ -285,7 +285,7 @@ Scopes::Scopes() {
     monitor->setCheckable(true);
     magnify=combo("vectorGain",{"1×","2×","4×"},true);
     magnify->setCurrentIndex(1);
-    magnify->setFixedWidth(47);
+    magnify->setFixedWidth(52);
     bar->addWidget(histogram);
     bar->addWidget(wave);bar->addWidget(lowPass);bar->addWidget(expand);
     bar->addWidget(skin);bar->addWidget(monitor);bar->addWidget(magnify);bar->addWidget(vectorLowPass);

@@ -2,7 +2,7 @@
 
 [Overview](README.md) · [User manual](MANUAL.md) · [Implementation plan](PLAN.md) · [Interface reference](mockup.html) · [Task log and glossary](agent_tasks.md)
 
-[macOS build](#build-on-macos) · [Windows x64 build](#build-on-windows-x64) · [Release packages](#github-release-packages) · [Verify](#verification) · [Camera import](#import-raw-to-aces-camera-measurements) · [Profiling](#on-demand-camera-profiling) · [CLI](#command-line-and-verification) · [Licenses](#dependencies-and-licenses)
+[macOS build](#build-on-macos) · [Windows x64 build](#build-on-windows-x64) · [Gentoo test](#gentoo-x86-64-test-build) · [Release packages](#github-release-packages) · [Verify](#verification) · [Camera import](#import-raw-to-aces-camera-measurements) · [Profiling](#on-demand-camera-profiling) · [CLI](#command-line-and-verification) · [Licenses](#dependencies-and-licenses)
 
 ## Build on macOS
 
@@ -128,6 +128,36 @@ set "QT_QPA_FONTDIR=%SystemRoot%\Fonts"
 start "" /wait "out\Origin 2 Direct3D Plus\Origin 2.exe" --gallery --snapshot windows.png
 start "" /wait "out\Origin 2 Direct3D Plus\Origin 2.exe" --wb source --lamp Honeycomb-4690 --fit 1920 --bits 16 --no-zip --tiff windows.tif DSC_9435.dng
 ```
+
+## Gentoo x86-64 test build
+
+For a Gentoo amd64 tester, extract the `.tar.xz` in a user directory and run `./origin2-test/origin2 --gallery`. Run `./origin2-test/origin2` to open RAWs. The `.deb` contains the same tree under `opt/origin2-test` and a desktop entry. Gentoo needs no package installation. Keep the executable, `lib` and `resources` together.
+
+The target is a glibc desktop with system Qt 6.12.1 (Core, Gui, Widgets, Concurrent, JPEG and either XCB or Wayland), glibc 2.38+, recent libstdc++, libglvnd and zlib. Check `ldd ./origin2-test/origin2` for unresolved libraries. For Qt plugin errors run `QT_DEBUG_PLUGINS=1 ./origin2-test/origin2 --gallery`. The CPU renderer supports SDR preview and export. HDR and automatic updates stay off. This build has its own output directory and stays outside the release feeds.
+
+### Rebuild the test packages
+
+1. Follow [Prepare the source snapshot](#prepare-the-source-snapshot-on-macos) with `--film build/macos-arm64/film` for the matching release data. That snapshot works on both Linux and Windows. Transfer it and [tools/package_linux.py](tools/package_linux.py) to the Linux builder. Extract the snapshot in an empty directory and place the script in its `tools` directory.
+2. Use Debian 13 amd64 with GCC 14, CMake, Ninja, pkg-config, NASM, Python 3.11+, `patchelf`, `xz-utils`, `dpkg-deb`, `libopenblas-pthread-dev`, `libaom-dev`, `libjxl-dev` and `zlib1g-dev`. Install the Qt 6.12.1 x86-64 SDK and its desktop dependencies. The packager expects the SDK layout and Debian's amd64 library names. The resulting executable uses the tester's Qt and its matching platform plugins.
+3. Set `QT_ROOT` to the SDK prefix and `SDK` to a directory containing static libjpeg-turbo 3.2.1 (`jpeg/include/turbojpeg.h` and `jpeg/lib/libturbojpeg.a`) and libavif 1.4.0 (`avif/include` and `avif/lib`). For libavif set `BUILD_SHARED_LIBS=OFF`, `AVIF_CODEC_AOM=SYSTEM`, `AVIF_LIBYUV=OFF` and `CMAKE_INSTALL_LIBDIR=lib`. Copy Debian's `/usr/lib/x86_64-linux-gnu/libaom.a` beside `libavif.a`.
+4. Run from the extracted source root with both variables set to absolute paths.
+
+```sh
+export LD_LIBRARY_PATH="$QT_ROOT/lib" OPENBLAS_NUM_THREADS=1 QT_QPA_PLATFORM=offscreen
+cmake -S . -B build/linux-x86_64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH="$QT_ROOT" -DBLA_VENDOR=OpenBLAS \
+    -DORIGIN_FILM_BUNDLE="$PWD/build/inputs/film" -DLIBRAW_SOURCE_DIR="$PWD/build/inputs/LibRaw" \
+    -DORIGIN_AVIF_DIR="$SDK/avif" -DORIGIN_AVIF=ON -DORIGIN_JXL=ON \
+    -DTURBOJPEG_INCLUDE_DIR="$SDK/jpeg/include" -DTURBOJPEG_LIBRARY="$SDK/jpeg/lib/libturbojpeg.a" \
+    -DCMAKE_CXX_FLAGS_RELEASE="-O2 -DNDEBUG -march=x86-64 -mtune=generic" \
+    -DBUILD_TESTING=ON -DORIGIN_UPDATES=OFF
+cmake --build build/linux-x86_64 --parallel 6
+ctest --test-dir build/linux-x86_64 --output-on-failure -j3
+python3 tools/package_linux.py
+(cd build/linux-test && sha256sum -c *-SHA256SUMS.txt)
+```
+
+Test the extracted archive on the target desktop with the builder's `LD_LIBRARY_PATH` and `QT_QPA_PLATFORM` unset. The [packager](tools/package_linux.py) verifies the catalogs, strips a staging copy and checks that its math and codec dependencies load from the adjacent `lib` folder. A packaged run also exercises system Qt, desktop plugins and the user's fonts.
 
 ## GitHub release packages
 
