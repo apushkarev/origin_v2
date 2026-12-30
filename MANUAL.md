@@ -64,6 +64,8 @@ A profile describes the sensor. The decoder also needs a supported recording mod
 
 The RAW-to-ACES profiles use the same 56 standard illuminants as the studio profiles. Start with **Measured daylight → Sun** and **As shot**. The sensitivities alone do not calibrate absolute exposure. For a placement adjustment before color conversion, use **Profile EV**. For a brightness adjustment after conversion, use **Scene tone → Exposure**.
 
+**Shadow color in 0.27.0.** Origin now protects color and texture in deep shadows, especially saturated blues. It temporarily raises all three camera channels together for the profile calculation and removes that gain before scene adjustments. This works automatically in previews, conversion-only exports and edited exports. The RAW black level and your exposure settings stay the same. Older edits may render differently in the shadows. If you used extra Profile EV to avoid a purple cast, review the image at its original placement.
+
 ## Linear DNG and framing
 
 The Linear DNG reader takes unpacked RGB directly, respects the row pitch, subtracts channel black and divides by each usable range. Origin uses the matching installed profile for supported camera RGB. For an unprofiled camera or a unit neutral it uses the embedded DNG ColorMatrix, any associated calibration and analog balance, and the recorded or sampled neutral. This is a single-matrix approximation. It cannot reproduce another converter’s proprietary rendering. Missing metadata, unsupported opcodes and unsupported layouts produce an error. A DNG may have lost the original sensor saturation flags. **J** marks clipping in the recorded file.

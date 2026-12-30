@@ -26,7 +26,32 @@ from ssf_works.profiles.measurements import load_measurement
 from ssf_works.profiles.inputs import Sensor, CAPTURE, library
 from ssf_works.profiles.training import prepare
 from phs_reference import grid
-from ssf_works.profiles.color import TO_AP1, ACES, adapt, D65
+from ssf_works.profiles.color import (TO_AP1, ACES, adapt, D65, FLOOR, encode,
+                                     features, normalize, smoothstep)
+
+
+def origin_xyz(profile, rgb):
+    """Origin's shadow extension around the independent SSF Works replay."""
+    result = profile.xyz(rgb)
+    peak = rgb.max(axis=1)
+    mask = (peak > .005) & (peak < .10) & (rgb.min(axis=1) > 0)
+    x = rgb[mask]
+    hi = peak[mask, None]
+    t = np.maximum(hi / .10 - .5, 0.)
+    scale = (.075 + .10*t*t) / hi
+    lookup = x * scale
+    nn = features(lookup) @ profile.matrix.T
+    q = normalize(encode(np.maximum(nn, FLOOR)), profile.bounds)
+    edge = np.minimum(q, 1 - q).min(axis=1, keepdims=True)
+    confidence = smoothstep((nn.min(axis=1, keepdims=True) / FLOOR - 1) * 2)
+    weight = 1 - (1 - confidence) * (1 - smoothstep(2*t))
+    weight *= smoothstep(x.min(axis=1, keepdims=True) / .002)
+    weight *= smoothstep((hi - .005) / .015)
+    weight *= smoothstep(np.ptp(x, axis=1, keepdims=True) / .002)
+    weight *= smoothstep(edge * (len(profile.cube) - 1))
+    result[mask] = (profile.xyz(lookup, replay=True) / scale * weight
+                    + (x @ profile.linear.T) * (1 - weight))
+    return result
 
 def write(path, value):
     path.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
@@ -70,7 +95,7 @@ for path in [dng, nef]:
     # The first 864 rows are balanced CMP patch means. The rest exercise range handling.
     values = np.vstack([patches.chart.mean * wb * scale, [[0,0,0], [-.002,.01,.012],
         [.18,.18,.18], [1.3,.6,.29], [1,.999,.998], [.0003,.004,.005], [4.,1.,.05]]])
-    xyz = profile.xyz(values)
+    xyz = origin_xyz(profile, values)
     cases.append(np.column_stack([values,xyz,xyz @ TO_AP1.T]))
     if path == dng:
         # Single-site comparison against a full-resolution, bilinear development.
@@ -92,7 +117,7 @@ for path in [dng, nef]:
                 # Preserve each known site, especially green with four green diagonals.
                 rgb[:,c] = np.where(w[y,x],d[y,x]-150,numerator/denominator)/(raw.white_level-150)
             xy -= [raw.sizes.crop_left_margin,raw.sizes.crop_top_margin]
-        xyz = profile.xyz(rgb * wb * scale)
+        xyz = origin_xyz(profile, rgb * wb * scale)
         ap1 = xyz @ TO_AP1.T
         to_d65 = adapt(ACES.whitepoint,D65) @ ACES.matrix_RGB_to_XYZ
         def display(encoding):

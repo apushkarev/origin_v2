@@ -820,6 +820,7 @@ QJsonObject RawPhoto::metadata(const Edit &e) const {
     if(fileCeiling)report["inferredFileCeiling"]=fileCeiling;
     if(!matrixOnly()) {
         report["profiling"]="NN-B + C² PHS v1";
+        report["profileRangeExtension"]="shadow-scale-v1";
         QJsonArray spectrum;
         for(double v:profile->light(e.lamp).power)spectrum.append(v);
         report["spd380to780step5"]=spectrum;

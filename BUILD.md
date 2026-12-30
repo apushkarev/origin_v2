@@ -295,6 +295,10 @@ Origin keeps the 12 most recent fits per sensor revision in memory and retains f
 
 At the edge of the LUT, Origin blends the corrected color into a signed linear transform across one cell. [Metal](src/camera_kernel.h) retains the low-order remainders of the camera coefficients and bounds in this transition. This limits rounding errors when saturated colors produce nearly cancelling terms.
 
+**Shadow range extension in 0.27.0.** After white balance and Profile EV, let `p` be the peak camera channel. The existing black, signed and neutral weights use the original signal. For a positive nonlinear weight and `p < 0.10`, evaluate NN-B and the cube at a common scale of `(0.075 + 0.10 t²) / p`, where `t = max(0, p / 0.10 − 0.5)`. Divide the nonlinear XYZ result by the same scale. To protect saturated shadows, ramp the nonlinear weight from zero to full as the smallest predicted XYZ channel rises from the training floor `1/84.97` to 1.5 times that floor. Release this safeguard with a smoothstep over peaks 0.05–0.10. Higher peaks retain the previous transform. The extension count includes scaled pixels. Profiled export records identify this behavior as `profileRangeExtension = shadow-scale-v1`.
+
+The [independent chart reference](tests/reference.py) uses the SSF Works replay at the scaled coordinates. [CPU tests](tests/test_raw.cpp) cover the ILCE-7RM3 blue ramp, signed samples and transition slopes. [GPU tests](tests/camera_cases.h) exercise both transitions across cameras and lights on Metal and Direct3D.
+
 **Earlier edits.** Camera names, lamp IDs and edit controls carry forward. Photos reopen using the active measurements and current solver. Colors can change from the earlier HRBF rendering. RGB export diagnostics include the solver, measurement revision, SSF hash and selected SPD. Keep a rendered master if you need the exact earlier appearance.
 
 ## Command line and verification

@@ -145,7 +145,7 @@ inline float2 pairDiv(float2 a,float2 b) {
     float q=a.x/b.x;
     return float2(q,(fma(-q,b.x,a.x)+a.y-q*b.y)/b.x);
 }
-inline float3 edgeFit(float3 sensor,CAMERA_PARAMS p) {
+inline float3 edgeFit(float3 sensor,CAMERA_PARAMS p,float shadowScale) {
     float2 v[3];
     int top=0;
     for(int i=0;i<3;i++) {
@@ -161,6 +161,8 @@ inline float3 edgeFit(float3 sensor,CAMERA_PARAMS p) {
         // Normalize to 1.05 = 21/20 without rounding the constant first.
         float2 inverse=pairDiv(float2(21.f,0.f),pairMul(float2(20.f,0.f),v[top]));
         for(int i=0;i<3;i++)v[i]=pairMul(v[i],inverse);
+    } else if(shadowScale!=1.f) {
+        for(int i=0;i<3;i++)v[i]=pairMul(v[i],float2(shadowScale,0.f));
     }
     float2 r=v[0],g=v[1],b=v[2],rg=pairAdd(r,-g),rb=pairAdd(r,-b),gb=pairAdd(g,-b);
     float2 rr=pairMul(r,r),gg=pairMul(g,g),bb=pairMul(b,b);
@@ -186,6 +188,15 @@ inline float3 profileLinear(float3 sensor,float3 x,CAMERA_CUBE table,
     float w=smoothstep(0.f,.002f,lo)*smoothstep(.005f,.020f,hi)*smoothstep(0.f,.002f,hi-lo);
     extended=true;
     if(w==0.f)return matrixValue;
+    // As in Anchor::xyz, measure the weights before scaling. Only the
+    // nonlinear branch receives the temporary exposure and its inverse.
+    const float shadowEnd=.10f, xyzFloor=1.f/84.97f;
+    float shadowScale=1.f,t=0.f;
+    if(hi<shadowEnd) {
+        t=max(0.f,hi/shadowEnd-.5f);
+        shadowScale=shadowEnd*(.75f+t*t)/hi;
+        r*=shadowScale;g*=shadowScale;b*=shadowScale;
+    }
     const float basis[19]={r,g,b,r*(r-g),r*(r-b),g*(g-b),g*(g-r),b*(b-r),
         r*r*(r-g),r*r*(r-b),g*g*(g-r),g*g*(g-b),b*b*(b-r),b*b*(b-g),
         r*g*(r-b),r*b*(r-g),g*b*(g-r),log((r+.005f)/(g+.005f)),log((r+.005f)/(b+.005f))};
@@ -195,7 +206,7 @@ inline float3 profileLinear(float3 sensor,float3 x,CAMERA_CUBE table,
         nn=fma(term, float3(basis[k],basis[k],basis[k]),nn);
     }
     float3 low=triple(p.low),span=triple(p.span);
-    float3 jab=encodeJz(max(nn,1.f/84.97f),p,lut);
+    float3 jab=encodeJz(max(nn,xyzFloor),p,lut);
     if(!all(isfinite(jab)))return jab;
     // Measure distance from either bound directly to avoid cancellation
     // in the uppermost cell. Test support before the cubic ramp rounds to 1.
@@ -203,19 +214,23 @@ inline float3 profileLinear(float3 sensor,float3 x,CAMERA_CUBE table,
     float distance=min(edge.x,min(edge.y,edge.z));
     const float guard=.0001f;
     if(distance>=-guard && distance<=1.f/32+guard) {
-        nn=edgeFit(sensor,p);
-        jab=encodeJz(max(nn,1.f/84.97f),p,lut);
+        nn=edgeFit(sensor,p,shadowScale);
+        jab=encodeJz(max(nn,xyzFloor),p,lut);
         // Subtract the nearest floats first, then restore the tail of each
         // bound. A rounded upper bound can move the extension mask by one ULP.
         edge=min((jab-low)-triple(p.lowTail),(triple(p.high)-jab)+triple(p.highTail))/span;
         distance=min(edge.x,min(edge.y,edge.z));
     }
+    if(hi<shadowEnd) {
+        float confidence=smoothstep(xyzFloor,1.5f*xyzFloor,min(nn.x,min(nn.y,nn.z)));
+        w*=confidence+(1.f-confidence)*smoothstep(0.f,1.f,2.f*t);
+    }
     float3 q=saturate((jab-low)/span);
     w*=smoothstep(0.f,1.f/32,distance);
-    extended=gain>1.f || lo<.002f || hi<.020f || hi-lo<.002f || distance<1.f/32;
+    extended=gain>1.f || lo<.002f || hi<shadowEnd || hi-lo<.002f || distance<1.f/32;
     if(w==0.f)return matrixValue;
     float3 mapped=lookup(table,q,low,span);
-    return decodeJz(mapped,p,lut)*(gain*w)+matrixValue*(1.f-w);
+    return decodeJz(mapped,p,lut)*(gain*w/shadowScale)+matrixValue*(1.f-w);
 }
 
 #ifdef ORIGIN_HLSL

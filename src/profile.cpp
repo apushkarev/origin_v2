@@ -116,19 +116,35 @@ double smooth(double x) {x=std::clamp(x,0.,1.);return x*x*(3-2*x);}
 
 Vec Anchor::xyz(Vec x,bool *extended) const {
     const double gain=std::max(1.,std::max({x.x,x.y,x.z})/1.05);
-    const auto r=std::max(0.,x.x/gain),g=std::max(0.,x.y/gain),b=std::max(0.,x.z/gain);
+    double r=std::max(0.,x.x/gain),g=std::max(0.,x.y/gain),b=std::max(0.,x.z/gain);
     double bottom=std::min({r,g,b}),top=std::max({r,g,b});
     double w=smooth(bottom/.002)*smooth((top-.005)/.015)*smooth((top-bottom)/.002);
     if (extended)*extended=true;
     if (w==0)return linear*x;
+    // Keep the signed and neutral weights in the original signal units.
+    // Evaluate dark colors at a common RGB peak of .075 through .05,
+    // then join the unscaled profile at .10 with matching slope.
+    constexpr double end=.10, floor=1./84.97;
+    double scale=1.,t=0.;
+    if(top<end) {
+        t=std::max(0.,top/end-.5);
+        scale=end*(.75+t*t)/top;
+        r*=scale;g*=scale;b*=scale;
+    }
     const double basis[19]={r,g,b,r*(r-g),r*(r-b),g*(g-b),g*(g-r),b*(b-r),
         r*r*(r-g),r*r*(r-b),g*g*(g-r),g*g*(g-b),b*b*(b-r),b*b*(b-g),
         r*g*(r-b),r*b*(r-g),g*b*(g-r),std::log((r+.005)/(g+.005)),std::log((r+.005)/(b+.005))};
     Vec nn;
-    for (int i=0;i<3;++i) {
+    for (int i=0;i<3;++i)
         for(int k=0;k<19;++k)nn[i]+=coefficients[i][k]*basis[k];
-        nn[i]=std::max(nn[i],1/84.97);
+    if(top<end) {
+        // Saturated shadows can still hit the training floor. Blend to
+        // the signed matrix before the component clamp erases hue detail.
+        const double confidence=smooth((std::min({nn.x,nn.y,nn.z})-floor)/(.5*floor));
+        w*=confidence+(1-confidence)*smooth(2*t);
+        if(w==0)return linear*x;
     }
+    for(int i=0;i<3;++i)nn[i]=std::max(nn[i],floor);
     Vec q=jz::encode(to65*nn)-low;
     double edge=1;
     for(int i=0;i<3;++i) {
@@ -136,10 +152,10 @@ Vec Anchor::xyz(Vec x,bool *extended) const {
         edge=std::min({edge,q[i],1-q[i]});
     }
     w*=smooth(edge*32);
-    if(extended)*extended=(w<1 || gain>1);
+    if(extended)*extended=(w<1 || gain>1 || top<end);
     if(w==0)return linear*x;
     auto mapped=low+span*lookup(cube.data(),q);
-    return (to50*jz::decode(mapped))*(gain*w)+(linear*x)*(1-w);
+    return (to50*jz::decode(mapped))*(gain*w/scale)+(linear*x)*(1-w);
 }
 
 namespace {

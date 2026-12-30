@@ -63,6 +63,14 @@ void verify(const QString &camera,Run run) {
                              {.1,.1025,.1025},{.001,.4,.3},{.009,.008,.011},{3,2,1}};
         rgb.insert(rgb.end(),{{0,0,0},{-.01,.002,.001},{.18,.18,.18},{.5,.23,.08},
                               {.85,.96,.76},{.04,.05,.7},{1.6,1.1,.4},{3.2,2.2,.8},{4,4,4}});
+        // Test the original-signal weights, both ends of the shadow
+        // transition and colors still near the XYZ floor after scaling.
+        for(double top:{.004,.008,.015,.023,.04999,.05,.05001,.065,.09,.09999,.10,.10001}) {
+            rgb.push_back(Vec{.275,.57,1}*top);
+            rgb.push_back(Vec{.08,.08,1}*top);
+            rgb.push_back(Vec{1,.22,.1}*top);
+            rgb.push_back(Vec{.0015,top,top*.35});
+        }
         std::mt19937 rng(2026);
         auto channel=[&]{return double(rng())/rng.max();};
         for(int i=0;i<768;++i)rgb.push_back({channel(),channel(),channel()});

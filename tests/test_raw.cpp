@@ -362,6 +362,40 @@ struct Error {
         }
     }
 };
+void checkProfileShadows() {
+    // Balanced camera RGB from shaded blue paint on an ILCE-7RM3.
+    // Both X and Y used to stick to the training floor at this exposure.
+    const auto lamp=Profile::installed(dataRoot(),"sony-ilce-7rm3").resolve("Sun-50");
+    const Vec blue{.00630023,.0130784,.0229486};
+    bool extended=false;
+    auto xyz=lamp->xyz(blue,&extended);
+    require(extended,"Shadow lookup missing from range extension");
+    Error reference,placement;
+    reference.add(xyz,{.006835817,.007925223,.020273036});
+    const double gain=std::exp2(1.5);
+    placement.add(xyz*gain,lamp->xyz(blue*gain));
+    require(reference.peak<1e-6 && placement.peak<1e-4,"Blue shadow changed hue with placement");
+    double previous=0;
+    for(int i=-192;i<=192;++i) {
+        auto value=lamp->xyz(blue*std::exp2(i/64.));
+        require(value.y>previous,"Blue shadow reversed along the exposure ramp");
+        previous=value.y;
+    }
+    Error fallback;
+    for(Vec v:{Vec{},Vec{-.001,.01,.02},Vec{.02,.02,.02},Vec{.003,.003,.045}})
+        fallback.add(lamp->xyz(v),lamp->linear*v);
+    require(fallback.peak<1e-12,"Signed, neutral or saturated shadow lost its matrix fallback");
+    for(double peak:{.05,.10}) {
+        const Vec v{peak*.42,peak*.62,peak};
+        auto center=lamp->xyz(v,&extended);
+        require(extended==(peak<.10),"Unexpected extension at shadow transition");
+        const Vec delta=v*1e-5;
+        Error slopes;
+        slopes.add((center-lamp->xyz(v-delta))*1e5,(lamp->xyz(v+delta)-center)*1e5);
+        require(slopes.peak<1e-4,"Shadow transition is not smooth");
+    }
+}
+
 template<class F>
 int rows(QString file,F function) {
     QFile table(QString(TEST_DIR)+"/"+file+".csv");
@@ -396,6 +430,7 @@ int main(int argc,char **argv) {
         require(n==864 && srgb.peak<2.e-5 && p3.peak<2.e-5,"Display transform mismatch");
         Catalog data;
         checkTone(data);
+        checkProfileShadows();
         checkDxoCeiling();
         // A clipped blue patch surrounded by intact samples of the same hue.
         RawPhoto patch;
