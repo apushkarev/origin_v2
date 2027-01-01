@@ -1,6 +1,11 @@
-# Compile the same transform as Resolve. Only the shader belongs in Qt resources.
+# Use the Trichromate renderer with the Origin print highlight stage.
 set(ORIGIN_FILM_BUNDLE "" CACHE PATH "Prepacked film library, kernels and OFX renderer")
 if(ORIGIN_FILM_BUNDLE)
+    file(READ "${ORIGIN_FILM_BUNDLE}/trichromate/manifest.json" catalog)
+    string(JSON format GET "${catalog}" version)
+    if(NOT format EQUAL 5)
+        message(FATAL_ERROR "Repack the film bundle with Origin 0.28 or later for print highlight support")
+    endif()
     set(ofx "${ORIGIN_FILM_BUNDLE}")
     set(generated "${ORIGIN_FILM_BUNDLE}")
     foreach(input look.cpp look.h shader_types.h pixel_kernel.inc film_matrices.inc trichromate/manifest.json)
@@ -25,7 +30,7 @@ else()
         COMMAND "${CMAKE_COMMAND}" -E env "PYTHONPATH=${TRICHROMATE_ROOT}/src" PYTHONDONTWRITEBYTECODE=1
                 "${TRICHROMATE_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/film_assets.py"
                 "${TRICHROMATE_ROOT}" "${generated}"
-        DEPENDS cmake/film_assets.py "${ofx}/export_look.py" "${ofx}/FilmPrint.metal"
+        DEPENDS cmake/film_assets.py cmake/combined.py "${ofx}/export_look.py" "${ofx}/FilmPrint.metal"
                 "${ofx}/shader_types.h" ${film_sources}
         COMMENT "Packing Trichromate Oklab film and print looks" VERBATIM)
 endif()

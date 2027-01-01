@@ -19,6 +19,7 @@ struct PreviewUniforms {
     float blacks,shadows,highlights,whites,add,subtract;
     float black[3],inverseRange[3];
     int first[8],count[8];
+    float printStrength;
 };
 struct AnalysisParams { PreviewUniforms grade; int channels; };
 #if !defined(__METAL_VERSION__) && !defined(ORIGIN_HLSL)
@@ -84,10 +85,14 @@ inline float3 sceneGrade(float3 ap1,float gain,constant const PreviewUniforms &p
     return matrixRGB(p.cat,v);
 }
 
+inline float3 displayTransform(float3 v,constant const PreviewUniforms &p) {
+    return standard(matrixRGB(p.toP3,v),p.target,p.to709,printRelease(v,p.target,p.printStrength));
+}
+
 inline float3 beforeDisplay(float3 ap1,float gain,constant const PreviewUniforms &p,
                             device const PreviewSegment *segments,thread float3 &v) {
     v=sceneGrade(ap1,gain,p,segments);
-    return standard(matrixRGB(p.toP3,v),p.target,p.to709);
+    return displayTransform(v,p);
 }
 
 inline float3 acesCctEncode(float3 v) {
@@ -141,7 +146,7 @@ kernel void exportRGB(constant const PreviewUniforms &p [[buffer(0)]],
         packExport(v,0,output,tid);
         return;
     }
-    float3 rgb=p.sceneEncoding?acesCctEncode(v):standard(matrixRGB(p.toP3,v),p.target,p.to709);
+    float3 rgb=p.sceneEncoding?acesCctEncode(v):displayTransform(v,p);
     if(!all(isfinite(v)) || !all(isfinite(rgb))) {
         atomic_store_explicit(stats,1u,memory_order_relaxed);
         return;

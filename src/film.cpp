@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
@@ -29,7 +30,8 @@ struct FilmLibrary {
             return f.readAll();
         };
         manifest=QJsonDocument::fromJson(read("manifest.json")).object();
-        if(manifest["version"]!=4 || manifest["encoding"]!="Oklab-D65-v1")
+        const bool supported=manifest["version"]==5 && manifest["paper_encoding"]=="EV-aL-bL-33-v1";
+        if(!supported || manifest["encoding"]!="Oklab-D65-v1")
             fail("Unsupported Trichromate catalog in "+dir.path());
         auto menu=[&](QString name,QString initial) {
             QSet<QString> ids;
@@ -57,6 +59,20 @@ struct FilmLibrary {
             std::istringstream file(bytes.toStdString(),std::ios::binary);
             auto look=trichromate::Look::read(file,name.toStdString());
             if(int(look.size)!=r["grid_size"].toInt())fail("Invalid grid in "+name);
+            // The photo kernels read one header and 33³ chromaticities
+            // immediately after the original grid. Keep its cubic stride.
+            const auto table=read(name+".paper");
+            constexpr size_t count=1+33*33*33;
+            const size_t offset=look.grid.size();
+            if(table.size()!=count*sizeof(trichromate::RGB) || sha256(table)!=r["paper_sha256"].toString())
+                fail("Invalid print highlight data in "+name);
+            look.grid.resize(offset+count);
+            std::memcpy(look.grid.data()+offset,table.constData(),table.size());
+            const auto gate=look.grid[offset];
+            if(!(gate.x>=1 && gate.y>gate.x && gate.y<=9) ||
+               !std::all_of(look.grid.begin()+offset,look.grid.end(),[](auto v){
+                   return std::isfinite(v.x) && std::isfinite(v.y);
+               }))fail("Invalid highlight response in "+name);
             looks.emplace(pair,std::move(look));
         }
         if(looks.size()!=size_t(stocks.size()*papers.size()))fail("Incomplete Trichromate catalog in "+dir.path());

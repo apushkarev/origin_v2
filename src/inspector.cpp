@@ -90,10 +90,12 @@ Inspector::Inspector(const Catalog &data):catalog(data),defaults(data.defaults) 
     });
     auto *resetAll=panel("resetAll");
     resetAll->setFixedHeight(42);
-    auto *revert=button("revert","Reset all adjustments","reset","Restore the defaults for this photo");
+    auto *revert=button("revert","Reset all adjustments","reset","Reset adjustments and keep crop, rotation and perspective");
     connect(revert,&QPushButton::clicked,this,[this]{
         if(picking)emit pickRequested(false);
-        emit edited(defaults);
+        auto reset=defaults;
+        reset.geometry=current.geometry;
+        emit edited(reset);
     });
     row(resetAll,15,2)->addWidget(revert);
     common->addWidget(resetAll);
@@ -382,6 +384,10 @@ void Inspector::simulation() {
     v->addWidget(title,0,Qt::AlignLeft);
     stock=combo("filmStock",catalog.stockNames);
     paper=combo("filmPaper",catalog.paperNames);
+    for(auto *box:{stock,paper}) {
+        box->setFocusPolicy(Qt::StrongFocus);
+        box->installEventFilter(this);
+    }
     setting(v,"filmStock","Film stock",stock);
     setting(v,"filmPaper","Print medium",paper);
     stack->addWidget(selection);
@@ -405,15 +411,39 @@ void Inspector::simulation() {
     auto *look=section("lookPreset");
     filmMode=combo("filmMode",{"Stock default","Print absolute","Normalized"});
     setting(look,"filmMode","Tone mode",filmMode);
-    for(auto *box:{stock,paper,filmMode})connect(box,&QComboBox::activated,this,[this]{
-        auto e=current;
-        e.film.stock=catalog.stocks.at(stock->currentIndex());
-        e.film.paper=catalog.papers.at(paper->currentIndex());
-        e.film.mode=filmMode->currentIndex();
-        emit edited(e);
+    for(auto *box:{stock,paper,filmMode})connect(box,&QComboBox::activated,this,[this,box]{
+        if(box!=filmMode)box->setFocus(Qt::OtherFocusReason);
+        selectFilm();
     });
     addSliders(look,"lookPreset");
     addSliders(section("trims",false),"trims");
+}
+
+void Inspector::selectFilm() {
+    auto e=current;
+    e.film.stock=catalog.stocks.at(stock->currentIndex());
+    e.film.paper=catalog.papers.at(paper->currentIndex());
+    e.film.mode=filmMode->currentIndex();
+    emit edited(e);
+}
+
+bool Inspector::eventFilter(QObject *watched,QEvent *event) {
+    if((watched==stock || watched==paper) && event->type()==QEvent::KeyPress) {
+        auto *box=static_cast<QComboBox *>(watched);
+        auto *key=static_cast<QKeyEvent *>(event);
+        const int step=key->key()==Qt::Key_Down?1:key->key()==Qt::Key_Up?-1:0;
+        // Leave open popup navigation and modified shortcuts to Qt.
+        if(step && !(key->modifiers() & ~Qt::KeypadModifier) && box->hasFocus() &&
+           box->isEnabled() && !box->view()->isVisible()) {
+            const int next=box->currentIndex()+step;
+            if(next>=0 && next<box->count()) {
+                box->setCurrentIndex(next);
+                selectFilm();
+            }
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched,event);
 }
 
 void Inspector::localTone() {

@@ -57,6 +57,7 @@ QPushButton[segment=true]:checked:disabled { color: #a2a4ac; background: #303136
 QPushButton#spectrum { font: 10px "Menlo", "Consolas", monospace; padding: 0 1px; }
 QComboBox { background: #2d2f33; border: 1px solid #404249; padding: 0 22px 0 9px; border-radius: 5px; }
 QComboBox:hover { border-color: #676971; }
+QComboBox#filmStock:focus, QComboBox#filmPaper:focus { border-color: #ffbe69; }
 QComboBox::drop-down { width: 20px; border: none; }
 QComboBox::down-arrow { image: none; width: 0; }
 QComboBox[flatBox=true] { color: #bec0c6; padding-left: 4px; border-color: transparent; background: transparent; }

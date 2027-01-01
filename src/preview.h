@@ -2,9 +2,15 @@
 #include "processing.h"
 #include "curve_kernel.h"
 #include "scene.h"
+#include <algorithm>
 #include <span>
 
 namespace origin {
+inline float printColorStrength(const Edit &edit) {
+    if(edit.film.enabled)return float(std::clamp(edit.values.value("colorStrength",1.),0.,1.));
+    return 0.f;
+}
+
 // Camera conversion produces packed, signed linear AP1. A SceneBuffer is
 // immutable, so its AP1 allocation stays valid across downstream edits.
 struct ScenePixel {

@@ -25,8 +25,10 @@ signals:
     void beginEdit();
     void endEdit();
 protected:
+    bool eventFilter(QObject *watched,QEvent *event) override;
     void resizeEvent(QResizeEvent *) override;
 private:
+    void selectFilm();
     const Catalog &catalog;
     Edit current,defaults;
     bool raw=false;

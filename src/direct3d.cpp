@@ -29,7 +29,7 @@ namespace {
 static_assert(sizeof(SensorParams)==240 && sizeof(Projection)==60);
 static_assert(sizeof(ScenePixel)==12 && sizeof(Sample)==36 && sizeof(PreviewSegment)==24);
 static_assert(sizeof(CameraUniforms)==832 && sizeof(CameraTransfer)==(kPqIntervals+kInverseIntervals+2)*4);
-static_assert(sizeof(PreviewUniforms)==280 && sizeof(QRgb)==4);
+static_assert(sizeof(PreviewUniforms)==284 && sizeof(QRgb)==4);
 
 void check(HRESULT hr) {
     if(FAILED(hr))throw std::runtime_error(QString("HRESULT 0x%1").arg(UINT(hr),8,16,QChar('0')).toStdString());

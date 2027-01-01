@@ -39,7 +39,7 @@ kernel void fitLight(constant const PreviewUniforms &p [[buffer(0)]],
     int i=p.offset+(tid/p.width)*p.stride+tid%p.width;
     float3 v=sceneGrade(float3(input[i]),p.hasGains?gains[i]:1.f,p,segments);
     if(!p.sceneEncoding) {
-        float3 rgb=standard(matrixRGB(p.toP3,v),p.target,p.to709);
+        float3 rgb=displayTransform(v,p);
         v=linearLight(finishDisplay(rgb,p,segments),p.target);
     }
     if(!all(isfinite(v)))atomic_store_explicit(stats,1u,memory_order_relaxed);

@@ -1,5 +1,6 @@
 """Stage a source-only snapshot for a Windows build, with the matching film renderer."""
 import argparse
+import json
 from pathlib import Path
 import subprocess
 import tarfile
@@ -52,5 +53,13 @@ with tarfile.open(args.archive, 'w:gz', compresslevel=3) as archive:
         add(args.trichromate / 'native/ofx', name, 'build/inputs/film/' + name)
     for name in ['film_matrices.inc', 'pixel_kernel.inc', 'trichromate/manifest.json']:
         add(args.film, name, 'build/inputs/film/' + name)
-    for file in sorted((args.film / 'trichromate').glob('*.bin')):
-        add(file.parent, file.name, 'build/inputs/film/trichromate/' + file.name)
+    library = args.film / 'trichromate'
+    manifest = json.loads((library / 'manifest.json').read_bytes())
+    if manifest['version'] != 5:
+        raise ValueError('Rebuild the film library with print highlight tables before packaging')
+    for look in manifest['looks']:
+        name = look['resource']
+        if Path(name).name != name or not name.endswith('.bin'):
+            raise ValueError(f'Invalid film resource name {name}')
+        for item in (name, name + '.paper'):
+            add(library, item, 'build/inputs/film/trichromate/' + item)

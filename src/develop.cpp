@@ -165,11 +165,13 @@ struct Output : SceneGrade {
     const Edit &edit;
     Matrix postCat;
     int target;
+    float printStrength;
     AutoLevels levels;
     bool active[2][3]{};
     Output(const Edit &e,const Catalog &data,int t)
         :SceneGrade(e.film.enabled?data.defaults:e,data),edit(e),
-         postCat(creativeCat(data,e.values["temp"],e.values["tint"])),target(t) {
+         postCat(creativeCat(data,e.values["temp"],e.values["tint"])),target(t),
+         printStrength(printColorStrength(e)) {
         validateDisplayTarget(target);
         const auto &line=data.defaults.curves[0][0];
         for(int k=0;k<2;++k)for(int c=0;c<3;++c)
@@ -189,7 +191,7 @@ struct Output : SceneGrade {
     }
     // The histogram and the final stretch must see the same manual grade.
     Vec beforeAuto(Vec ap1) const {
-        auto out=openDrt(ap1,target);
+        auto out=openDrt(ap1,target,printStrength);
         const auto &curves=edit.curves[1];
         for(int i=0;i<3;++i)if(active[1][i])out[i]=evaluate(curves[i+1],evaluate(curves[0],out[i]));
         return out;

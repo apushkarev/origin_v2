@@ -1979,6 +1979,25 @@ private slots:
         QVERIFY(frame.direct3dFilm || !qEnvironmentVariableIsSet("ORIGIN_REQUIRE_FILM_D3D12"));
         snapshot("filmActive");
         const auto printed=frame.pixels;
+        for(auto *box:{stock,paper}) {
+            box->setFocus(Qt::TabFocusReason);
+            QTRY_VERIFY(box->hasFocus());
+            const int start=box->currentIndex();
+            const bool first=start==0;
+            QSignalSpy changed(inspector,&Inspector::edited);
+            QTest::keyClick(box,first?Qt::Key_Down:Qt::Key_Up);
+            QCOMPARE(box->currentIndex(),start+(first?1:-1));
+            QCOMPARE(changed.count(),1);
+            QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+            QVERIFY(box->hasFocus());
+            QVERIFY(frame.pixels!=printed);
+            QTest::keyClick(box,first?Qt::Key_Up:Qt::Key_Down);
+            QCOMPARE(box->currentIndex(),start);
+            if(first)QTest::keyClick(box,Qt::Key_Up);
+            QCOMPARE(changed.count(),2);
+            QTRY_VERIFY_WITH_TIMEOUT(w->ready(),15000);
+            QCOMPARE(frame.pixels,printed);
+        }
         num("preTemp")->setValue(8350);num("preTint")->setValue(33);
         QTRY_VERIFY(w->ready());
         const auto adapted=frame.pixels;
@@ -3052,6 +3071,15 @@ private slots:
         QVERIFY(!btn("crop")->isChecked());
         btn("adjust")->click();QTRY_VERIFY(w->ready());
         QCOMPARE(view->nativePixels(),square);
+        num("temp")->setValue(7300);
+        btn("revert")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(num("temp")->value(),6000.);
+        QCOMPARE(view->nativePixels(),square);
+        btn("undo")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(num("temp")->value(),7300.);
+        btn("redo")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(num("temp")->value(),6000.);
+        QCOMPARE(view->nativePixels(),square);
         w.reset();
         auto record=readSidecar(source);
         QCOMPARE(record["framing"].toInt(-1),int(Framing::Camera));
@@ -3066,6 +3094,9 @@ private slots:
         btn("geometryDone")->click();QTRY_VERIFY(w->ready());
         QCOMPARE(item<ImageView>("viewer")->nativePixels(),square);
         btn("revert")->click();QTRY_VERIFY(w->ready());
+        QCOMPARE(item<ImageView>("viewer")->nativePixels(),square);
+        btn("crop")->click();btn("resetCrop")->click();
+        btn("geometryDone")->click();QTRY_VERIFY(w->ready());
         QCOMPARE(item<ImageView>("viewer")->nativePixels(),original);
         w.reset();
 

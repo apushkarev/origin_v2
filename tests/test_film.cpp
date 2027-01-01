@@ -1,5 +1,7 @@
 #include "film.h"
 #include "film_kernel.h"
+#include "display.h"
+#include "hdr_kernel.h"
 #include "raw.h"
 #include "edits.h"
 #include <QCoreApplication>
@@ -98,11 +100,13 @@ static void checkPresentation(Edit grade) {
     grade.film.mode=0;
     check(grade.film.normalizedTone(),"Shipped print should enable Density");
     const FilmPass stock{FilmKey(grade)};
-    // These samples stay below 2.5x in the stock catalog. Allow two stops
-    // to catch spikes when a print divides by a near-zero luminance.
+    // Check the actual gain in D50 Y as well as the blue channel. The
+    // calibrated Vericolor III / Endura Premier sample measures +2.00023
+    // EV in B in both Trichromate and Origin, with a decrease in Y.
     for(auto v:blues) {
         const auto print=stock.apply(v);
-        check(luma(print)>0 && print.z>std::max(print.x,print.y) && print.z<4*v.z,
+        check(luma(print)>0 && luma(print)<4*luma(filmInputAP1(v)),"Invalid blue light luminance");
+        check(print.z>std::max(print.x,print.y) && print.z<std::exp2(2.001)*v.z,
               "Saturated blue light lost or amplified excessively");
     }
     check(stock.renderer.shaperMapping().anchor==.18f,"Normalized anchor must remain 18% grey");
@@ -130,7 +134,38 @@ static void checkPresentation(Edit grade) {
     }
 }
 
+static void checkCombined(const FilmPass &pass) {
+    auto base=pass.look;
+    const size_t offset=size_t(base.size)*base.size*base.size;
+    check(base.grid.size()==offset+1+33*33*33,"Missing paper table");
+    // Move only the transition beyond the test range. Both paths retain
+    // this pair's actual shaper, calibration and brightness presentation.
+    base.grid[offset]={20,22,0};
+    const trichromate::Renderer original(base,pass.controls);
+    double change=0;
+    for(int ev:{-6,0,1,2,3,4,6,9,10}) {
+        const double gain=std::exp2(ev);
+        const trichromate::WorkingRGB xyz{.16*gain,.18*gain,.32*gain};
+        const auto a=original.linearXYZ(xyz),b=pass.renderer.linearXYZ(xyz);
+        check(a.y==b.y,"Paper changed the print luminance");
+        if(ev<=1)check(a.x==b.x && a.z==b.z,"Paper changed the low end of the print");
+        change=std::max(change,std::abs(a.z-b.z));
+    }
+    check(change>1e-5,"No paper colour in highlights");
+}
+
+static void checkPrintDisplay() {
+    for(int target:{0,1,int(hdr::Target)})for(double scale:{.01,1.,20.}) {
+        const Vec scene=Vec{.12,.18,.32}*scale;
+        auto ordinary=openDrt(scene,target),combined=openDrt(scene,target,1.f);
+        const auto change=std::abs(ordinary.x-combined.x)+std::abs(ordinary.z-combined.z);
+        if(target==hdr::Target || scale<=1.)check(change==0,"Unexpected print display adjustment");
+        else check(change>1e-4,"Missing print display adjustment");
+    }
+}
+
 static void checkLooks(const Catalog &catalog) {
+    checkPrintDisplay();
     auto e=catalog.defaults;
     check(!e.film.enabled && catalog.stocks.size()>=17 && catalog.papers.size()>=4 &&
           catalog.stocks.contains(e.film.stock) && catalog.papers.contains(e.film.paper),
@@ -162,6 +197,8 @@ static void checkLooks(const Catalog &catalog) {
         auto defaults=catalog.defaults;
         defaults.film.stock=stock;defaults.film.paper=paper;
         checkPresentation(defaults);
+        defaults.film.enabled=true;
+        checkCombined(FilmPass{FilmKey(defaults)});
         auto original=e.film;
         for(int mode:{0,1,2}) {
             original.mode=mode;

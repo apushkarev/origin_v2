@@ -22,8 +22,25 @@ inline float3 matrixRGB(constant const float *m,float3 v) {
 #include <algorithm>
 #include <cmath>
 namespace origin::drt {
-using std::atan2, std::clamp, std::exp, std::exp2, std::fmod, std::log, std::pow, std::sqrt;
+using std::atan2, std::clamp, std::exp, std::exp2, std::fmod, std::log, std::log2, std::pow, std::sqrt;
 #endif
+
+// Combined was evaluated for SDR. Use D50 Y at the entrance to
+// OpenDRT, after the film, trims, scene curves and final adaptation.
+#if defined(__METAL_VERSION__) || defined(ORIGIN_HLSL)
+inline float printRelease(float3 v,int target,float strength) {
+#else
+inline float printRelease(Vec v,int target,float strength) {
+#endif
+    if(strength<=0)return 0;
+#ifndef ORIGIN_HLSL
+    if(target==hdr::Target)return 0;
+#endif
+    const float y=float(v.x)*.284528f+float(v.y)*.67166552f+float(v.z)*.04380648f;
+    if(y<=.18f)return 0;
+    const float t=clamp((log2(y/.18f)-.5f)/2.5f,0.f,1.f);
+    return strength*t*t*(3-2*t);
+}
 
 // One tone scale, gamut mapping and transfer function for CPU export and
 // GPU preview. The CPU transforms the primaries at double precision.
@@ -42,13 +59,13 @@ inline float drtCode(float x,float softness,float scale,bool linearLight=false) 
 }
 #if defined(__METAL_VERSION__) || defined(ORIGIN_HLSL)
 #ifdef ORIGIN_HLSL
-inline float3 standard(float3 p,int target,float p3To709[9]) {
+inline float3 standard(float3 p,int target,float p3To709[9],float release) {
 #else
-inline float3 standard(float3 p,int target,constant const float *p3To709) {
+inline float3 standard(float3 p,int target,constant const float *p3To709,float release) {
 #endif
     const float lift=dot(p,float3(.25f,.2f,.55f))*.35f+.005f;
 #else
-inline Vec standard(Vec p,int target,const Matrix &to709,const Matrix &fromP3) {
+inline Vec standard(Vec p,int target,const Matrix &to709,const Matrix &fromP3,float release) {
     const float lift=float(p.dot({.25,.2,.55}))*.35f+.005f;
 #endif
     float r=float(p.x)*.65f+lift,g=float(p.y)*.65f+lift,b=float(p.z)*.65f+lift;
@@ -89,10 +106,10 @@ inline Vec standard(Vec p,int target,const Matrix &to709,const Matrix &fromP3) {
     g+=cyan;b-=cyan;
 
     const float low=1+4*pu*(.25f+.5f*wr+.1f*wb);
-    const float high=(1-d*.5f*wr)*(1-.25f*d);
+    const float high=(1-d*.5f*(1-release)*wr)*(1-.25f*(1-release)*d);
     float purity=pow(1-pow(pt,low),high);
     purity*=1+.4f*exp(-4*d*d)*u*u*u*u;
-    purity*=1-.8f*exp(-5*d*d)*pow(pt,1/1.4f);
+    purity*=1-(.8f-.3f*release)*exp(-5*d*d)*pow(pt,1/1.4f);
     r=r*purity+(1-purity);g=g*purity+(1-purity);b=b*purity+(1-purity);
     const float sat=(r*.25f+g*.2f+b*.55f)*.35f;
     r=(r-sat)/.65f;g=(g-sat)/.65f;b=(b-sat)/.65f;

@@ -23,7 +23,8 @@ Matrix compose(const Matrix &a,const Matrix &b) {
 }
 Matrix ap1ToDisplayP3() {return compose(toP3,ap1To65);}
 Matrix displayP3To709() {return compose(to709,fromP3);}
-Vec openDrt(Vec ap1,int target) {
-    return drt::standard(toP3*(ap1To65*ap1),target,to709,fromP3);
+Vec openDrt(Vec ap1,int target,float printStrength) {
+    return drt::standard(toP3*(ap1To65*ap1),target,to709,fromP3,
+                         drt::printRelease(ap1,target,printStrength));
 }
 } // namespace origin

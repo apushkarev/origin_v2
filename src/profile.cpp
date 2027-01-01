@@ -20,6 +20,20 @@ QString sha256(const QByteArray &data) {
 // Resolve each library independently, so installing a new set of looks never
 // hides the camera library (or vice versa). Never depend on the launch cwd.
 static QString libraryRoot(const QString &index) {
+    const auto available=[&](const QString &path) {
+        if(!QFileInfo::exists(path))return false;
+        // An automatic app upgrade leaves sibling data folders intact.
+        // v4 has no print tables. Prefer the factory library until repacked.
+        if(index=="trichromate/manifest.json") {
+            QFile file(path);
+            if(file.open(QIODevice::ReadOnly) && file.size()<=32*1024*1024 &&
+               QJsonDocument::fromJson(file.readAll()).object()["version"]==4) {
+                qWarning("Skipping legacy Trichromate v4 catalog at %s",qPrintable(path));
+                return false;
+            }
+        }
+        return true;
+    };
     const QDir bin(QCoreApplication::applicationDirPath());
     QDir dir=bin;
 #ifdef Q_OS_MACOS
@@ -27,10 +41,10 @@ static QString libraryRoot(const QString &index) {
     if(bundle)dir=QDir(QDir::cleanPath(bin.absoluteFilePath("../../..")));
 #endif
     const auto adjacent=dir.absoluteFilePath("config/data");
-    if(QFileInfo::exists(adjacent+"/"+index))return adjacent;
+    if(available(adjacent+"/"+index))return adjacent;
     // build/Origin 2.app and build/dev/Origin 2.app share the SSF Works install path.
     for(int i=0;i<2 && dir.cdUp();++i) {
-        if(dir.exists("CMakeLists.txt") && dir.exists("src/main.cpp") && dir.exists("config/data/"+index))
+        if(dir.exists("CMakeLists.txt") && dir.exists("src/main.cpp") && available(dir.absoluteFilePath("config/data/"+index)))
             return dir.absoluteFilePath("config/data");
     }
 #ifdef Q_OS_MACOS

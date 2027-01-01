@@ -13,7 +13,7 @@ float3 sceneAt(int i,PreviewUniforms p) {
 }
 
 float3 displayOf(float3 v,PreviewUniforms p) {
-    float3 rgb=standard(matrixRGB(p.toP3,v),p.target,p.to709);
+    float3 rgb=standard(matrixRGB(p.toP3,v),p.target,p.to709,printRelease(v,p.target,p.printStrength));
     if(!all(isfinite(rgb)))InterlockedOr(status[0],1u);
     [unroll] for(int c=0;c<3;c++) {
         float code=curve(curve(rgb[c],4,p,segments),c+5,p,segments);

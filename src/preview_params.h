@@ -67,6 +67,7 @@ inline void configure(const PreviewPass &job,PreviewUniforms &p,std::vector<Prev
     p.width=job.area.width();p.height=job.area.height();
     p.offset=job.area.y()*job.stride+job.area.x();p.stride=job.stride;
     p.sx=job.sx;p.sy=job.sy;p.target=job.target;p.hasGains=bool(job.gpuGains) || !job.gains.empty();
+    p.printStrength=printColorStrength(job.edit);
 #ifdef ORIGIN_D3D12
     if(job.directGains)p.hasGains=1;
 #endif
