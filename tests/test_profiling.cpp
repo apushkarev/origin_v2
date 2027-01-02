@@ -118,6 +118,10 @@ void caching() {
         verify(test.testSource==p.camera && test.ssfHash==p.ssfHash && test.lights.size()==56,
                "Test sensor provenance or calibration lost");
     }
+    const auto a6300=Profile::installed(dataRoot(),"sony-ilce-6300");
+    const auto a6400=Profile::installed(dataRoot(),"sony-ilce-6400");
+    verify(a6300.testSource.isEmpty() && a6300.ssfHash!=a6400.ssfHash,
+           "Sony ILCE-6300 needs its own measured sensitivities");
     const auto z6=Profile::installed(dataRoot(),"nikon-z6");
     const auto zf=Profile::installed(dataRoot(),"nikon-z-f");
     verify(z6.testSource.isEmpty() && z6.ssfHash!=zf.ssfHash,"Z6 needs its own measured sensitivities");
@@ -133,7 +137,7 @@ int installedCameras() {
     const auto root=dataRoot();
     const auto entries=QJsonDocument::fromJson(read(root+"/cameras/index.json")).object()["cameras"].toObject();
     const auto names=Profile::installedNames(root);
-    verify(entries.size()>=61 && entries.size()==names.size(),"Incomplete installed camera library");
+    verify(entries.size()>=62 && entries.size()==names.size(),"Incomplete installed camera library");
     for(const auto &key:entries.keys()) {
         const auto p=Profile::installed(root,key);
         if(p.testSource.isEmpty())++measured;

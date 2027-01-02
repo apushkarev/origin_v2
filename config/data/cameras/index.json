@@ -255,6 +255,11 @@
       "revision": "3a06ffe6b981c8f8",
       "sha256": "3a06ffe6b981c8f83caa019c544fd5fdaa4848421acdc577826502d361db8db2"
     },
+    "sony-ilce-6300": {
+      "measurement": "sony-ilce-6300/01a7341a218b878e.ssf-camera.json",
+      "revision": "01a7341a218b878e",
+      "sha256": "01a7341a218b878e3eca80dd788a2584d43ffc86f9a3589abfa4c119556f6e99"
+    },
     "sony-ilce-6400": {
       "measurement": "sony-ilce-6400/eeaf4101c51cb8ec.ssf-camera.json",
       "revision": "eeaf4101c51cb8ec",

@@ -607,6 +607,7 @@ private slots:
         check("NIKON CORPORATION","NIKON Z 6_3",{});
         check("NIKON CORPORATION","NIKON Z62",{});
         check("NIKON CORPORATION","NIKON Z 5",{});
+        check("SONY","SONY ILCE-6300","Sony ILCE-6300");
         check("DJI","L1D-20c","Hasselblad L1D-20c");
         check("FUJIFILM","GFX100","Fujifilm GFX 100");
         check("Insta360","X5","Arashi Vision Insta360 X5");

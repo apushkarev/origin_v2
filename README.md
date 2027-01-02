@@ -60,7 +60,7 @@ Both [scene formats](MANUAL.md#export) default to **Conversion only**. Choose **
 
 ## Supported cameras
 
-Origin selects a profile from the file’s make and model. Click the filename to see the camera and active revision in **Photo info**. The [camera library](config/data/cameras/index.json) has 57 camera-specific profiles and four proxy profiles.
+Origin selects a profile from the file’s make and model. Click the filename to see the camera and active revision in **Photo info**. The [camera library](config/data/cameras/index.json) has 58 camera-specific profiles, two test profiles and two proxies.
 
 ### Studio profiles
 
@@ -91,15 +91,25 @@ The following 51 models use measurements from the [rawtoaces-data repository](ht
 
 ### Image Engineering measurements
 
-The **Nikon Z6** uses [Image Engineering’s Z6 measurement](https://cameraspectra.alexmihai.org/cameras/nikon-z-6/) from the April 2024 workbook, via Camera Spectra. Origin uses the RGB sensitivities from 380 to 695 nm at 5 nm intervals. [Camera Spectra lists the upstream license as unknown](https://cameraspectra.alexmihai.org/about/). See the [source notes](licenses/Spectral-reference.txt).
+| Make | Model | Measurement | Status |
+| --- | --- | --- | --- |
+| Nikon | [Z6](config/data/cameras/nikon-z6/23cf279869dbe6f8.ssf-camera.json) | [Camera Spectra](https://cameraspectra.alexmihai.org/cameras/nikon-z-6/) | Camera-specific |
+| Sony | [α6300 (ILCE-6300)](config/data/cameras/sony-ilce-6300/01a7341a218b878e.ssf-camera.json) | [Camera Spectra](https://cameraspectra.alexmihai.org/cameras/sony-ilce-6300/) | Provisional, pending testing in more lighting conditions |
+
+Both profiles use the April 2024 Image Engineering workbook. Origin uses the RGB sensitivities from 380 to 695 nm at 5 nm intervals. [Camera Spectra lists the upstream license as unknown](https://cameraspectra.alexmihai.org/about/). See the [source notes](licenses/Spectral-reference.txt).
+
+### Test and proxy profiles
+
+These four profiles copy the spectral sensitivities of another camera. Click the filename to see the source camera in **Photo info**.
+
+| Camera | Type | Copied from | Color accuracy |
+| --- | --- | --- | --- |
+| [Nikon D3400](config/data/cameras/nikon-d3400/bf64ac5588ce8661.ssf-camera.json) | Test | [Nikon D3500](config/data/cameras/nikon-d3500/071a9708462b481a.ssf-camera.json) | Uncalibrated, for [highlight recovery tests](MANUAL.md#nikon-d3400-and-d5600-test-profiles) |
+| [Nikon D5600](config/data/cameras/nikon-d5600/1385f8a1b93be06d.ssf-camera.json) | Test | [Nikon D3500](config/data/cameras/nikon-d3500/071a9708462b481a.ssf-camera.json) | Uncalibrated, for [highlight recovery tests](MANUAL.md#nikon-d3400-and-d5600-test-profiles) |
+| [Nikon Z5 II](config/data/cameras/nikon-z5-ii/f7c7f35d7c5f15b5.ssf-camera.json) | Proxy | [Nikon Z f](config/data/cameras/nikon-z-f/04622feb23ae8a67.ssf-camera.json) | Provisional, pending a verified Z5 II measurement |
+| [Nikon Z6 II](config/data/cameras/nikon-z6-ii/cce4f504ca81dd94.ssf-camera.json) | Proxy | [Nikon Z f](config/data/cameras/nikon-z-f/04622feb23ae8a67.ssf-camera.json) | Provisional, pending a verified Z6 II measurement |
 
 **File support depends on the recording mode.** Origin reads compatible Bayer ARW, CR2, CR3, DNG, NEF, ORF, RAF and RW2 files and integer RGB Linear DNGs. X-T3 and X-T4 require camera RGB Linear DNGs. The D21 profile also needs a compatible DNG. Origin has no ARRIRAW reader. See [input requirements](MANUAL.md#camera-matching-and-file-formats).
-
-### Proxy profiles
-
-The **Nikon Z6 II** and **Z5 II** each use a copy of the [studio Nikon Z f measurement](config/data/cameras/nikon-z-f/04622feb23ae8a67.ssf-camera.json). **Photo info** identifies the donor. Color accuracy on these two bodies is provisional until we can verify their own measurements.
-
-The Nikon D3400 and D5600 borrow the D3500 SSF for [highlight recovery tests](MANUAL.md#nikon-d3400-and-d5600-test-profiles). Their color is uncalibrated.
 
 ## Acknowledgements and license
 

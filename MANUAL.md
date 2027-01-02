@@ -358,6 +358,10 @@ The supplied Stylus 1 profile covers the camera’s `STYLUS1,1s` identifier in O
 
 Other three-channel Olympus Bayer ORFs with usable LibRaw color data can open with **LibRaw matrix** when there is no installed SSF. Matrix conversion supports As shot and Sampled WB and creative CAT. The spectral Scene light choices require a matching SSF.
 
+### Sony α6300 (ILCE-6300)
+
+Open an ARW and click the filename to check for **Sony ILCE-6300** in **Photo info**. Origin uses [Image Engineering’s α6300 measurement](README.md#image-engineering-measurements). This profile is provisional. Start with **As shot**, choose the scene light that matched the photograph and check neutral grays, reds and oranges under daylight and warm indoor light.
+
 ### Nikon Z6, Z6 II and Z5 II
 
 The original Z6 has its own [Image Engineering measurement](README.md#image-engineering-measurements). The Z6 II and Z5 II use the studio Z f sensitivities. Each file still supplies its own sensor levels and as-shot white balance. **Photo info** identifies the Z f as the donor. Check color against a reference if accuracy matters.

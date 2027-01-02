@@ -235,7 +235,7 @@ HDR PQ output defaults to on for macOS and is unavailable on other platforms. To
 The default tests use the installed camera library, generated Linear DNGs, numerical fixtures and temporary projects. To exercise the source copy, unset `ORIGIN_DATA` and `ORIGIN_TRICHROMATE` and avoid adjacent data overrides.
 
 - `native_ui` checks model selection through LibRaw, including regional aliases, similar model names and matrix-only fallbacks. Synthetic metadata checks cannot certify every camera’s native compression modes.
-- `spectral_profiling` builds the daylight transform for all 61 entries. [Independent SciPy probes](tests/phs_reference.py) cover 57 camera-specific profiles at the 56 standard lights and 4570 K, for 3,249 combinations. D3400, D5600, Z6 II and Z5 II use separate donor checks.
+- `spectral_profiling` builds the daylight transform for all 62 entries. [Independent SciPy probes](tests/phs_reference.py) cover 58 camera-specific profiles at the 56 standard lights and 4570 K, for 3,306 combinations. D3400, D5600, Z6 II and Z5 II use separate donor checks.
 - `camera_metal` compares CPU and Metal in linear AP1 across installed cameras and lights, including extrapolation flags. To require the GPU paths on a Mac, run the command below.
 
 ```sh
@@ -333,7 +333,7 @@ CLI export requires a new output path. Use `--acescct` with TIFF or a `.exr` out
 python3 tests/verify_scene.py /tmp/chart.exr /tmp/chart-aces.tif --chart
 ```
 
-For DSC_9435, compare each output with the independent decoder, SSF Works and Trichromate calculations at 864 sampled sites. The reference tolerance is one 16-bit code value. [reference.py](tests/reference.py) regenerates the committed CSV fixtures and calibration record from the adjacent projects and the original captures. It checks the measured Honeycomb spectrum and uses an independent SciPy cubic spline. [phs_reference.py](tests/phs_reference.py) regenerates separate probes for the 57 camera-specific profiles at the 56 standard lights and 4570 K. These checks establish numerical parity. Physical color accuracy depends on the capture light, chart and calibration.
+For DSC_9435, compare each output with the independent decoder, SSF Works and Trichromate calculations at 864 sampled sites. The reference tolerance is one 16-bit code value. [reference.py](tests/reference.py) regenerates the committed CSV fixtures and calibration record from the adjacent projects and the original captures. It checks the measured Honeycomb spectrum and uses an independent SciPy cubic spline. [phs_reference.py](tests/phs_reference.py) regenerates separate probes for the 58 camera-specific profiles at the 56 standard lights and 4570 K. These checks establish numerical parity. Physical color accuracy depends on the capture light, chart and calibration.
 
 ## Scope of this build
 
@@ -352,7 +352,7 @@ The [GNU GPL v3.0 only](LICENSE) applies to the original Origin source. The rend
 | OpenBLAS | Windows CBLAS and LAPACK from [OpenBLAS 0.3.34](https://github.com/OpenMathLib/OpenBLAS/tree/v0.3.34). The Windows package includes its [license](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/LICENSE) in `licenses/OpenBLAS.txt`. |
 | LibRaw | Sensor decoding under the [LGPL 2.1](licenses/LibRaw-LGPL.txt) option. See [LibRaw and dcraw credits](licenses/LibRaw-COPYRIGHT.txt). |
 | RAW-to-ACES | Camera measurements under [Apache 2.0](licenses/RAW-to-ACES-data.txt). Each imported file records the original source and checksum. |
-| Image Engineering | Nikon Z6 camera sensitivities. [Sources and upstream license status](licenses/Spectral-reference.txt). |
+| Image Engineering | Nikon Z6 and Sony ILCE-6300 camera sensitivities. [Sources and upstream license status](licenses/Spectral-reference.txt). |
 | Spectral references | [CMP, NIST skin reflectances, CIE illuminants and outdoor daylight credits](licenses/Spectral-reference.txt). The outdoor spectra are credited to Morimoto, Zhang, Fukuda and Uchikawa under CC BY 4.0. |
 | JPEG and ZIP | [libjpeg-turbo](licenses/libjpeg-turbo.md) uses the [IJG terms](licenses/libjpeg-ijg.txt) and three-clause BSD license. This software is based in part on the work of the Independent JPEG Group. ZIP uses [zlib](https://zlib.net/zlib_license.html). |
 | JPEG XL | [libjxl](licenses/libjxl.txt) and [patent notice](licenses/libjxl-patents.txt), [Brotli](licenses/Brotli.txt), [Highway](licenses/Highway.txt) and its [BSD notice](licenses/Highway-BSD3.txt), [Little CMS](licenses/LCMS2.txt) |
