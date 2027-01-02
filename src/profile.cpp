@@ -290,7 +290,8 @@ QString Profile::cameraName(const QString &key) {
     static const QMap<QString,QString> names{
         {"canon-eos-r5-mark-ii","Canon EOS R5 Mark II"},{"canon-eos-r6-mark-ii","Canon EOS R6 Mark II"},
         {"nikon-d3400","Nikon D3400"},{"nikon-d3500","Nikon D3500"},{"nikon-d5600","Nikon D5600"},
-        {"nikon-z-f","Nikon Z f"},{"leica-m9","Leica M9"},
+        {"nikon-z-f","Nikon Z f"},{"nikon-z6","Nikon Z6"},
+        {"nikon-z6-ii","Nikon Z6 II"},{"nikon-z5-ii","Nikon Z5 II"},{"leica-m9","Leica M9"},
         {"olympus-stylus-1","Olympus Stylus 1"},{"olympus-xz-2","Olympus XZ-2"}};
     return names.value(key);
 }
@@ -354,7 +355,10 @@ Profile Profile::fromEntry(const QString &root,const QString &cameraKey,const QJ
           measurementKey(p.camera)==cameraKey && (expected.isEmpty() || expected==p.camera),"Camera mismatch");
     if(m.contains("test_source")) {
         p.testSource=m["test_source"].toString();
-        check(p.testSource=="Nikon D3500" && (cameraKey=="nikon-d3400" || cameraKey=="nikon-d5600"),
+        static const QMap<QString,QString> sources{
+            {"nikon-d3400","Nikon D3500"},{"nikon-d5600","Nikon D3500"},
+            {"nikon-z5-ii","Nikon Z f"},{"nikon-z6-ii","Nikon Z f"}};
+        check(!p.testSource.isEmpty() && p.testSource==sources.value(cameraKey),
               "Unexpected test camera");
     }
     auto coverage=list(ssf["original_nm"],2);

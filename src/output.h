@@ -47,7 +47,7 @@ struct ExportOptions {
     void validate(int target=0) const;
 };
 
-bool exportPathAvailable(const QString &path,const ExportOptions &options);
+bool exportPathAvailable(const QString &path);
 QString nextExportPath(const QString &folder,const QString &source,const ExportOptions &options,
                        QSet<QString> *reserved=nullptr);
 void encodeExr(const QString &file,QSize size,std::span<const ScenePixel> linear);

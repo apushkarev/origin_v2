@@ -220,6 +220,21 @@
       "revision": "04622feb23ae8a67",
       "sha256": "04622feb23ae8a67a2e4229474c96cd856b0df307ed349bdd77e534750eaa713"
     },
+    "nikon-z5-ii": {
+      "measurement": "nikon-z5-ii/f7c7f35d7c5f15b5.ssf-camera.json",
+      "revision": "f7c7f35d7c5f15b5",
+      "sha256": "f7c7f35d7c5f15b57c619b50b2145fefdae8d37e26270742d8d93a8445119f2f"
+    },
+    "nikon-z6": {
+      "measurement": "nikon-z6/23cf279869dbe6f8.ssf-camera.json",
+      "revision": "23cf279869dbe6f8",
+      "sha256": "23cf279869dbe6f87d4a9b0f5c634fa407f42ba0dc3e895302cd507b39dee2ab"
+    },
+    "nikon-z6-ii": {
+      "measurement": "nikon-z6-ii/cce4f504ca81dd94.ssf-camera.json",
+      "revision": "cce4f504ca81dd94",
+      "sha256": "cce4f504ca81dd9495f21480111e27d06f9b758f8b8e20232e6e6ab8890929fc"
+    },
     "olympus-stylus-1": {
       "measurement": "olympus-stylus-1/5ee0d51e48e42dcc.ssf-camera.json",
       "revision": "5ee0d51e48e42dcc",

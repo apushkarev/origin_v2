@@ -7,7 +7,6 @@
 #include "preview.h"
 #include "preview_kernel.h"
 #include "film.h"
-#include "edits.h"
 #include "display.h"
 #include "fit.h"
 #include "publish.h"
@@ -1154,7 +1153,6 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
     const Edit &gradeEdit=conversionOnly?catalog.defaults:edit;
     const bool recipe=options.format==FileFormat::Recipe;
     if(xyz && QFileInfo::exists(dest))fail("Choose a new DNG filename to protect existing RAW files.");
-    if(!preview && !recipe && !xyz)checkExportRecord(dest);
     const auto mapping=edit.geometry.map(size());
     const auto native=mapping.frame.size();
     const int w=native.width(),h=native.height(),bits=options.bits();
@@ -1428,7 +1426,6 @@ QJsonObject RawPhoto::developOutput(const QString &dest,const Edit &stored,const
         report["settings"]=stored.json();
         if(exr)encodeExr(dest,destSize,linear);
         else encodeRGB(dest,options,destSize,target,pixels,report);
-        writeExportRecord(dest,report);
     }
     return report;
 }

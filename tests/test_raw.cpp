@@ -285,10 +285,9 @@ void checkSpatialExport(RawPhoto &patch,const Profile &p,const Catalog &data) {
         auto dest=tmp.filePath(name+".tif");
         ExportOptions options;
         options.gpu=false;options.zip=false; // Inspect the uncompressed RGB strip.
-        patch.exportImage(dest,edit,data,0,options);
-        QFile record(dest+".edits.json");
-        require(record.open(QIODevice::ReadOnly) &&
-            QJsonDocument::fromJson(record.readAll()).object()["settings"].toObject()==edit.json(),"TIFF edit record");
+        const auto report=patch.exportImage(dest,edit,data,0,options);
+        require(report["settings"].toObject()==edit.json(),"TIFF render settings");
+        require(!QFile::exists(dest+".edits.json"),"Unexpected TIFF edit record");
         QFile tiff(dest);require(tiff.open(QIODevice::ReadOnly),"Spatial export");
         auto bytes=tiff.readAll().right(121*6);
         for(int j=0;j<121;++j) {

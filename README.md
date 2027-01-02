@@ -60,7 +60,7 @@ Both [scene formats](MANUAL.md#export) default to **Conversion only**. Choose **
 
 ## Supported cameras
 
-Origin selects a profile from the file’s make and model. Click the filename to see the camera and active revision in **Photo info**. The [camera library](config/data/cameras/index.json) has 56 camera-specific profiles and two test profiles.
+Origin selects a profile from the file’s make and model. Click the filename to see the camera and active revision in **Photo info**. The [camera library](config/data/cameras/index.json) has 57 camera-specific profiles and four proxy profiles.
 
 ### Studio profiles
 
@@ -89,9 +89,15 @@ The following 51 models use measurements from the [rawtoaces-data repository](ht
 | Panasonic | DC-GX9 |
 | Sony | DSC-RX100M4, ILCE-6400, ILCE-7CM2, ILCE-7M3, ILCE-7M4, ILCE-7RM2, ILCE-7RM3, ILCE-7RM4, ILCE-7SM2, ILCE-7SM3, ILCE-9 |
 
+### Image Engineering measurements
+
+The **Nikon Z6** uses [Image Engineering’s Z6 measurement](https://cameraspectra.alexmihai.org/cameras/nikon-z-6/) from the April 2024 workbook, via Camera Spectra. Origin uses the RGB sensitivities from 380 to 695 nm at 5 nm intervals. [Camera Spectra lists the upstream license as unknown](https://cameraspectra.alexmihai.org/about/). See the [source notes](licenses/Spectral-reference.txt).
+
 **File support depends on the recording mode.** Origin reads compatible Bayer ARW, CR2, CR3, DNG, NEF, ORF, RAF and RW2 files and integer RGB Linear DNGs. X-T3 and X-T4 require camera RGB Linear DNGs. The D21 profile also needs a compatible DNG. Origin has no ARRIRAW reader. See [input requirements](MANUAL.md#camera-matching-and-file-formats).
 
-### Temporary test profiles
+### Proxy profiles
+
+The **Nikon Z6 II** and **Z5 II** each use a copy of the [studio Nikon Z f measurement](config/data/cameras/nikon-z-f/04622feb23ae8a67.ssf-camera.json). **Photo info** identifies the donor. Color accuracy on these two bodies is provisional until we can verify their own measurements.
 
 The Nikon D3400 and D5600 borrow the D3500 SSF for [highlight recovery tests](MANUAL.md#nikon-d3400-and-d5600-test-profiles). Their color is uncalibrated.
 

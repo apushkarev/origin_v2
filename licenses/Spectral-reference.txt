@@ -18,3 +18,13 @@ https://creativecommons.org/licenses/by/4.0/
 Four selections were averaged into 5 nm bands and normalized by peak
 power. The remaining reference lights include CIE illuminants and
 Planckian spectra.
+
+Nikon Z6 camera sensitivities
+Image Engineering GmbH & Co. KG, April 2024 workbook, via Camera Spectra
+https://cameraspectra.alexmihai.org/cameras/nikon-z-6/
+prf-ie2024-nikon-z6-cq-occ32, revision 1
+Origin uses 64 relative RGB samples from 380 to 695 nm at 5 nm intervals,
+preserving the channel ratios.
+The optical setup and upstream license are undocumented. Origin makes no
+license grant for these measurements. See the source before redistribution.
+https://cameraspectra.alexmihai.org/about/

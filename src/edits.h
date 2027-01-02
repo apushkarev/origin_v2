@@ -11,6 +11,4 @@ bool restoreSettings(const QJsonObject &record,const Catalog &catalog,Edit &edit
                      const QStringList &lights,const QString &matrixCamera={});
 QJsonObject writeSidecar(const QString &source,const Edit &edit,Framing crop,const QJsonObject &expected,
                          const std::optional<QByteArray> &rejected=std::nullopt);
-void checkExportRecord(const QString &output);
-void writeExportRecord(const QString &output,QJsonObject record);
 } // namespace origin

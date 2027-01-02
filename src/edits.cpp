@@ -191,22 +191,4 @@ QJsonObject writeSidecar(const QString &source,const Edit &edit,Framing crop,con
     if(rejected || expected!=record)store(path,record);
     return record;
 }
-
-void checkExportRecord(const QString &output) {
-    auto path=output+".edits.json";
-    auto filename=QFileInfo(output).fileName();
-    if(QFileInfo::exists(path) || QFileInfo(path).isSymLink()) {
-        auto previous=QJsonDocument::fromJson(readBytes(path).value_or(QByteArray{})).object();
-        if(previous["exportedImage"]!=filename || previous["exportRecord"]!="origin-export-1")
-            fail("An unrelated JSON file already exists at "+path);
-    }
-}
-
-void writeExportRecord(const QString &output,QJsonObject record) {
-    checkExportRecord(output);
-    auto path=output+".edits.json";
-    auto filename=QFileInfo(output).fileName();
-    record["exportedImage"]=filename;record["exportRecord"]="origin-export-1";
-    store(path,record);
-}
 } // namespace origin

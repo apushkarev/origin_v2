@@ -435,7 +435,13 @@ void verify() {
     check(o.zip && o.lossless,"Expected ZIP TIFF and lossless JPEG XL defaults");
     o.zip=false; // Read the packed RGB strip for numeric comparisons.
     auto run=[&](QString name,int target=1) {
-        auto report=raw.exportImage(temp.filePath(name),e,c,target,o);
+        const auto path=temp.filePath(name);
+        const auto legacy=path+".edits.json";
+        const bool existing=QFile::exists(legacy);
+        const auto before=existing?read(legacy):QByteArray{};
+        auto report=raw.exportImage(path,e,c,target,o);
+        check(QFile::exists(legacy)==existing && (!existing || read(legacy)==before) &&
+              !QFile::exists(path+".origin.json"),"Image export created or changed a sidecar");
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL") && o.gpu)
             check(report["renderer"]=="Metal","Export fell back to CPU");
         if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_D3D12") && o.gpu)

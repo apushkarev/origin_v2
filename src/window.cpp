@@ -1630,16 +1630,15 @@ namespace {
 // from the chosen asset instead of the scaled viewer copy.
 void saveExample(const QString &source,const QString &name,const Edit &edit,const Catalog &catalog,
                  int target,const QString &file,const ExportOptions &options) {
-    QJsonObject record{{"format","origin-preview-1"},{"source",name},{"target",target?"Display P3":"sRGB"},
-        {"illuminant",catalog.light(edit).id},{"settings",edit.json()},{"profileEvMode","visible-pre-profile"}};
     if(options.format==FileFormat::Recipe) {
+        const QJsonObject record{{"format","origin-preview-1"},{"source",name},{"target",target?"Display P3":"sRGB"},
+            {"illuminant",catalog.light(edit).id},{"settings",edit.json()},{"profileEvMode","visible-pre-profile"}};
         const auto bytes=QJsonDocument(record).toJson();
         QSaveFile out(file);
         if(!out.open(QIODevice::WriteOnly) || out.write(bytes)!=bytes.size() || !out.commit())fail(out.errorString());
         return;
     }
     if(options.format!=FileFormat::Png)fail("The gallery supports PNG and edit recipes.");
-    checkExportRecord(file);
     QImageReader reader(source);reader.setAutoTransform(true);
     auto image=reader.read().convertToFormat(QImage::Format_ARGB32);
     if(image.isNull())fail(reader.errorString());
@@ -1648,15 +1647,11 @@ void saveExample(const QString &source,const QString &name,const Edit &edit,cons
     if(options.longEdge) {
         PublishSource base;
         base.fromGallery(result,target,options.gpu && !qEnvironmentVariableIsSet("ORIGIN_EXPORT_CPU"));
-        record["publishApplied"]=base.params(edit).amount>0;
-        record["longEdge"]=options.longEdge;
         result=base.preview(edit,SkinView::Off);
     }
-    if(catalog.effective(edit).autoCurve!=AutoCurve::Off)record["autoLevels"]=result.levels.json();
     QSaveFile out(file);
     if(!out.open(QIODevice::WriteOnly) || !result.pixels.save(&out,"PNG") || !out.commit())
         fail("Could not write PNG output.");
-    writeExportRecord(file,record);
 }
 }
 
@@ -1716,7 +1711,7 @@ QString Window::exportFiles(const QList<int> &order,const QString &dest,const Ex
         auto saveOne=[&](Item &job) {
             try {
                 if(job.error.isEmpty()) {
-                    if(batch && !exportPathAvailable(job.file,options))
+                    if(batch && !exportPathAvailable(job.file))
                         fail("The destination is now in use.");
                     const int space=job.edit.outputSpace;
                     if(job.example)saveExample(job.path,job.name,job.edit,catalog,space,job.file,options);

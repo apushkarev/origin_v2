@@ -597,6 +597,16 @@ private slots:
         check("Canon","Canon EOS 250D","Canon EOS 200D II");
         check("Canon","Canon EOS R5m2","Canon EOS R5 Mark II");
         check("NIKON CORPORATION","NIKON D850","Nikon D850");
+        check("NIKON CORPORATION","NIKON Z 6","Nikon Z6");
+        check("NIKON CORPORATION","NIKON Z 6_2","Nikon Z6 II");
+        check("NIKON CORPORATION","NIKON Z5_2","Nikon Z5 II");
+        check("Nikon","Z 6 2","Nikon Z6 II");
+        check("Nikon","Z 5 2","Nikon Z5 II");
+        check("Nikon","Z 6II","Nikon Z6 II");
+        check("Nikon","Z 5II","Nikon Z5 II");
+        check("NIKON CORPORATION","NIKON Z 6_3",{});
+        check("NIKON CORPORATION","NIKON Z62",{});
+        check("NIKON CORPORATION","NIKON Z 5",{});
         check("DJI","L1D-20c","Hasselblad L1D-20c");
         check("FUJIFILM","GFX100","Fujifilm GFX 100");
         check("Insta360","X5","Arashi Vision Insta360 X5");
@@ -661,8 +671,7 @@ private slots:
         QCOMPARE(obj["profileEvMode"].toString(),"visible-pre-profile");
         QCOMPARE(obj["settings"].toObject()["place"].toDouble(),1.);
         QCOMPARE(obj["settings"].toObject()["ev"].toDouble(),1.);
-        QFile exported(png+".edits.json");QVERIFY(exported.open(QIODevice::ReadOnly));
-        QCOMPARE(QJsonDocument::fromJson(exported.readAll()).object()["settings"].toObject(),obj["settings"].toObject());
+        QVERIFY(!QFile::exists(png+".edits.json"));
         QTRY_VERIFY(QFileInfo::exists(source+".origin.json"));
         auto record=readSidecar(source);
         QCOMPARE(record["settings"].toObject(),obj["settings"].toObject());
@@ -1456,12 +1465,11 @@ private slots:
         QString error;
         QVERIFY2(w->save(file,false,&error),qPrintable(error));
         QCOMPARE(QImage(file).colorSpace(),targetSpace(1));
-        QFile record(file+".edits.json");
-        QVERIFY(record.open(QIODevice::ReadOnly));
-        QCOMPARE(QJsonDocument::fromJson(record.readAll()).object()["settings"].toObject()["ev"].toDouble(),1.2);
+        QVERIFY(!QFile::exists(file+".edits.json"));
         QTRY_VERIFY(w->ready());
         auto current=[&]() -> const Frame & {return w->findChild<Inspector *>()->displayedFrame();};
         QCOMPARE(current().pixels.colorSpace(),targetSpace(1));
+        QCOMPARE(QImage(file).pixel(0,0),current().pixels.pixel(0,0));
         QCOMPARE(current().screen.colorSpace(),canvasSpace());
         // The fixture is a uniform patch, so comparing to the full render
         // does not depend on the current Fit sampling footprint.
@@ -1594,14 +1602,13 @@ private slots:
         shot("acescct");
         auto master=editor.findChild<ExportDialog *>()->options();
         QCOMPARE(editor.exportSelection(out.path(),master,0),QString());
-        for(const auto &name:{"take-origin.tif","take-origin-2.tif"}) {
-            QFile record(out.filePath(QString(name)+".edits.json"));
-            QVERIFY(record.open(QIODevice::ReadOnly));
-            const auto meta=QJsonDocument::fromJson(record.readAll()).object();
-            QCOMPARE(meta["target"].toString(),"ACES AP1 / ACEScct");
-            QCOMPARE(meta["bits"].toInt(),16);
-            QCOMPARE(meta["compression"].toString(),"ZIP");
-        }
+        auto rendered=[&](const QString &name) {
+            QFile f(out.filePath(name));
+            return f.open(QIODevice::ReadOnly)?f.readAll():QByteArray{};
+        };
+        QVERIFY(!rendered("take-origin.tif").isEmpty());
+        QCOMPARE(rendered("take-origin.tif"),rendered("take-origin-2.tif")); // Conversion only.
+        QVERIFY(QDir(out.path()).entryList({"*.json"},QDir::Files).isEmpty());
         type->setCurrentText("Open EXR");
         QVERIFY(button("exportExr0")->isChecked());
         QVERIFY(!button("exportColor0")->isVisible());
@@ -1610,13 +1617,10 @@ private slots:
         button("exportExr1")->click();
         auto exr=editor.findChild<ExportDialog *>()->options();
         QCOMPARE(editor.exportSelection(out.path(),exr,std::nullopt),QString());
-        for(const auto &name:{"take-origin.exr","take-origin-2.exr"}) {
-            QFile record(out.filePath(QString(name)+".edits.json"));
-            QVERIFY(record.open(QIODevice::ReadOnly));
-            const auto meta=QJsonDocument::fromJson(record.readAll()).object();
-            QCOMPARE(meta["target"].toString(),"ACES AP1 / Linear");
-            QCOMPARE(meta["conversionOnly"].toBool(true),false);
-        }
+        QVERIFY(rendered("take-origin.exr").startsWith(QByteArray::fromHex("762f3101")));
+        QVERIFY(rendered("take-origin-2.exr").startsWith(QByteArray::fromHex("762f3101")));
+        QVERIFY(rendered("take-origin.exr")!=rendered("take-origin-2.exr")); // First photo has +1 EV.
+        QVERIFY(QDir(out.path()).entryList({"*.json"},QDir::Files).isEmpty());
         type->setCurrentText("JPEG (display)");
         QVERIFY(!button("exportSceneTiff0")->isVisible());
         QVERIFY(!button("exportBits1")->isVisible() && button("exportSubsampling0")->isChecked());
@@ -1643,20 +1647,15 @@ private slots:
         QCOMPARE(editor.exportSelection(out.path(),options,1),QString());
         QVERIFY(sentinel.open(QIODevice::ReadOnly));QCOMPARE(sentinel.readAll(),QByteArray("keep"));
         int i=2;
+        int firstRed=0;
         for(auto gain:{1.,0.}) {
             auto path=out.filePath(QString("take-origin-%1.jpg").arg(i++));
             QImage image(path);
             QCOMPARE(image.size(),QSize(160,100));
             QCOMPARE(image.colorSpace(),targetSpace(1));
-            QFile record(path+".edits.json");QVERIFY(record.open(QIODevice::ReadOnly));
-            auto saved=QJsonDocument::fromJson(record.readAll()).object();
-            QCOMPARE(saved["settings"].toObject()["ev"].toDouble(),gain);
-            QCOMPARE(saved["subsampling"].toString(),"4:4:4");
-            QVERIFY(saved["progressive"].toBool());
-            if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_METAL"))
-                QCOMPARE(saved["renderer"].toString(),"Metal");
-            if(qEnvironmentVariableIsSet("ORIGIN_REQUIRE_EXPORT_D3D12"))
-                QCOMPARE(saved["renderer"].toString(),"Direct3D 12");
+            QVERIFY(!QFile::exists(path+".edits.json"));
+            if(gain>0)firstRed=image.pixelColor(0,0).red();
+            else QVERIFY(firstRed>image.pixelColor(0,0).red());
         }
         QVERIFY(!QFileInfo::exists(out.filePath("skip-origin.jpg")));
         options.format=FileFormat::Dng;
@@ -1708,15 +1707,18 @@ private slots:
             return f.open(QIODevice::ReadOnly)?f.readAll():QByteArray{};
         };
         for(const auto &name:protectedFiles)QCOMPARE(read(out.filePath(name)),QByteArray("keep"));
-        QCOMPARE(QDir(out.path()).entryList(QDir::Files).size(),14);
-        int number=3;
+        QCOMPARE(QDir(out.path()).entryList(QDir::Files).size(),8);
+        int number=2; // A legacy .edits.json is neither written nor reserved.
+        int previous=-1;
         for(int i:{0,2,3,4,6,7}) {
             const auto name=QString("take-origin-%1.jpg").arg(number++);
             const auto photo=out.filePath(name);
-            QCOMPARE(QImage(photo).size(),QSize(160,100));
-            auto record=QJsonDocument::fromJson(read(photo+".edits.json")).object();
-            QCOMPARE(record["exportedImage"].toString(),name);
-            QCOMPARE(record["sourceSha256"].toString(),sha256(read(paths[i])));
+            const QImage image(photo);
+            QCOMPARE(image.size(),QSize(160,100));
+            // The red sample in each source increases in filmstrip order.
+            const int red=image.pixelColor(0,0).red();
+            QVERIFY2(red>previous,qPrintable(paths[i]));
+            previous=red;
         }
 
         // Reservations include case and Unicode aliases, even on a case-sensitive volume.
@@ -1728,10 +1730,13 @@ private slots:
         for(int i:{1,5})QVERIFY(QFile::rename(paths[i]+".moved",paths[i]));
         options.gpu=false;
         QCOMPARE(editor.exportSelection(out.path(),options,0),QString());
-        QCOMPARE(QDir(out.path()).entryList(QDir::Files).size(),30);
-        const auto last=QJsonDocument::fromJson(read(out.filePath("take-origin-14.jpg.edits.json"))).object();
-        QCOMPARE(last["sourceSha256"].toString(),sha256(read(paths.last())));
-        QCOMPARE(last["renderer"].toString(),"CPU");
+        QCOMPARE(QDir(out.path()).entryList(QDir::Files).size(),16);
+        for(const auto &name:protectedFiles)QCOMPARE(read(out.filePath(name)),QByteArray("keep"));
+        QVERIFY(QFile::exists(out.filePath("lost-a-origin.jpg")));
+        QVERIFY(QFile::exists(out.filePath("lost-b-origin.jpg")));
+        const auto last=QImage(out.filePath("take-origin-13.jpg"));
+        QCOMPARE(last.size(),QSize(160,100));
+        QVERIFY(qAbs(last.pixelColor(0,0).red()-previous)<=2);
     }
 
     void invalidSidecar_data() {
@@ -2126,6 +2131,7 @@ private slots:
         QVERIFY(btn("skin")->isChecked() && !btn("undo")->isEnabled());
         QVERIFY(w->save(other,false,&message));
         QCOMPARE(QImage(png),QImage(other));
+        QVERIFY(!QFile::exists(png+".edits.json") && !QFile::exists(other+".edits.json"));
         btn("skin")->click();QVERIFY(monitor->isChecked());
         QCOMPARE(viewer->grab().toImage(),tinted);
         btn("scopeDomain0")->click();QTRY_VERIFY(w->ready());

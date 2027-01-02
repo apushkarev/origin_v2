@@ -118,6 +118,14 @@ void caching() {
         verify(test.testSource==p.camera && test.ssfHash==p.ssfHash && test.lights.size()==56,
                "Test sensor provenance or calibration lost");
     }
+    const auto z6=Profile::installed(dataRoot(),"nikon-z6");
+    const auto zf=Profile::installed(dataRoot(),"nikon-z-f");
+    verify(z6.testSource.isEmpty() && z6.ssfHash!=zf.ssfHash,"Z6 needs its own measured sensitivities");
+    for(auto key:{"nikon-z5-ii","nikon-z6-ii"}) {
+        const auto proxy=Profile::installed(dataRoot(),key);
+        verify(proxy.testSource==zf.camera && proxy.ssfHash==zf.ssfHash && proxy.digest!=zf.digest,
+               "Nikon proxy lost its identity or the studio Z f sensitivities");
+    }
 }
 
 int installedCameras() {
@@ -125,7 +133,7 @@ int installedCameras() {
     const auto root=dataRoot();
     const auto entries=QJsonDocument::fromJson(read(root+"/cameras/index.json")).object()["cameras"].toObject();
     const auto names=Profile::installedNames(root);
-    verify(entries.size()>=58 && entries.size()==names.size(),"Incomplete installed camera library");
+    verify(entries.size()>=61 && entries.size()==names.size(),"Incomplete installed camera library");
     for(const auto &key:entries.keys()) {
         const auto p=Profile::installed(root,key);
         if(p.testSource.isEmpty())++measured;
@@ -156,6 +164,7 @@ void reference(int measured) {
             verify(p.testSource.isEmpty(),"Unexpected proxy in the spectral reference");
             current=camera;
         }
+        verify(!covered[camera].contains(id),"Duplicate spectral reference for "+camera+" "+id);
         covered[camera].insert(id);
         QElapsedTimer elapsed;elapsed.start();
         auto anchor=p.resolve(id);

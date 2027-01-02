@@ -84,7 +84,7 @@ When a matching SSF becomes available, Origin restores a validated matrix-based 
 
 Existing **Follow source** edits retain that choice. Select **As shot** to change just WB. **Reset Conversion Settings** also restores the default lamp, recovery and Profile EV, and clears the stored sample. Older sidecars retain their Y contrast and other edits. The new RGB contrast and all six EQ bands start at zero when opening a grade from before 0.3.0.
 
-A rendered RGB export also writes a record such as `DSC_5630-origin.tif.edits.json`. This describes the baked adjustments and display target. Manual Recipe JSON and export records are for reference. Direct import of these standalone records is still pending. Command-line exports use their explicit options independently of source edits.
+Exporting an image writes only the image. Origin leaves any older `.edits.json` files untouched. Select **Recipe JSON** to save a separate copy of the settings for reference. Direct import of a standalone recipe is still pending. Command-line exports use their explicit options independently of source edits and print a JSON report to standard output.
 
 ## White balance, highlights and scopes
 
@@ -133,7 +133,7 @@ Each region has a reset button. Resetting the section restores both regions. Exi
 
 Fit estimates the effect at preview resolution. The 100% view and rendered exports use the full-resolution image.
 
-Older sidecars with nonzero Shadows or Highlights reopen with their [fixed zones](tone-zones.html) and an inspector notice. Click **Convert fixed zones to local masks** to carry those peak amounts into the local controls. Undo restores the earlier method. Origin saves the method and both sets of controls in source sidecars and export records.
+Older sidecars with nonzero Shadows or Highlights reopen with their [fixed zones](tone-zones.html) and an inspector notice. Click **Convert fixed zones to local masks** to carry those peak amounts into the local controls. Undo restores the earlier method. Origin saves the method and both sets of controls in the source sidecar.
 
 ### Other scene controls
 
@@ -195,7 +195,7 @@ In **Adjust** and **Film**, **Auto Curves** follows **Curves**. Both automatic m
 
 For analysis, Origin uses 4096 bins and a fixed whole-photo sample at one quarter of each native dimension for photos over 2048 pixels on the long edge. Smaller images use native resolution. Channels spanning less than 1% pass through unchanged. These are Origin's implementations of [Adobe's documented modes](https://helpx.adobe.com/nz/photoshop/using/making-quick-tonal-adjustments.html), using the [0.1% convention](https://helpx.adobe.com/photoshop/desktop/adjust-color/color-corrections/apply-auto-tone-auto-contrast-and-auto-color.html). There is no separate midpoint neutralization.
 
-Changing or bypassing a manual curve recalculates the levels. Scene edits, framing and display target can also change them. Panning, zooming and resizing the window leave them fixed. Display scopes, preview and rendered RGB exports include the result. The sidecar saves the mode. An active correction also records normalized endpoints in the export JSON. Pasting an edit recalculates them from the destination photo. Edits without a saved mode open with Auto Curves off.
+Changing or bypassing a manual curve recalculates the levels. Scene edits, framing and display target can also change them. Panning, zooming and resizing the window leave them fixed. Display scopes, preview and rendered RGB exports include the result. The sidecar saves the mode. The command-line report includes normalized endpoints for an active correction. Pasting an edit recalculates them from the destination photo. Edits without a saved mode open with Auto Curves off.
 
 **Existing edits in 0.12.1.** Photos with both a manual Display curve and Auto Curves enabled can render differently. Setting the white point to 90% input first stretches the manual curve. Auto Curves now measures that result. A straight stretch can largely cancel out when the automatic correction normalizes the range. Neither mode can recover detail already clipped by a manual curve.
 
@@ -274,9 +274,9 @@ Origin remembers the last successful export folder and format, renderer, TIFF di
 - **Conversion only** keeps framing, recovery, camera white balance, Profile EV, conversion tint and the camera transform.
 - **With corrections** also includes enabled scene adjustments, film simulation, the manual Scene curve and Post-conversion CAT. This matches the previous AP1 / ACEScct TIFF workflow.
 
-Both stages stop before OpenDRT, Display curves, Auto Curves and Publish sharpening. Fit resizes in linear AP1. The export record includes `conversionOnly` and a copy of the photo’s settings.
+Both stages stop before OpenDRT, Display curves, Auto Curves and Publish sharpening. Fit resizes in linear AP1. The command-line report includes `conversionOnly` and a copy of the photo’s settings.
 
-For **TIFF (scene)**, set the receiving application’s input encoding to [ACEScct](https://docs.acescentral.com/encodings/acescct/). The file carries AP1 primaries and ACES white, with no display ICC profile. The encoding preserves small negative values and above-white highlights. The 16-bit file clips encoded values outside 0–1. The export record counts affected pixels in `outOfRangePixels`.
+For **TIFF (scene)**, set the receiving application’s input encoding to [ACEScct](https://docs.acescentral.com/encodings/acescct/). The file carries AP1 primaries and ACES white, with no display ICC profile. The encoding preserves small negative values and above-white highlights. The 16-bit file clips encoded values outside 0–1. The command-line report counts affected pixels in `outOfRangePixels`.
 
 For **Open EXR**, choose **ACEScg** in the receiving application. Linear samples retain negative values and highlights above 1. The header carries the AP1 chromaticities and ACES white.
 
@@ -286,7 +286,7 @@ For display exports Origin applies the complete grade, OpenDRT, manual Display c
 
 **Linear DNG** writes a single XYZ D50 file after demosaicing, selected recovery, camera WB, Profile EV, conversion tint, NN-B and the JzAzBz LUT. For matrix-only files, the embedded conversion takes the place of the camera profile. Origin opens its exports via the XYZ matrix to avoid applying the SSF twice.
 
-**Direct3D · Auto** is the default renderer on Windows and **Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. The optional [Bicubic Smoother filter](src/fit.cpp) uses a Mitchell–Netravali cubic with B = C = ⅓. Its sampling radius grows with the reduction ratio. Direct3D, Metal and CPU use the same weights across strip boundaries. Origin grades at native resolution, resizes in linear light, applies any enabled Publish sharpening to the fitted display signal and then rounds to the selected file precision. Display images use the finished display colors. Both AP1 formats use linear scene samples for Fit, and Linear DNG uses conversion-only XYZ. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. On Windows with double-precision shaders, Direct3D calculates the XYZ range and packs 16-bit Linear DNG data. The DNG command-line report shows `packing` when this path is active. LibRaw decoding, file compression and disk writes stay on CPU. Check `renderer` in the RGB export record or command-line report.
+**Direct3D · Auto** is the default renderer on Windows and **Metal · Auto** is the default on macOS. The [export renderer](src/develop.cpp) develops full-width strips with extra rows for local filters. The optional [Bicubic Smoother filter](src/fit.cpp) uses a Mitchell–Netravali cubic with B = C = ⅓. Its sampling radius grows with the reduction ratio. Direct3D, Metal and CPU use the same weights across strip boundaries. Origin grades at native resolution, resizes in linear light, applies any enabled Publish sharpening to the fitted display signal and then rounds to the selected file precision. Display images use the finished display colors. Both AP1 formats use linear scene samples for Fit, and Linear DNG uses conversion-only XYZ. The DNG path requests XYZ directly from the camera kernel. GPU failure retries the whole render on CPU. Choose **CPU** in the dialog for the reference path. On Windows with double-precision shaders, Direct3D calculates the XYZ range and packs 16-bit Linear DNG data. The DNG command-line report shows `packing` when this path is active. LibRaw decoding, file compression and disk writes stay on CPU. Check `renderer` in the command-line report.
 
 See [file layout, tests and codec setup](research/preview/export.md).
 
@@ -358,9 +358,15 @@ The supplied Stylus 1 profile covers the camera’s `STYLUS1,1s` identifier in O
 
 Other three-channel Olympus Bayer ORFs with usable LibRaw color data can open with **LibRaw matrix** when there is no installed SSF. Matrix conversion supports As shot and Sampled WB and creative CAT. The spectral Scene light choices require a matching SSF.
 
+### Nikon Z6, Z6 II and Z5 II
+
+The original Z6 has its own [Image Engineering measurement](README.md#image-engineering-measurements). The Z6 II and Z5 II use the studio Z f sensitivities. Each file still supplies its own sensor levels and as-shot white balance. **Photo info** identifies the Z f as the donor. Check color against a reference if accuracy matters.
+
+Use the original Z6 NEF if Origin reports unsupported DNG opcodes. Some mosaic DNG conversions require corrections such as MapPolynomial that Origin cannot apply.
+
 ### Nikon D3400 and D5600 test profiles
 
-The temporary D3400 and D5600 entries borrow the Nikon D3500 SSF for highlight recovery experiments. **Photo info** names the donor camera. RGB export records include `testProfileSource`. Color accuracy is unverified on both bodies. Each NEF supplies its own black and saturation levels and as-shot white balance. The DSC_9435 chart calibration applies only to the original D3500 files.
+The temporary D3400 and D5600 entries borrow the Nikon D3500 SSF for highlight recovery experiments. **Photo info** names the donor camera. Command-line reports include `testProfileSource`. Color accuracy is unverified on both bodies. Each NEF supplies its own black and saturation levels and as-shot white balance. The DSC_9435 chart calibration applies only to the original D3500 files.
 
 Each has a separate [camera index entry](config/data/cameras/index.json) and measurement checksum. They retain a snapshot of the D3500 sensitivity curves. Installing a new D3500 estimate leaves both test sensors unchanged.
 
@@ -387,7 +393,7 @@ Click the RAW filename above the viewer and check **Photo info → Preview rende
 - **Auto Curves · Direct3D 12 + CPU** means Direct3D locates dark and bright samples after manual curves. The CPU checks their values and handles ties. With spatial edits outside film, the analysis also needs a CPU neighborhood calculation. The UI reuses the results when you zoom.
 - **Scopes** use Direct3D for the RAW preview histogram, waveform and vectorscope, including Low pass and skin monitoring. Qt draws the grid, labels and controls.
 - **Spatial filters · Direct3D 12** identifies Guarded Guided shadows and highlights and the six frequency bands. Origin reuses the filter results while you change amounts.
-- **Trichromate · Direct3D 12** means the GPU applies the upstream scene adjustments, the Pre-simulation CAT and curve, the film and paper look, and trims. The filename popup shows which stages were active for the current preview. Check the export record separately for the file renderer.
+- **Trichromate · Direct3D 12** means the GPU applies the upstream scene adjustments, the Pre-simulation CAT and curve, the film and paper look, and trims. The filename popup shows which stages were active for the current preview. The command-line report identifies the file renderer.
 - **Metal · camera, scene and display** runs the SSF camera profile or embedded matrix on Metal. Changing Scene light, Profile EV or Planckian tint reuses the sampled camera RGB. Changing WB can also reuse it when Recovery is Off. With recovery enabled, a change to the gains requires fresh sampling.
 - **Metal · scene and display** means the CPU supplied linear AP1. Both Metal paths reuse AP1 for post-conversion edits, apply spatial gains, OpenDRT and automatic and manual curves, and return scope samples. This covers Fit, zoom, newly exposed strips and Compare.
 - **CPU** is the reference renderer. Origin uses it automatically if the display pass cannot run. If reconstruction falls back to the CPU, camera conversion and display can still use the GPU. If camera conversion falls back, scene and display processing can still use the GPU.

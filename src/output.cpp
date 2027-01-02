@@ -106,10 +106,9 @@ void ExportOptions::validate(int target) const {
     }
 }
 
-bool exportPathAvailable(const QString &path,const ExportOptions &options) {
+bool exportPathAvailable(const QString &path) {
     auto taken=[](const QString &name){QFileInfo f(name);return f.exists() || f.isSymLink();};
-    return !taken(path) && !taken(path+".origin.json") &&
-           (options.format==FileFormat::Dng || !taken(path+".edits.json"));
+    return !taken(path) && !taken(path+".origin.json");
 }
 
 QString nextExportPath(const QString &folder,const QString &source,const ExportOptions &options,
@@ -122,7 +121,7 @@ QString nextExportPath(const QString &folder,const QString &source,const ExportO
         // before any worker has created a file.
         const auto key=path.normalized(QString::NormalizationForm_C).toCaseFolded();
         if(reserved && reserved->contains(key))continue;
-        if(!exportPathAvailable(path,options))continue;
+        if(!exportPathAvailable(path))continue;
         if(reserved)reserved->insert(key);
         return path;
     }

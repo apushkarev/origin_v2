@@ -54,6 +54,15 @@ QString cameraKey(const libraw_iparams_t &id) {
         auto name=model;
         if(name.startsWith("NIKON "))name.remove(0,6);
         if(name=="Z F" || name=="ZF")return "nikon-z-f";
+        // Nikon uses Z 6_2 and Z5_2. DNG converters also use a space or Roman numerals.
+        if(name.startsWith('Z')) {
+            auto z=name;
+            if(z.startsWith("Z "))z.remove(1,1);
+            z.replace('_',' ');
+            if(z=="Z6")return "nikon-z6";
+            if(z=="Z6 2" || z=="Z6 II" || z=="Z6II")return "nikon-z6-ii";
+            if(z=="Z5 2" || z=="Z5 II" || z=="Z5II")return "nikon-z5-ii";
+        }
         if(brand=="NIKON CORPORATION" && !name.isEmpty())return measurementKey("Nikon "+name);
     }
     if(olympus(id)) {
